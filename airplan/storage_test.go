@@ -302,16 +302,16 @@ func captureRequest(r *http.Request) capturedRequest {
 func newTestStorage(t *testing.T, endpoint string) *storage {
 	t.Helper()
 
-	st, err := newStorage(context.Background(), &Config{
+	st, err := newS3Storage(context.Background(), &Config{
 		Endpoint:        endpoint,
 		Bucket:          "plans",
 		AccessKeyID:     "test-access-key-id",
 		SecretAccessKey: "test-secret-access-key",
 	})
 	if err != nil {
-		t.Fatalf("newStorage returned error: %v", err)
+		t.Fatalf("newS3Storage returned error: %v", err)
 	}
-	return st
+	return &storage{store: st}
 }
 
 func assertHeader(

@@ -1211,8 +1211,8 @@ func newSyncClient(t *testing.T, endpoint, manifest string) *Client {
 	if err := client.ensureStorage(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	options := client.st.client.Options()
+	options := client.st.store.(*s3Storage).client.Options()
 	options.Retryer = aws.NopRetryer{}
-	client.st.client = s3.New(options)
+	client.st.store.(*s3Storage).client = s3.New(options)
 	return client
 }

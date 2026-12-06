@@ -180,6 +180,10 @@ func configDisplayFields(
 		{Name: "api_token", Set: cfg.APIToken != "", Sensitive: true},
 		{Name: "endpoint", Value: cfg.Endpoint, Set: cfg.Endpoint != ""},
 		{Name: "bucket", Value: cfg.Bucket, Set: cfg.Bucket != ""},
+		{
+			Name: "storage_dir", Value: cfg.StorageDir,
+			Set: cfg.StorageDir != "",
+		},
 		{Name: "region", Value: cfg.Region, Set: cfg.Region != ""},
 		{
 			Name: "access_key_id", Set: cfg.AccessKeyID != "",
@@ -220,6 +224,16 @@ func configDisplayFields(
 	}
 	for i := range fields {
 		fields[i].Source = resolution.Fields[fields[i].Name].Source
+	}
+	// The local backend reports its storage directory as the bucket. The
+	// bucket row then shows where storage_dir came from, rather than showing
+	// a value next to a source that says the field was never set.
+	if cfg.EffectiveBackend() == airplan.BackendLocal {
+		for i := range fields {
+			if fields[i].Name == "bucket" {
+				fields[i].Source = resolution.Fields["storage_dir"].Source
+			}
+		}
 	}
 	if cfg.Theme != "" {
 		themeSource := resolution.Fields["theme"].Source
@@ -271,6 +285,8 @@ func printConfigShow(
 	switch credentialMode {
 	case "standard_aws_chain":
 		credentialMode = "standard AWS credential chain"
+	case "none":
+		credentialMode = "none (local storage needs no credentials)"
 	case "bearer_token":
 		credentialMode = "Airplan bearer token"
 	case "missing_bearer_token":
@@ -321,6 +337,9 @@ func formatConfigSource(source *airplan.ConfigSource) string {
 }
 
 func configCredentialMode(cfg *airplan.Config) string {
+	if cfg.EffectiveBackend() == airplan.BackendLocal {
+		return "none"
+	}
 	if cfg.EffectiveBackend() == airplan.BackendAirplan {
 		if cfg.APIToken != "" {
 			return "bearer_token"

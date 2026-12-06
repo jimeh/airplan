@@ -2034,3 +2034,164 @@ secret_access_key = "secret-sentinel"
 		t.Fatalf("warning leaked credential: %q", result.Warnings[0])
 	}
 }
+
+func TestLocalBackendConfig(t *testing.T) {
+	t.Run("requires storage_dir and public_base_url", func(t *testing.T) {
+		cfg := &Config{Backend: BackendLocal}
+		assertErrorContains(t, cfg.Validate(),
+			"storage_dir", "public_base_url", "AIRPLAN_STORAGE_DIR",
+			"AIRPLAN_PUBLIC_BASE_URL")
+		cfg.StorageDir, cfg.PublicBaseURL = "/plans", "not a url"
+		assertErrorContains(t, cfg.Validate(), "public_base_url")
+		cfg.PublicBaseURL = "https://plans.example.com"
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() = %v", err)
+		}
+	})
+
+	t.Run("resolves the storage directory and uses it as the bucket identity",
+		func(t *testing.T) {
+			working, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := writeConfig(t, `
+backend = "local"
+storage_dir = "plans"
+public_base_url = "https://plans.example.com"
+bucket = "ignored-bucket"
+`, 0o600)
+			cfg, err := LoadConfig(ConfigOptions{
+				Path: path, Getenv: envMap(nil),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The path is relative to the working directory, as template
+			// paths are, and not to the config file's directory.
+			want := filepath.Join(working, "plans")
+			assertEqual(t, cfg.StorageDir, want)
+			assertEqual(t, cfg.Bucket, want)
+
+			// The environment and an override each replace the file value.
+			// The paths are real temporary directories so that they are
+			// absolute in the platform's own form.
+			fromEnvironment := filepath.Join(t.TempDir(), "from-env")
+			cfg, err = LoadConfig(ConfigOptions{
+				Path:   path,
+				Getenv: envMap(map[string]string{"AIRPLAN_STORAGE_DIR": fromEnvironment}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertEqual(t, cfg.Bucket, fromEnvironment)
+
+			fromOverride := filepath.Join(t.TempDir(), "from-override")
+			cfg, err = LoadConfig(ConfigOptions{
+				Path: path,
+				Getenv: envMap(map[string]string{
+					"AIRPLAN_STORAGE_DIR": fromEnvironment,
+				}),
+				Overrides: Settings{StorageDir: fromOverride},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertEqual(t, cfg.Bucket, fromOverride)
+		})
+
+	t.Run("completes root-level resolution without a profile", func(t *testing.T) {
+		// Two named profiles keep rule 3 (the single-profile shortcut) from
+		// applying, so rule 4 runs on the complete root-level values.
+		path := writeConfig(t, `
+backend = "local"
+storage_dir = "/plans"
+public_base_url = "https://plans.example.com"
+
+[profiles.other]
+backend = "s3"
+endpoint = "https://s3.example.com"
+bucket = "plans"
+
+[profiles.another]
+backend = "s3"
+endpoint = "https://s3.example.com"
+bucket = "other"
+`, 0o600)
+		cfg, err := LoadConfig(ConfigOptions{
+			Path: path, Getenv: envMap(nil),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertEqual(t, cfg.Profile, "")
+		assertEqual(t, cfg.EffectiveBackend(), BackendLocal)
+	})
+
+	t.Run("warns about the settings each backend leaves inactive",
+		func(t *testing.T) {
+			for _, test := range []struct {
+				name    string
+				body    string
+				env     map[string]string
+				want    []string
+				notWant []string
+			}{
+				{
+					name: "local ignores S3 and API settings",
+					body: `
+backend = "local"
+storage_dir = "/plans"
+public_base_url = "https://plans.example.com"
+endpoint = "https://s3.example.com"
+bucket = "plans"
+region = "us-east-1"
+access_key_id = "id"
+`,
+					want: []string{
+						`config field endpoint is inactive when backend is "local"`,
+						`config field bucket is inactive when backend is "local"`,
+						`config field region is inactive when backend is "local"`,
+						`config field access_key_id is inactive when backend is "local"`,
+					},
+					notWant: []string{"storage_dir"},
+				},
+				{
+					name: "s3 ignores storage_dir and API settings",
+					body: `
+endpoint = "https://s3.example.com"
+bucket = "plans"
+storage_dir = "/plans"
+`,
+					want: []string{
+						`config field storage_dir is inactive when backend is "s3"`,
+					},
+				},
+				{
+					name:    "airplan ignores storage_dir",
+					body:    "backend = \"airplan\"\nstorage_dir = \"/plans\"\n",
+					want:    []string{`config field storage_dir is inactive when backend is "airplan"`},
+					notWant: []string{"endpoint"},
+				},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					path := writeConfig(t, test.body, 0o600)
+					cfg, err := LoadConfig(ConfigOptions{
+						Path: path, Getenv: envMap(test.env),
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					joined := strings.Join(cfg.Warnings, "\n")
+					for _, want := range test.want {
+						assertContains(t, joined, want)
+					}
+					for _, notWant := range test.notWant {
+						if strings.Contains(joined, notWant) {
+							t.Fatalf("Warnings mention %q: %v", notWant, cfg.Warnings)
+						}
+					}
+				})
+			}
+		})
+}

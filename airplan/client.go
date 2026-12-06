@@ -131,7 +131,10 @@ func New(ctx context.Context, cfg *Config) (*Client, error) {
 	cfg.LightTheme = bundle.DefaultLight
 	cfg.DarkTheme = bundle.DefaultDark
 	cfg.ThemeBundle = bundle
-	if err := validatePartialS3Config(cfg); err != nil {
+	if err := cfg.locateStorage(); err != nil {
+		return nil, err
+	}
+	if err := validatePartialConfig(cfg); err != nil {
 		return nil, err
 	}
 
@@ -407,7 +410,11 @@ func (c *Client) validate(ctx context.Context) error {
 	return nil
 }
 
-func validatePartialS3Config(cfg *Config) error {
+// validatePartialConfig checks everything except the connection settings
+// that New deliberately leaves lazy, so a client can be constructed for
+// manifest-only work before storage is configured. The placeholders stand in
+// for those settings; completeness is enforced when storage is first used.
+func validatePartialConfig(cfg *Config) error {
 	probe := *cfg
 	if probe.Endpoint == "" {
 		probe.Endpoint = "http://127.0.0.1"
@@ -415,7 +422,10 @@ func validatePartialS3Config(cfg *Config) error {
 	if probe.Bucket == "" {
 		probe.Bucket = "manifest-only"
 	}
-	return probe.validateS3()
+	if probe.StorageDir == "" {
+		probe.StorageDir = "manifest-only"
+	}
+	return probe.Validate()
 }
 
 func (c *Client) ensureStorage(ctx context.Context) error {
@@ -427,20 +437,48 @@ func (c *Client) ensureStorage(ctx context.Context) error {
 	if err := c.cfg.Validate(); err != nil {
 		return err
 	}
-	storage, err := newStorage(ctx, c.cfg)
-	if err != nil {
-		return err
+	var backend objectStore
+	var err error
+	switch c.cfg.EffectiveBackend() {
+	case BackendS3:
+		backend, err = newS3Storage(ctx, c.cfg)
+		if err != nil {
+			return err
+		}
+	case BackendLocal:
+		backend, err = newLocalStorage(c.cfg.StorageDir)
+		if err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf(
+			"airplan: backend %q cannot be initialized as storage",
+			c.cfg.EffectiveBackend(),
+		)
 	}
-	if err := storage.checkCredentials(ctx); err != nil {
-		return err
+	// Only the S3 backend is checked here. Its check resolves credentials and
+	// touches nothing else, and a missing credential must fail before input
+	// is consumed. The local backend's check creates the storage directory,
+	// and this lazy initialization also runs before read-only operations such
+	// as get and list --remote, which must leave no trace on a store that was
+	// never written. StorageReady performs that check for local.
+	if c.cfg.EffectiveBackend() == BackendS3 {
+		if err := backend.checkReady(ctx); err != nil {
+			return err
+		}
 	}
-	c.st = storage
+	c.st = &storage{store: backend}
 	return nil
 }
 
-// StorageReady validates and initializes the selected S3 storage. Long-lived
+// StorageReady validates and initializes the selected storage. Long-lived
 // servers call it before listening; ordinary clients initialize lazily at the
 // start of the first storage-dependent operation.
+//
+// For the local backend it also creates the storage directory and confirms it
+// is writable. Otherwise the directory is created by the first write, so this
+// is the one step that touches the filesystem before a server has anything
+// to store.
 func (c *Client) StorageReady(ctx context.Context) error {
 	if err := c.validate(ctx); err != nil {
 		return err
@@ -448,7 +486,13 @@ func (c *Client) StorageReady(ctx context.Context) error {
 	if c.remote != nil {
 		return errors.New("airplan: storage readiness requires an s3 backend")
 	}
-	return c.ensureStorage(ctx)
+	if err := c.ensureStorage(ctx); err != nil {
+		return err
+	}
+	if c.cfg.EffectiveBackend() == BackendLocal {
+		return c.st.store.checkReady(ctx)
+	}
+	return nil
 }
 
 // titleMetadata builds the x-amz-meta-title metadata map (SPEC.md §5),

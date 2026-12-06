@@ -127,7 +127,7 @@ func runPurge(cmd *cobra.Command, opts *purgeOptions) error {
 		return err
 	}
 	profileOnly := !opts.remote &&
-		cfg.EffectiveBackend() == airplan.BackendS3 &&
+		usesStorageBackend(cfg) &&
 		cmd.Flags().Changed("profile") && !cmd.Flags().Changed("older-than") &&
 		opts.slug == "" && !opts.all
 	hasFilter := opts.all || cmd.Flags().Changed("older-than") || opts.slug != "" ||

@@ -2187,8 +2187,9 @@ func setListState(t *testing.T) string {
 	t.Setenv("XDG_STATE_HOME", stateHome)
 	t.Setenv("XDG_CONFIG_HOME", configHome)
 	for _, name := range []string{
-		"AIRPLAN_CONFIG", "AIRPLAN_BACKEND", "AIRPLAN_API_URL",
-		"AIRPLAN_API_TOKEN", "AIRPLAN_PROFILE", "AIRPLAN_MANIFEST",
+		"AIRPLAN_CONFIG", "AIRPLAN_BACKEND", "AIRPLAN_STORAGE_DIR",
+		"AIRPLAN_API_URL", "AIRPLAN_API_TOKEN", "AIRPLAN_PROFILE",
+		"AIRPLAN_MANIFEST",
 	} {
 		t.Setenv(name, "")
 	}

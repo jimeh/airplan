@@ -276,7 +276,7 @@ api_token = "01234567890123456789012345678901"
 	}
 	stdout, _, err := executeCommand(t, "", "", "upgrade", "--all",
 		"--all-profiles", "--dry-run", "--config", path)
-	if err == nil || !strings.Contains(err.Error(), "requires s3 profiles") ||
+	if err == nil || !strings.Contains(err.Error(), "requires s3 or local profiles") ||
 		stdout != "" || fake.putCalls() != 0 || fake.listCalls() != 0 {
 		t.Fatalf("stdout = %q, puts = %d, lists = %d, error = %v",
 			stdout, fake.putCalls(), fake.listCalls(), err)

@@ -80,6 +80,16 @@ An `airplan` profile needs only `api_url` and `api_token`. It does not load the
 AWS credential chain. S3 values inherited from root configuration are inactive
 for that profile. API settings are inactive for an `s3` profile.
 
+A `local` profile needs `storage_dir` and `public_base_url`. It stores uploads
+in that directory on the local machine, takes every command an `s3` profile
+takes, and needs no credentials. `airplan serve` also serves the stored files
+at their public URLs. The directory is
+created on first write. A relative path is relative to the working directory,
+and a leading `~/` names the home directory. `public_base_url` is required
+because a storage directory gives Airplan nothing to build a link from. S3
+connection settings and API settings are inactive for a `local` profile, and
+`storage_dir` is inactive for the other backends.
+
 Hosted rendering uses the server's theme configuration. Client-side
 `light_theme`, `dark_theme`, `theme`, `available_themes`, and custom `themes`
 definitions are not sent to the server. Airplan still validates custom
@@ -126,7 +136,7 @@ credentials file.
 | ----------------------------------- | --------------------------------------------- |
 | `AIRPLAN_CONFIG`                    | Select an alternate config file               |
 | `AIRPLAN_PROFILE`                   | Select a named `[profiles.*]` profile         |
-| `AIRPLAN_BACKEND`                   | Select `s3` or `airplan`                      |
+| `AIRPLAN_BACKEND`                   | Select `s3`, `local`, or `airplan`            |
 | `AIRPLAN_API_URL`                   | Set an Airplan server base URL                |
 | `AIRPLAN_API_TOKEN`                 | Set its bearer token                          |
 | `AIRPLAN_SERVER_HOST`               | Set the `serve` bind host                     |
@@ -140,6 +150,7 @@ credentials file.
 | `AIRPLAN_MANIFEST`                  | Select a local S3 or service manifest         |
 | `AIRPLAN_ENDPOINT`                  | Set the S3-compatible API endpoint            |
 | `AIRPLAN_BUCKET`                    | Set the destination bucket                    |
+| `AIRPLAN_STORAGE_DIR`               | Set the `local` backend storage directory     |
 | `AIRPLAN_REGION`                    | Set the S3 signing region                     |
 | `AIRPLAN_ACCESS_KEY_ID`             | Set the explicit access key ID                |
 | `AIRPLAN_SECRET_ACCESS_KEY`         | Set the matching secret access key            |

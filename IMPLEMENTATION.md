@@ -3,7 +3,7 @@
 How _our_ implementation of [SPEC.md](SPEC.md) is built: language,
 dependencies, code structure, repo deliverables, phasing, and
 testing. Behavior is defined exclusively by the spec; nothing here
-may contradict it. Targets spec version 0.64.0.
+may contradict it. Targets spec version 0.65.0.
 
 ---
 
@@ -826,6 +826,84 @@ S3-dependent operation. This preserves config-free manifest list and manifest
 purge preview, and keeps credential failure before input consumption or state
 mutation. `serve` calls the explicit readiness check during startup so a
 long-running service fails before listening.
+
+Operations never name the S3 client. They use one unexported concrete
+`storage` type in `storage.go` that holds an `objectStore`, the interface of
+primitives a backend supplies: if-match-ETag and if-absent writes for bytes
+and for a known-length stream, an open that returns the ETag, a metadata read
+of the ETag and size, a single-key delete, a listing, a batched delete, and a
+readiness check. Objects carry a content type and a string map of metadata.
+`storage` derives every other operation from those primitives once, including
+bounded reads and the marker delete. Only an absent key and a failed write
+precondition need a backend-neutral form: an implementation reports them with
+`errObjectNotFound` and `ErrConflict`, never a backend error type, so caller
+classification stays valid for every backend. Any other error may carry a
+backend-specific cause. `s3Storage` is the S3-compatible implementation.
+
+`localStorage` in `local_storage.go` keeps the same object store in one
+directory, one file per object under `objects/<h[0:2]>/<h>`, where `h` is the
+hex SHA-256 of the key's exact bytes. A key is never used as a filesystem path,
+so the store holds any key S3 can hold, including two that differ only in case
+and two such as `a/b` and `a/b/c` that could not be a file and a directory at
+once. An earlier design used keys as paths with metadata in sidecar files; it
+was dropped because an object and its sidecar could disagree after a failed
+write, and case-insensitive filesystems made distinct keys overwrite each
+other. Objects are served by `airplan serve`, not read from the directory, so
+readable file names bought nothing. An object file is the raw bytes followed by a trailer: one JSON object
+holding the key, ETag, content type, metadata, and body length, then an
+eight-byte big-endian length of that JSON, with one shared size limit on both
+write and read. The trailer comes last because the ETag is the hash of the
+bytes, so a write streams its source into the staging file exactly once while
+hashing it, and the ETag it stores is always the hash of the bytes it
+published. A write stages one file in a `tmp` directory inside the storage
+directory and renames it over the target, so bytes and metadata become visible
+as one generation and a reader, which never locks, sees either the previous
+object or the new one, including a reader that already has the object open.
+That guarantee rests on the operating system allowing a file to be renamed
+over one that is open, which Linux, macOS, and Windows do. On a filesystem
+without that semantics the rename fails and the write fails with it; no
+reader is ever handed a mixture of two generations. Reads verify that the
+stored key equals the requested one and map a missing directory or file to
+the not-found sentinel.
+
+Every write and delete holds one exclusive cross-process lock on the storage
+directory, the same advisory file lock the manifest uses, which is what lets an
+if-match or if-absent write compare the current ETag and replace the object as
+a single step. Deleting an absent key succeeds, as it does on S3. Listing walks
+the whole object tree and reads every trailer, because a key cannot be read
+from a path and a prefix cannot narrow the walk; one listing costs one read
+per stored object, which is acceptable for a single-user store. A file that
+vanishes during the walk is skipped and one that cannot be read as an object
+fails the listing, as does a trailer whose key does not hash to the file's
+own name or whose ETag is not in the stored hexadecimal form. A listing
+considers only files at the path an object's key hashes to, which is a
+directory of two hexadecimal characters and a file named with the full
+64-character digest, so a readiness probe left behind by a crash is ignored.
+The readiness probe itself is staged like a write and renamed into the objects
+directory under a name outside that shape. Files are reached through an
+`os.Root`, and object and staging files are named only by hash or by random
+names. The directory is
+created by the first write and by `StorageReady`, which also writes and
+removes a probe file on the path a real write uses; lazy initialization and
+every read leave a missing directory missing.
+
+`backend = "local"` selects it. `Config.locateStorage` resolves `storage_dir`
+to an absolute path and stores it in `Config.Bucket`, which every manifest
+record, result, and scoping comparison already treats as the storage
+identity, so none of that code needs to learn a second identity.
+
+`airplan serve` serves those objects on its own listener through
+`StoredObjectHandler` (`airplan/object_handler.go`), which exists only for
+the local backend and reads a key through the client's storage: one open
+yields the body, its size, and its content type, and every failure to name a
+readable object is the same 404. The CLI routes by first path segment:
+reserved segments (`serveReservedRoutes` in `cli/server.go`) go to the serve
+mux and everything else goes to the object handler. The split happens before
+the mux, and a path holding a `.` or `..` segment or a repeated separator
+always goes to the object handler, because the mux answers such a path with a
+redirect, which would turn an object request into a request for a different
+key. A single trailing slash is left to the mux, which registers routes with
+one such as `/mcp/`.
 
 The service owns its manifest. A local S3 client and `serve` use the same
 platform default or global override and coordinate appends with the existing

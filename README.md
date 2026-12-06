@@ -391,6 +391,36 @@ api_url = "https://airplan.example.com"
 api_token = "..."
 ```
 
+A `local` profile stores uploads in a directory on your own machine instead
+of a bucket, with no credentials to configure. It takes every command an `s3`
+profile takes. `storage_dir` is created on first write; a relative path is
+relative to the working directory. `public_base_url` is required, because
+Airplan has nothing else to build a link from:
+
+```toml
+backend = "local"
+storage_dir = "~/airplan-plans"
+public_base_url = "https://plans.example.com"
+```
+
+Run `airplan serve` with a `local` profile to make those links work: the
+same server that hosts the API also serves the stored files at their URLs,
+without a token. Point the reverse proxy for your `public_base_url` at it.
+
+The official image (`ghcr.io/jimeh/airplan`) runs the same server. For the
+`local` backend, set `AIRPLAN_STORAGE_DIR`. The recommended location is
+`/var/lib/airplan/storage`, inside the image's state volume; any other path,
+such as a bind-mounted host directory, must be writable by the image's user
+(UID 65532). Serve the site through a reverse proxy that terminates TLS. The smallest
+useful Caddyfile forwards everything to the server, which routes API paths
+and object paths itself:
+
+```caddyfile
+plans.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
 Select a profile with `--profile NAME`, `-p NAME`, or `AIRPLAN_PROFILE`.
 `airplan config profiles` lists configured profiles, `airplan config show`
 explains the resolved values, and `airplan config schema` prints the complete
