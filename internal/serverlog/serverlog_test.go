@@ -213,3 +213,50 @@ func TestInfoHTTPLoggingIsQuietExceptServerFailures(t *testing.T) {
 		t.Fatalf("server failure was not logged: %s", output.String())
 	}
 }
+
+func TestHTTPMiddlewareLogsAbortedRequestsAndPropagates(t *testing.T) {
+	const sentinel = "private-capability-url-sentinel"
+	var output bytes.Buffer
+	logger := New(&output, slog.LevelDebug)
+	handler := HTTPMiddleware(
+		logger,
+		"object",
+		func(*http.Request) string { return "object" },
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			panic(http.ErrAbortHandler)
+		}),
+	)
+
+	var recovered any
+	func() {
+		defer func() {
+			recovered = recover()
+		}()
+		handler.ServeHTTP(
+			httptest.NewRecorder(),
+			httptest.NewRequest(http.MethodGet, "/"+sentinel, nil),
+		)
+	}()
+
+	if recovered != http.ErrAbortHandler {
+		t.Fatalf("panic = %v, want http.ErrAbortHandler", recovered)
+	}
+	logs := output.String()
+	for _, want := range []string{
+		"msg=\"request aborted\"",
+		"transport=object",
+		"method=GET",
+		"path=object",
+		"status=200",
+		"duration=",
+		"request_id=",
+	} {
+		if !strings.Contains(logs, want) {
+			t.Fatalf("abort log missing %q: %s", want, logs)
+		}
+	}
+	if strings.Contains(logs, sentinel) {
+		t.Fatalf("abort log leaked path: %s", logs)
+	}
+}

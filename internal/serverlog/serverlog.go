@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -166,6 +167,25 @@ func HTTPMiddleware(
 		)
 		started := time.Now()
 		recorder := &responseRecorder{ResponseWriter: w}
+		defer func() {
+			if recovered := recover(); recovered != nil {
+				if recoveredErr, ok := recovered.(error); ok && errors.Is(recoveredErr, http.ErrAbortHandler) {
+					status := recorder.status
+					if status == 0 {
+						status = http.StatusOK
+					}
+					logger.DebugContext(r.Context(), "request aborted",
+						"transport", transport,
+						"method", safeHTTPMethod(r.Method),
+						"path", requestPath,
+						"status", status,
+						"duration", time.Since(started),
+						"request_id", requestID,
+					)
+				}
+				panic(recovered)
+			}
+		}()
 		next.ServeHTTP(recorder, r)
 		duration := time.Since(started)
 		status := recorder.status
