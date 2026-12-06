@@ -69,8 +69,9 @@ type objectStore interface {
 	// so a caller can leave the upload un-tombstoned and retry (SPEC.md §9).
 	deleteKeys(ctx context.Context, keys []string) error
 
-	// checkReady confirms the backend is usable before any input is consumed,
-	// so a backend that cannot be used fails as a startup error.
+	// checkReady confirms the backend is usable before an operation renders
+	// or stores input, so a backend that cannot be used fails as a startup
+	// error.
 	checkReady(ctx context.Context) error
 }
 

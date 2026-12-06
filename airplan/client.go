@@ -465,8 +465,8 @@ func (c *Client) ensureStorage(ctx context.Context) error {
 		)
 	}
 	// Only the S3 backend is checked here. Its check resolves credentials and
-	// touches nothing else, and a missing credential must fail before input
-	// is consumed. The local backend's check creates the storage directory,
+	// touches nothing else, and a missing credential must fail before the
+	// operation renders or stores input. The local backend's check creates the storage directory,
 	// and this lazy initialization also runs before read-only operations such
 	// as get and list --remote, which must leave no trace on a store that was
 	// never written. ensureWritableStorage performs that check for local.
@@ -484,8 +484,8 @@ func (c *Client) ensureStorage(ctx context.Context) error {
 // start of the first storage-dependent operation.
 //
 // For the local backend it also creates the storage directory and confirms it
-// is writable, as every upload does before it reads its input, so a server
-// fails before listening rather than at its first upload.
+// is writable, as every upload does before it renders or stores its input,
+// so a server fails before listening rather than at its first upload.
 func (c *Client) StorageReady(ctx context.Context) error {
 	if err := c.validate(ctx); err != nil {
 		return err
@@ -496,10 +496,10 @@ func (c *Client) StorageReady(ctx context.Context) error {
 	return c.ensureWritableStorage(ctx)
 }
 
-// ensureWritableStorage is ensureStorage for an operation that reads its
-// input and then writes. For the local backend it also creates the storage
-// directory and confirms it is writable, every time, so a storage_dir that
-// cannot be written fails before any input is read (SPEC.md §7). S3
+// ensureWritableStorage is ensureStorage for an operation that stores its
+// input. For the local backend it also creates the storage directory and
+// confirms it is writable, every time, so a storage_dir that cannot be
+// written fails before the operation renders or stores anything (SPEC.md §7). S3
 // readiness is already checked once by ensureStorage.
 func (c *Client) ensureWritableStorage(ctx context.Context) error {
 	if err := c.ensureStorage(ctx); err != nil {

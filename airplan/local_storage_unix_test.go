@@ -98,6 +98,11 @@ func TestLocalStorageRefusesFIFOWithoutBlocking(t *testing.T) {
 		})
 	}
 
+	// A subtest that could not release a blocked write may have left it
+	// holding the store lock, and this write would then wait for it.
+	if t.Failed() {
+		return
+	}
 	if err := store.putConditionalHeaders(
 		ctx, object{Key: "plan.html", Body: []byte("replacement")}, "", false,
 	); err != nil {

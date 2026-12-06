@@ -535,9 +535,10 @@ func TestHostedMCPReportsLocalBucketWithoutStoragePath(t *testing.T) {
 	}
 	for index, item := range applied.Items {
 		requireLocal(fmt.Sprintf("bulk apply item %d plan", index), item.Plan.Bucket)
-		if item.Result != nil {
-			requireLocal(fmt.Sprintf("bulk apply item %d result", index), item.Result.Result.Bucket)
+		if item.Result == nil {
+			t.Fatalf("bulk apply item %d has no result: %+v", index, item)
 		}
+		requireLocal(fmt.Sprintf("bulk apply item %d result", index), item.Result.Result.Bucket)
 	}
 	var purge PurgePlan
 	if err := json.Unmarshal(call("preview_purge", map[string]any{"all": true}, false), &purge); err != nil {

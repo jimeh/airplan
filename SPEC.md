@@ -1866,8 +1866,9 @@ local filesystem. It needs no credentials. The directory is created by a
 readiness check that also confirms it is writable: `serve` performs it at
 startup, and every upload, document revision, and update performs it before
 it renders or stores its input, so an unusable `storage_dir` fails before
-any upload work. Classifying named input files may read their first bytes
-earlier, and `serve` receives a request body before the operation runs.
+anything is rendered or stored. Classifying named input files may read their
+first bytes earlier, and `serve` receives a request body before the operation
+runs.
 Other writes create the directory when they first write. Read-only
 operations (`get`, `list --remote`, `sync`, and metadata reads) never create
 it: a missing directory is read as an empty listing or a not-found object.

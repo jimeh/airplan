@@ -144,8 +144,8 @@ func (s *localStorage) withLock(
 // checkReady prepares the store for writes: it creates the directories, and
 // under the same lock and in the same directory a real write uses, it creates
 // and removes a file. A directory that exists but is read-only fails here,
-// before any input has been consumed. StorageReady and every operation that
-// reads input before writing call it (see Client.ensureWritableStorage); the
+// before the operation renders or stores anything. StorageReady and every
+// operation that stores input call it (see Client.ensureWritableStorage); the
 // lazy initialization that also runs before read-only operations does not,
 // which is what keeps a read from creating the directory.
 func (s *localStorage) checkReady(ctx context.Context) error {

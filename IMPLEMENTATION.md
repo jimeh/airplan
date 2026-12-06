@@ -826,12 +826,15 @@ storage-dependent operation. This preserves config-free manifest list and
 manifest purge preview; the connection settings, including a `local`
 profile's `public_base_url`, are only required once storage is used. For S3
 the lazy initialization resolves credentials, which keeps credential failure
-before input consumption or state mutation. For `local` it creates nothing,
-so read-only operations leave a missing directory missing; instead every
-operation that reads input and then writes (document, bundle, and collection
+before the operation renders or stores input or mutates state. For `local` it
+creates nothing, so read-only operations leave a missing directory missing;
+instead every operation that stores input (document, bundle, and collection
 upload, document revision, and update) runs the store's readiness check
 first, through `ensureWritableStorage`, so an unusable `storage_dir` fails
-before input is read. `serve` calls the explicit readiness check during
+before anything is rendered or stored. Input handling outside the operation
+comes earlier: the CLI and stdio MCP may read the first bytes of named files
+to classify them, and the REST adapter spools a request body before it calls
+the operation. `serve` calls the explicit readiness check during
 startup so a long-running service fails before listening.
 
 Operations never name the S3 client. They use one unexported concrete
