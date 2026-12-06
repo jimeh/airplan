@@ -52,9 +52,9 @@ func isRandomDir(seg string) bool {
 }
 
 // KeyFromURLOrKey resolves a remote management target (SPEC.md §9): a full
-// URL (public_base_url-based or path-style), a bare object key, or the random
-// directory itself. When a key_prefix is configured, the target must fall
-// under it. cfg may be nil for bare keys.
+// URL (public_base_url-based, public_base_url_aliases-based, or path-style),
+// a bare object key, or the random directory itself. When a key_prefix is
+// configured, the target must fall under it. cfg may be nil for bare keys.
 func KeyFromURLOrKey(cfg *Config, s string) (string, error) {
 	key, err := keyFromURLOrKey(cfg, s)
 	if err != nil {
@@ -80,45 +80,78 @@ func keyFromURLOrKey(cfg *Config, s string) (string, error) {
 		}
 
 		key = strings.TrimPrefix(u.Path, "/")
-		switch {
-		case cfg != nil && baseURLMatches(cfg.PublicBaseURL, u):
-			// A public_base_url may itself carry a path
-			// (https://cdn.example.com/plans); strip that path from
-			// the key.
-			b, _ := url.Parse(cfg.PublicBaseURL)
-			basePath := strings.Trim(b.Path, "/")
-			if basePath != "" {
-				key = strings.TrimPrefix(key, basePath+"/")
-			}
-		case cfg != nil && baseURLMatches(cfg.Endpoint, u):
-			// Path-style URLs (<endpoint>/<bucket>/<key>) carry the
-			// endpoint path and bucket before the key.
-			b, _ := url.Parse(cfg.Endpoint)
-			basePath := strings.Trim(b.Path, "/")
-			if basePath != "" {
-				key = strings.TrimPrefix(key, basePath+"/")
-			}
-			key, err = stripURLBucket(key, cfg.Bucket, s)
+		if cfg != nil {
+			key, err = resolveURLKey(cfg, u, key, s)
 			if err != nil {
 				return "", err
 			}
-		case cfg != nil && cfg.Endpoint == "" &&
-			cfg.PublicBaseURL == "" && cfg.Bucket != "":
-			// Keep accepting path-style URLs when only the bucket is
-			// available to the library caller.
-			key, err = stripURLBucket(key, cfg.Bucket, s)
-			if err != nil {
-				return "", err
-			}
-		case cfg != nil &&
-			(cfg.Endpoint != "" || cfg.PublicBaseURL != ""):
-			return "", fmt.Errorf(
-				"airplan: URL %q does not match the configured endpoint "+
-					"or public_base_url", s)
 		}
 	}
 
 	return validateTarget(cfg, key)
+}
+
+func resolveURLKey(
+	cfg *Config, u *url.URL, key, rawURL string,
+) (string, error) {
+	if baseURLMatches(cfg.PublicBaseURL, u) {
+		// A public_base_url may itself carry a path
+		// (https://cdn.example.com/plans); strip that path from
+		// the key.
+		return stripBasePath(key, cfg.PublicBaseURL), nil
+	}
+	if alias, ok := matchingBaseURL(cfg.PublicBaseURLAliases, u); ok {
+		return stripBasePath(key, alias), nil
+	}
+	if baseURLMatches(cfg.Endpoint, u) {
+		// Path-style URLs (<endpoint>/<bucket>/<key>) carry the
+		// endpoint path and bucket before the key.
+		return stripURLBucket(
+			stripBasePath(key, cfg.Endpoint), cfg.Bucket, rawURL,
+		)
+	}
+	if cfg.Endpoint == "" && cfg.PublicBaseURL == "" &&
+		len(cfg.PublicBaseURLAliases) == 0 && cfg.Bucket != "" {
+		// Keep accepting path-style URLs when only the bucket is
+		// available to the library caller.
+		return stripURLBucket(key, cfg.Bucket, rawURL)
+	}
+	if cfg.Endpoint != "" || cfg.PublicBaseURL != "" ||
+		len(cfg.PublicBaseURLAliases) > 0 {
+		return "", fmt.Errorf(
+			"airplan: URL %q does not match the configured endpoint, "+
+				"public_base_url, or public_base_url_aliases", rawURL)
+	}
+	return key, nil
+}
+
+func matchingBaseURL(bases []string, u *url.URL) (string, bool) {
+	for _, base := range bases {
+		trimmed := strings.TrimSpace(base)
+		if baseURLMatches(trimmed, u) {
+			return trimmed, true
+		}
+	}
+	return "", false
+}
+
+func stripBasePath(key, base string) string {
+	b, err := url.Parse(base)
+	if err != nil {
+		return key
+	}
+	basePath := normalizedBasePath(b)
+	if basePath == "" {
+		return key
+	}
+	return strings.TrimPrefix(key, basePath+"/")
+}
+
+// normalizedBasePath strips the single leading root slash and any trailing
+// slashes while preserving any additional leading empty path segments (e.g.
+// "//plans" -> "/plans") so base-path matching and stripping stay symmetric.
+func normalizedBasePath(b *url.URL) string {
+	return strings.TrimRight(strings.TrimPrefix(b.Path, "/"), "/")
 }
 
 func stripURLBucket(path, bucket, rawURL string) (string, error) {
@@ -145,7 +178,7 @@ func baseURLMatches(base string, u *url.URL) bool {
 		!strings.EqualFold(b.Host, u.Host) {
 		return false
 	}
-	basePath := strings.Trim(b.Path, "/")
+	basePath := normalizedBasePath(b)
 	if basePath == "" {
 		return true
 	}

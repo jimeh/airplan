@@ -180,6 +180,182 @@ func TestKeyFromURLOrKeyPrefixAndEncodedPaths(t *testing.T) {
 	}
 }
 
+func TestKeyFromURLOrKeyPublicBaseURLAliases(t *testing.T) {
+	t.Run("matches aliases after public_base_url and before endpoint", func(t *testing.T) {
+		cfg := &Config{
+			Endpoint:      "https://s3.example.com/storage",
+			Bucket:        "plans",
+			PublicBaseURL: "https://plans.example.com/v2",
+			PublicBaseURLAliases: []string{
+				"https://old.example.com",
+				" https://legacy.example.com/shared/plans/ ",
+				"https://plans.example.com/v1",
+				"https://s3.example.com/alias-direct",
+			},
+		}
+
+		for _, tc := range []struct {
+			name    string
+			in      string
+			want    string
+			wantErr bool
+		}{
+			{
+				name: "primary public_base_url",
+				in:   "https://plans.example.com/v2/" + testDir + "/plan.html",
+				want: testDir + "/plan.html",
+			},
+			{
+				name: "bare host alias",
+				in:   "https://old.example.com/" + testDir + "/plan.html",
+				want: testDir + "/plan.html",
+			},
+			{
+				name: "case-insensitive host and http/https equivalence",
+				in:   "http://OLD.Example.COM/" + testDir + "/plan.html",
+				want: testDir + "/plan.html",
+			},
+			{
+				name: "path-prefixed alias with whitespace",
+				in:   "https://legacy.example.com/shared/plans/" + testDir + "/docs/design.html",
+				want: testDir + "/docs/design.html",
+			},
+			{
+				name: "alias sharing host with public_base_url under different path",
+				in:   "https://plans.example.com/v1/" + testDir + "/plan.md",
+				want: testDir + "/plan.md",
+			},
+			{
+				name: "alias checked before endpoint",
+				in:   "https://s3.example.com/alias-direct/" + testDir + "/plan.html",
+				want: testDir + "/plan.html",
+			},
+			{
+				name: "endpoint path-style still works",
+				in:   "https://s3.example.com/storage/plans/" + testDir + "/plan.html",
+				want: testDir + "/plan.html",
+			},
+			{
+				name: "query and fragment stripped",
+				in:   "https://legacy.example.com/shared/plans/" + testDir + "/plan.html?utm_source=slack&ref=1#summary",
+				want: testDir + "/plan.html",
+			},
+			{
+				name: "alias directory target",
+				in:   "https://old.example.com/" + testDir,
+				want: testDir,
+			},
+			{
+				name: "alias marker target",
+				in:   "https://legacy.example.com/shared/plans/" + testDir + "/" + MarkerFilename,
+				want: testDir + "/" + MarkerFilename,
+			},
+			{
+				name:    "segment boundary enforced on alias path prefix",
+				in:      "https://legacy.example.com/shared/plansx/" + testDir + "/plan.html",
+				wantErr: true,
+			},
+			{
+				name:    "alias prefix alone without key rejected",
+				in:      "https://legacy.example.com/shared/plans",
+				wantErr: true,
+			},
+			{
+				name:    "foreign URL rejected",
+				in:      "https://evil.example.com/" + testDir + "/plan.html",
+				wantErr: true,
+			},
+			{
+				name:    "non-airplan path under alias rejected",
+				in:      "https://old.example.com/not-a-random-dir/plan.html",
+				wantErr: true,
+			},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				got, err := KeyFromURLOrKey(cfg, tc.in)
+				if (err != nil) != tc.wantErr {
+					t.Fatalf("KeyFromURLOrKey(%q) error = %v, wantErr %v",
+						tc.in, err, tc.wantErr)
+				}
+				if got != tc.want {
+					t.Fatalf("KeyFromURLOrKey(%q) = %q, want %q",
+						tc.in, got, tc.want)
+				}
+			})
+		}
+	})
+
+	t.Run("enforces key_prefix confinement and encoded paths", func(t *testing.T) {
+		cfg := &Config{
+			PublicBaseURL:        "https://plans.example.com",
+			PublicBaseURLAliases: []string{"https://CDN.example.com/team%20plans/"},
+			KeyPrefix:            "team/Jiméh plans",
+		}
+		key := "team/Jiméh plans/" + testDir + "/plan #1.html"
+		got, err := KeyFromURLOrKey(cfg,
+			"https://cdn.example.com/team%20plans/team/Jim%C3%A9h%20plans/"+
+				testDir+"/plan%20%231.html?view=1#top")
+		if err != nil || got != key {
+			t.Fatalf("KeyFromURLOrKey() = %q, %v; want %q", got, err, key)
+		}
+
+		for _, outside := range []string{
+			"https://cdn.example.com/team%20plans/team/other/" + testDir + "/plan.html",
+			"https://cdn.example.com/team%20plans/" + testDir + "/plan.html",
+		} {
+			if _, err := KeyFromURLOrKey(cfg, outside); err == nil {
+				t.Fatalf("out-of-prefix alias URL %q accepted", outside)
+			}
+		}
+	})
+
+	t.Run("rejects foreign URLs when only aliases and bucket are configured", func(t *testing.T) {
+		cfg := &Config{
+			Bucket:               "plans",
+			PublicBaseURLAliases: []string{"https://old.example.com"},
+		}
+		got, err := KeyFromURLOrKey(cfg,
+			"https://old.example.com/"+testDir+"/plan.html")
+		if err != nil || got != testDir+"/plan.html" {
+			t.Fatalf("alias match = %q, %v", got, err)
+		}
+		if _, err := KeyFromURLOrKey(cfg,
+			"https://foreign.example.com/plans/"+testDir+"/plan.html"); err == nil {
+			t.Fatal("foreign URL accepted via bucket fallback despite configured alias")
+		}
+	})
+
+	t.Run("public_base_url takes precedence over aliases on same host", func(t *testing.T) {
+		cfg := &Config{
+			PublicBaseURL:        "https://plans.example.com/v2",
+			PublicBaseURLAliases: []string{"https://plans.example.com"},
+		}
+		got, err := KeyFromURLOrKey(cfg,
+			"https://plans.example.com/v2/"+testDir+"/plan.html")
+		if err != nil || got != testDir+"/plan.html" {
+			t.Fatalf("KeyFromURLOrKey() = %q, %v; want %q",
+				got, err, testDir+"/plan.html")
+		}
+	})
+
+	t.Run("preserves leading empty path segments in alias base path", func(t *testing.T) {
+		cfg := &Config{
+			PublicBaseURL:        "https://plans.example.com",
+			PublicBaseURLAliases: []string{"https://legacy.example//plans"},
+		}
+		got, err := KeyFromURLOrKey(cfg,
+			"https://legacy.example//plans/"+testDir+"/plan.html")
+		if err != nil || got != testDir+"/plan.html" {
+			t.Fatalf("KeyFromURLOrKey(//plans) = %q, %v; want %q",
+				got, err, testDir+"/plan.html")
+		}
+		if _, err := KeyFromURLOrKey(cfg,
+			"https://legacy.example/plans/"+testDir+"/plan.html"); err == nil {
+			t.Fatal("single-slash /plans URL matched //plans alias")
+		}
+	})
+}
+
 func TestKeyMatchesPrefix(t *testing.T) {
 	for _, tt := range []struct {
 		key, prefix string

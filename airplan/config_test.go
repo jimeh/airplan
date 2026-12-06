@@ -2309,3 +2309,359 @@ storage_dir = "/plans"
 			}
 		})
 }
+
+func TestLoadConfigPublicBaseURLAliases(t *testing.T) {
+	t.Run("root TOML and profile inheritance", func(t *testing.T) {
+		path := writeConfig(t, `
+endpoint = "https://s3.example.com"
+bucket = "plans"
+public_base_url = "https://plans.example.com"
+public_base_url_aliases = [
+  "https://old.example.com",
+  "https://legacy.example.com/plans",
+]
+
+[profiles.inherited]
+bucket = "inherited-plans"
+
+[profiles.replaced]
+bucket = "replaced-plans"
+public_base_url_aliases = ["https://work-old.example.com/docs"]
+
+[profiles.cleared]
+bucket = "cleared-plans"
+public_base_url_aliases = []
+`, 0o600)
+
+		inherited, err := ResolveConfig(ConfigOptions{
+			Path: path, Profile: "inherited", Getenv: envMap(nil),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantRoot := []string{
+			"https://old.example.com",
+			"https://legacy.example.com/plans",
+		}
+		if !reflect.DeepEqual(inherited.Config.PublicBaseURLAliases, wantRoot) {
+			t.Fatalf("inherited aliases = %#v, want %#v",
+				inherited.Config.PublicBaseURLAliases, wantRoot)
+		}
+		if got := inherited.Fields["public_base_url_aliases"].Source; got == nil ||
+			got.Kind != ConfigSourceRoot ||
+			got.Name != "root.public_base_url_aliases" {
+			t.Fatalf("inherited source = %#v", got)
+		}
+		if err := inherited.Config.Validate(); err != nil {
+			t.Fatalf("inherited Validate() = %v", err)
+		}
+
+		replaced, err := ResolveConfig(ConfigOptions{
+			Path: path, Profile: "replaced", Getenv: envMap(nil),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantReplaced := []string{"https://work-old.example.com/docs"}
+		if !reflect.DeepEqual(replaced.Config.PublicBaseURLAliases, wantReplaced) {
+			t.Fatalf("replaced aliases = %#v, want %#v",
+				replaced.Config.PublicBaseURLAliases, wantReplaced)
+		}
+		replacedField := replaced.Fields["public_base_url_aliases"]
+		if replacedField.Source == nil ||
+			replacedField.Source.Kind != ConfigSourceProfile ||
+			replacedField.Source.Name != "profiles.replaced.public_base_url_aliases" ||
+			len(replacedField.Sources) != 2 {
+			t.Fatalf("replaced field resolution = %#v", replacedField)
+		}
+
+		cleared, err := ResolveConfig(ConfigOptions{
+			Path: path, Profile: "cleared", Getenv: envMap(nil),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if cleared.Config.PublicBaseURLAliases == nil ||
+			len(cleared.Config.PublicBaseURLAliases) != 0 {
+			t.Fatalf("cleared aliases = %#v, want non-nil empty slice",
+				cleared.Config.PublicBaseURLAliases)
+		}
+		if got := cleared.Fields["public_base_url_aliases"].Source; got == nil ||
+			got.Kind != ConfigSourceProfile ||
+			got.Name != "profiles.cleared.public_base_url_aliases" {
+			t.Fatalf("cleared source = %#v", got)
+		}
+		if err := cleared.Config.Validate(); err != nil {
+			t.Fatalf("cleared Validate() = %v", err)
+		}
+	})
+
+	t.Run("env var parsing precedence and overrides", func(t *testing.T) {
+		path := writeConfig(t, `
+endpoint = "https://s3.example.com"
+bucket = "plans"
+public_base_url_aliases = ["https://root.example.com"]
+
+[profiles.work]
+public_base_url_aliases = ["https://profile.example.com"]
+`, 0o600)
+
+		env := envMap(map[string]string{
+			"AIRPLAN_PUBLIC_BASE_URL_ALIASES": " https://env1.example.com , https://env2.example.com/plans ",
+		})
+		res, err := ResolveConfig(ConfigOptions{
+			Path: path, Profile: "work", Getenv: env,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantEnv := []string{
+			"https://env1.example.com",
+			"https://env2.example.com/plans",
+		}
+		if !reflect.DeepEqual(res.Config.PublicBaseURLAliases, wantEnv) {
+			t.Fatalf("env aliases = %#v, want %#v",
+				res.Config.PublicBaseURLAliases, wantEnv)
+		}
+		if got := res.Fields["public_base_url_aliases"].Source; got == nil ||
+			got.Kind != ConfigSourceEnv ||
+			got.Name != "AIRPLAN_PUBLIC_BASE_URL_ALIASES" {
+			t.Fatalf("env source = %#v", got)
+		}
+
+		overridden, err := ResolveConfig(ConfigOptions{
+			Path: path, Profile: "work", Getenv: env,
+			Overrides: Settings{
+				PublicBaseURLAliases: []string{" https://override.example.com/plans "},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		wantOverride := []string{"https://override.example.com/plans"}
+		if !reflect.DeepEqual(overridden.Config.PublicBaseURLAliases, wantOverride) {
+			t.Fatalf("override aliases = %#v, want %#v",
+				overridden.Config.PublicBaseURLAliases, wantOverride)
+		}
+		if got := overridden.Fields["public_base_url_aliases"].Source; got == nil ||
+			got.Kind != ConfigSourceOverride ||
+			got.Name != "ConfigOptions.Overrides.public_base_url_aliases" {
+			t.Fatalf("override source = %#v", got)
+		}
+
+		// TOML values with surrounding whitespace are normalized in Config while
+		// unset stays nil.
+		paddedCfg, err := LoadConfig(ConfigOptions{
+			Path: writeConfig(t, `
+endpoint = "https://s3.example.com"
+bucket = "plans"
+public_base_url_aliases = [" https://legacy.example/plans "]
+`, 0o600),
+			Getenv: envMap(nil),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(paddedCfg.PublicBaseURLAliases, []string{"https://legacy.example/plans"}) {
+			t.Fatalf("padded TOML aliases = %#v", paddedCfg.PublicBaseURLAliases)
+		}
+		unsetCfg, err := LoadConfig(ConfigOptions{
+			Path:   missingPath(t),
+			Getenv: envMap(nil),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if unsetCfg.PublicBaseURLAliases != nil {
+			t.Fatalf("unset aliases = %#v, want nil", unsetCfg.PublicBaseURLAliases)
+		}
+
+		clearedOverride, err := ResolveConfig(ConfigOptions{
+			Path: path, Profile: "work", Getenv: env,
+			Overrides: Settings{
+				PublicBaseURLAliases: []string{},
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if clearedOverride.Config.PublicBaseURLAliases == nil ||
+			len(clearedOverride.Config.PublicBaseURLAliases) != 0 {
+			t.Fatalf("cleared override aliases = %#v, want empty slice",
+				clearedOverride.Config.PublicBaseURLAliases)
+		}
+		if got := clearedOverride.Fields["public_base_url_aliases"].Source; got == nil ||
+			got.Kind != ConfigSourceOverride {
+			t.Fatalf("cleared override source = %#v", got)
+		}
+
+		emptyEnv, err := LoadConfig(ConfigOptions{
+			Path: path, Profile: "work",
+			Getenv: envMap(map[string]string{
+				"AIRPLAN_PUBLIC_BASE_URL_ALIASES": "",
+			}),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(emptyEnv.PublicBaseURLAliases, []string{"https://profile.example.com"}) {
+			t.Fatalf("empty env aliases = %#v, want profile aliases",
+				emptyEnv.PublicBaseURLAliases)
+		}
+	})
+
+	t.Run("rejects malformed comma-separated env values", func(t *testing.T) {
+		for _, tc := range []struct {
+			name  string
+			value string
+		}{
+			{name: "whitespace only", value: "   "},
+			{name: "single comma", value: ","},
+			{name: "trailing comma", value: "https://a.example.com,"},
+			{name: "leading comma", value: ",https://a.example.com"},
+			{name: "double comma", value: "https://a.example.com,,https://b.example.com"},
+			{name: "whitespace element", value: "https://a.example.com,   ,https://b.example.com"},
+		} {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := LoadConfig(ConfigOptions{
+					Path: missingPath(t),
+					Getenv: envMap(map[string]string{
+						"AIRPLAN_PUBLIC_BASE_URL_ALIASES": tc.value,
+					}),
+				})
+				assertErrorContains(t, err,
+					"AIRPLAN_PUBLIC_BASE_URL_ALIASES", "empty alias")
+			})
+		}
+	})
+
+	t.Run("validates aliases across backends consistently with public_base_url", func(t *testing.T) {
+		for _, tc := range []struct {
+			name    string
+			aliases []string
+			wantErr string
+		}{
+			{name: "empty element", aliases: []string{""}, wantErr: "empty alias"},
+			{name: "whitespace element", aliases: []string{"   "}, wantErr: "empty alias"},
+			{
+				name:    "second element empty",
+				aliases: []string{"https://a.example.com", " "},
+				wantErr: "empty alias",
+			},
+			{
+				name:    "missing scheme",
+				aliases: []string{"old.example.com"},
+				wantErr: "scheme must be http or https",
+			},
+			{
+				name:    "unsupported scheme",
+				aliases: []string{"ftp://old.example.com"},
+				wantErr: "scheme must be http or https",
+			},
+			{
+				name:    "missing host",
+				aliases: []string{"https:///plans"},
+				wantErr: "host is required",
+			},
+			{
+				name:    "userinfo",
+				aliases: []string{"https://user@old.example.com"},
+				wantErr: "user info",
+			},
+			{
+				name:    "query",
+				aliases: []string{"https://old.example.com?x=1"},
+				wantErr: "query",
+			},
+			{
+				name:    "fragment",
+				aliases: []string{"https://old.example.com#section"},
+				wantErr: "fragment",
+			},
+			{
+				name:    "invalid utf8",
+				aliases: []string{"https://\xff.example.com"},
+				wantErr: "UTF-8",
+			},
+		} {
+			t.Run("s3/"+tc.name, func(t *testing.T) {
+				cfg := &Config{
+					Endpoint:             "https://s3.example.com",
+					Bucket:               "plans",
+					PublicBaseURLAliases: tc.aliases,
+				}
+				assertErrorContains(t, cfg.Validate(),
+					"public_base_url_aliases", tc.wantErr)
+			})
+			t.Run("local/"+tc.name, func(t *testing.T) {
+				cfg := &Config{
+					Backend:              BackendLocal,
+					StorageDir:           "/plans",
+					PublicBaseURL:        "https://plans.example.com",
+					PublicBaseURLAliases: tc.aliases,
+				}
+				assertErrorContains(t, cfg.Validate(),
+					"public_base_url_aliases", tc.wantErr)
+			})
+		}
+
+		// Trimmed valid aliases pass on S3 and local, and local does not apply
+		// served-prefix path restrictions to aliases.
+		s3Valid := &Config{
+			Endpoint:      "https://s3.example.com",
+			Bucket:        "plans",
+			PublicBaseURL: "https://plans.example.com",
+			PublicBaseURLAliases: []string{
+				" https://old.example.com/plans/ ",
+				"http://localhost:8080/legacy",
+			},
+		}
+		if err := s3Valid.Validate(); err != nil {
+			t.Fatalf("s3 valid aliases rejected: %v", err)
+		}
+
+		localValid := &Config{
+			Backend:       BackendLocal,
+			StorageDir:    "/plans",
+			PublicBaseURL: "https://plans.example.com/plans",
+			PublicBaseURLAliases: []string{
+				"https://old.example.com/api",
+				"https://legacy.example.com/a//b",
+			},
+		}
+		if err := localValid.Validate(); err != nil {
+			t.Fatalf("local valid aliases rejected: %v", err)
+		}
+
+		// Local still requires public_base_url even when aliases are set.
+		localMissingPublic := &Config{
+			Backend:              BackendLocal,
+			StorageDir:           "/plans",
+			PublicBaseURLAliases: []string{"https://old.example.com"},
+		}
+		assertErrorContains(t, localMissingPublic.Validate(), "public_base_url")
+
+		// Airplan backend ignores inactive storage URLs and does not emit an
+		// inactive-field warning for public_base_url_aliases (matching
+		// public_base_url).
+		airplanCfg, err := LoadConfig(ConfigOptions{
+			Path: writeConfig(t, `
+backend = "airplan"
+api_url = "https://airplan.example.com"
+api_token = "token"
+public_base_url = "://invalid"
+public_base_url_aliases = ["://invalid", ""]
+`, 0o600),
+			Getenv: envMap(nil),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(airplanCfg.Warnings) != 0 {
+			t.Fatalf("airplan warnings = %#v, want none", airplanCfg.Warnings)
+		}
+		if err := airplanCfg.Validate(); err != nil {
+			t.Fatalf("airplan Validate() = %v", err)
+		}
+	})
+}

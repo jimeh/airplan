@@ -72,6 +72,7 @@ func TestConfigSchemaShape(t *testing.T) {
 		"no_source",
 		"profiles",
 		"public_base_url",
+		"public_base_url_aliases",
 		"region",
 		"repo",
 		"secret_access_key",
@@ -94,6 +95,13 @@ func TestConfigSchemaShape(t *testing.T) {
 	rootAvailableThemes := objectAt(t, props, "available_themes")
 	if got := rootAvailableThemes["uniqueItems"]; got != true {
 		t.Fatalf("root available_themes uniqueItems = %v, want true", got)
+	}
+	rootAliases := objectAt(t, props, "public_base_url_aliases")
+	if got := rootAliases["type"]; got != "array" {
+		t.Fatalf("root public_base_url_aliases type = %v, want array", got)
+	}
+	if got := objectAt(t, rootAliases, "items")["type"]; got != "string" {
+		t.Fatalf("root public_base_url_aliases items type = %v, want string", got)
 	}
 
 	profiles := objectAt(t, props, "profiles")
