@@ -99,8 +99,9 @@ Authorization header are not supported.
 
 The MCP server exposes upload, revision, list, inspect, delete, sync, two-phase
 purge, and preview-first document upgrade tools. Hosted MCP accepts inline UTF-8
-pages and base64 assets, but never server-local paths. Inline assets have a 32
-MiB decoded aggregate limit in addition to the hosted request-body limit.
+pages, base64 assets, and inline collections (`content` or `content_base64`),
+but never server-local paths. Inline assets and inline collections each have a
+32 MiB decoded aggregate limit in addition to the hosted request-body limit.
 
 Local agents can run `airplan mcp` as a stdio server. Stdio follows the selected
 `s3` or `airplan` profile and adds path-based upload tools when the operation is

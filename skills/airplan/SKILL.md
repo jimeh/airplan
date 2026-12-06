@@ -86,8 +86,9 @@ With MCP, use inline `upload_document` for generated text and small assets. Use
 `upload_paths` when the local tool can infer a mixed local file set, or
 `upload_document_files` when explicit document roles are preferable for screenshots,
 recordings, or other files that should not be base64-buffered. Hosted MCP does
-not expose local-file tools. Inline MCP assets have a 32 MiB decoded aggregate
-limit; use the local-file tool or REST for larger assets.
+not expose local-file tools. Inline MCP assets and inline collection payloads
+have a 32 MiB decoded aggregate limit; use the local-file tools or REST for
+larger files.
 
 ### Revise an existing document
 
@@ -171,6 +172,11 @@ airplan --json screenshot.png demo.webm
 Multiple named files without Markdown or HTML automatically form a collection.
 A single recognized media or binary file does too. Use `--collection` to force
 any named set into a collection. `--files` remains a compatibility alias.
+
+With MCP, use `upload_collection` for inline UTF-8 text or small base64 files
+(up to the 32 MiB decoded aggregate limit), or use `upload_files` or
+`upload_paths` when local-file tools are available over stdio so larger files
+are not base64-buffered.
 
 For a substantial recording, supply a longer explicit timeout such as
 `--timeout 2m`; do not inspect configuration or credentials to discover the
