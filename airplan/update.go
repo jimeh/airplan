@@ -633,7 +633,7 @@ func (c *Client) prepareRevisionTarget(
 	target, err := c.loadRevisionDocumentForUpdate(ctx, targetValue)
 	if err != nil {
 		var refusal *updateRefusalError
-		if errors.As(err, &refusal) {
+		if errors.As(err, &refusal) || errors.Is(err, ErrInvalidTarget) {
 			return nil, nil, err
 		}
 		if errors.Is(err, errRevisionTransitionReserved) {
@@ -644,18 +644,19 @@ func (c *Client) prepareRevisionTarget(
 		plan, planErr := c.PlanUpgradeDocument(
 			ctx, targetValue, UpgradeDocumentOptions{},
 		)
-		if planErr != nil || plan.State == UpgradeStateCurrent {
+		if planErr != nil {
+			if errors.Is(planErr, ErrInvalidTarget) {
+				return nil, nil, planErr
+			}
+			return nil, nil, err
+		}
+		if plan.State == UpgradeStateCurrent {
 			return nil, nil, err
 		}
 		if plan.State != UpgradeStateUpgradeable {
-			kind := updateRefusalInvalidTarget
-			switch plan.State {
-			case UpgradeStateMissing:
-				kind = updateRefusalMissing
-			case UpgradeStateInvalid:
-				kind = updateRefusalInvalidUpload
+			return nil, nil, &updateRefusalError{
+				kind: upgradeRefusalKindForState(plan.State), err: err,
 			}
-			return nil, nil, &updateRefusalError{kind: kind, err: err}
 		}
 		if _, upgradeErr := c.UpgradeDocument(ctx, *plan); upgradeErr != nil {
 			return nil, nil, fmt.Errorf(
@@ -765,9 +766,12 @@ func (c *Client) prepareRevisionTarget(
 			return nil, nil, planErr
 		}
 		if plan.State != UpgradeStateUpgradeable {
-			return nil, nil, fmt.Errorf(
-				"airplan: latest revision requires an upgrade: %s", plan.Reason,
-			)
+			return nil, nil, &updateRefusalError{
+				kind: upgradeRefusalKindForState(plan.State),
+				err: fmt.Errorf(
+					"airplan: latest revision requires an upgrade: %s", plan.Reason,
+				),
+			}
 		}
 		if _, upgradeErr := c.UpgradeDocument(ctx, *plan); upgradeErr != nil {
 			return nil, nil, fmt.Errorf(
@@ -780,6 +784,17 @@ func (c *Client) prepareRevisionTarget(
 		}
 	}
 	return target, latest, nil
+}
+
+func upgradeRefusalKindForState(state UpgradeState) updateRefusalKind {
+	switch state {
+	case UpgradeStateMissing:
+		return updateRefusalMissing
+	case UpgradeStateInvalid:
+		return updateRefusalInvalidUpload
+	default:
+		return updateRefusalInvalidTarget
+	}
 }
 
 func (c *Client) repairFirstRevisionPromotionFromMember(
@@ -874,12 +889,12 @@ func (c *Client) loadRevisionDocument(ctx context.Context, target string) (*revi
 	if err != nil {
 		return nil, err
 	}
+	if err := validateManagedTarget("update", key, dirPrefix, marker); err != nil {
+		return nil, err
+	}
 	if !sharesCurrentMarkerFormat(marker.Version) || marker.Kind != UploadKindDocument ||
 		marker.Format != "md" || marker.Source == "" || marker.Render == nil {
 		return nil, errors.New("airplan: update requires a complete v6 or later source-backed Markdown document; run upgrade first")
-	}
-	if err := validateManagedTarget("update", key, dirPrefix, marker); err != nil {
-		return nil, err
 	}
 	pageKey := dirPrefix + marker.Page
 	sourceKey := dirPrefix + marker.Source

@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync/atomic"
@@ -516,6 +517,69 @@ func TestAirplanBackendPreservesNotFoundAndInvalidTargetErrors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	collection, err := serverClient.UploadFiles(ctx, FilesInput{
+		Files: []FileInput{{
+			Name:   "notes.txt",
+			Reader: strings.NewReader("notes\n"),
+			Size:   6,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	customTemplatePath := filepath.Join(t.TempDir(), "custom.html")
+	if err := os.WriteFile(
+		customTemplatePath,
+		[]byte(`<!doctype html><title>{{.Title}}</title>{{.RenderedHTML}}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	customClient, err := New(ctx, &Config{
+		Backend:       BackendLocal,
+		StorageDir:    storageDir,
+		PublicBaseURL: "https://plans.example.com",
+		ManifestPath:  manifestPath,
+		Template:      customTemplatePath,
+		Repository:    "none",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	customDoc, err := customClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Custom\n\nInitial.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	olderCustomDoc, err := customClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Older custom\n\nInitial.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	olderMarkerBytes, _, _, err := customClient.st.getBytesWithETag(ctx, olderCustomDoc.MarkerKey, MaxMarkerSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	olderMarker, err := DecodeUploadMarker(olderMarkerBytes, olderCustomDoc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	olderMarker.Render.Generation = RendererGeneration - 1
+	updatedOlderMarker, err := EncodeUploadMarker(*olderMarker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := customClient.st.put(ctx, object{
+		Key:         olderCustomDoc.MarkerKey,
+		Body:        updatedOlderMarker,
+		ContentType: markerContentType,
+	}); err != nil {
+		t.Fatal(err)
+	}
 	missingPayloadDoc, err := serverClient.Upload(ctx, Input{
 		Reader: strings.NewReader("# Missing payload\n"),
 		Name:   "missing-payload.md",
@@ -663,6 +727,47 @@ func TestAirplanBackendPreservesNotFoundAndInvalidTargetErrors(t *testing.T) {
 			assertRemoteSentinel(t, "invalid "+target, err, ErrInvalidTarget, ErrNotFound)
 			_, err = remote.UpdateDocument(ctx, newLegacy(target))
 			assertRemoteSentinel(t, "UpdateDocument invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+
+		for _, tc := range []struct {
+			name   string
+			target string
+		}{
+			{name: "undeclared html child", target: htmlDoc.ID + "/typo.html"},
+			{name: "undeclared collection child", target: collection.ID + "/typo.html"},
+			{name: "collection url", target: collection.URL},
+			{name: "custom template mismatch", target: customDoc.URL},
+			{name: "older renderer ineligible custom template", target: olderCustomDoc.URL},
+		} {
+			for _, op := range []struct {
+				name string
+				call func(string) error
+			}{
+				{
+					name: "CreateDocumentRevision",
+					call: func(target string) error {
+						_, err := remote.CreateDocumentRevision(ctx, newRev(target))
+						return err
+					},
+				},
+				{
+					name: "UpdateDocument",
+					call: func(target string) error {
+						_, err := remote.UpdateDocument(ctx, newLegacy(target))
+						return err
+					},
+				},
+			} {
+				err := op.call(tc.target)
+				label := op.name + " " + tc.name
+				assertRemoteSentinel(t, label, err, ErrInvalidTarget, ErrNotFound)
+				var problem *httpapi.ProblemError
+				if !errors.As(err, &problem) ||
+					problem.Problem.Status != http.StatusUnprocessableEntity ||
+					problem.Problem.Code != "invalid_target" {
+					t.Fatalf("%s: problem = %+v, err = %v, want 422 invalid_target", label, problem, err)
+				}
+			}
 		}
 
 		mismatchRev := newRev(mdDoc.URL)

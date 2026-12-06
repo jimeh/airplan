@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -249,6 +250,60 @@ func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	customTemplatePath := filepath.Join(t.TempDir(), "custom.html")
+	if err := os.WriteFile(
+		customTemplatePath,
+		[]byte(`<!doctype html><title>{{.Title}}</title>{{.RenderedHTML}}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	customClient, err := New(ctx, &Config{
+		Backend:       BackendLocal,
+		StorageDir:    storageDir,
+		PublicBaseURL: "https://plans.example.com",
+		ManifestPath:  manifestPath,
+		Template:      customTemplatePath,
+		Repository:    "none",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	customDoc, err := customClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Custom\n\nInitial.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	olderCustomDoc, err := customClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Older custom\n\nInitial.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	olderMarkerBytes, _, _, err := customClient.st.getBytesWithETag(ctx, olderCustomDoc.MarkerKey, MaxMarkerSize)
+	if err != nil {
+		t.Fatal(err)
+	}
+	olderMarker, err := DecodeUploadMarker(olderMarkerBytes, olderCustomDoc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	olderMarker.Render.Generation = RendererGeneration - 1
+	updatedOlderMarker, err := EncodeUploadMarker(*olderMarker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := customClient.st.put(ctx, object{
+		Key:         olderCustomDoc.MarkerKey,
+		Body:        updatedOlderMarker,
+		ContentType: markerContentType,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
 	missingDir := strings.Repeat("z", 26)
 	missingURL := "https://plans.example.com/" + missingDir + "/plan.html"
 
@@ -407,8 +462,12 @@ func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
 			"   ",
 			"not-an-airplan-key",
 			mdDoc.ID + "/undeclared.txt",
+			htmlDoc.ID + "/typo.html",
+			collection.ID + "/typo.html",
 			htmlDoc.URL,
 			collection.URL,
+			customDoc.URL,
+			olderCustomDoc.URL,
 		} {
 			_, err := client.CreateDocumentRevision(ctx, newRev(target))
 			assertSentinel(t, "CreateDocumentRevision invalid "+target, err, ErrInvalidTarget, ErrNotFound)
