@@ -5,29 +5,53 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"path"
 	"strconv"
 	"strings"
 )
 
+// StoredObjectOptions configures optional filtering and response-header
+// policies for StoredObjectHandler (SPEC.md §10, §11).
+type StoredObjectOptions struct {
+	// HideMarkers withholds Airplan ownership markers (.airplan.json,
+	// .airplan-collection.json), purge-protection sentinels
+	// (.airplan-protected.json), and revision-index metadata
+	// (.airplan-versions.json) from anonymous reads, returning 404 before
+	// touching storage. Immutable revision diff objects
+	// (.airplan-changes.diff) remain served because published revision pages
+	// link to DiffURL.
+	HideMarkers bool
+
+	// SecurityHeaders sets X-Content-Type-Options: nosniff,
+	// Referrer-Policy: no-referrer, and (when !client.cfg.Indexable)
+	// X-Robots-Tag: noindex, nofollow on every response, including 404 and 405.
+	SecurityHeaders bool
+
+	// SandboxCSP sets Content-Security-Policy: sandbox allow-scripts
+	// allow-popups allow-downloads on every response, including 404 and 405.
+	SandboxCSP bool
+}
+
 // StoredObjectHandler answers anonymous GET and HEAD requests for single
-// stored objects, addressed by object key in the request path. It gives a
-// local storage directory the same public reach a public S3 bucket gives
-// uploaded objects: whoever holds a key's URL can read it, markers included,
-// and nothing else is exposed. It is the serving half of the local backend;
-// the S3 backend needs no counterpart because its bucket is served by the
-// storage provider.
+// stored objects, addressed by object key in the request path. It serves local
+// storage directories and, when enabled, proxies S3-compatible buckets under
+// the same path-to-key contract.
 type StoredObjectHandler struct {
 	client *Client
 	// basePath is the decoded path of public_base_url without trailing
 	// slashes. Every printed URL names its key beneath it.
 	basePath string
+	// keyPrefix is the normalized key_prefix without leading or trailing
+	// slashes, or "". When non-empty, only keys strictly beneath
+	// keyPrefix + "/" are served.
+	keyPrefix string
+	opts      StoredObjectOptions
 }
 
-// NewStoredObjectHandler returns a handler that reads objects through
-// client's storage. Only the local backend can be served this way: it is the
-// one backend whose storage nobody else serves. An S3 bucket is served by its
-// storage provider, and a client that transports operations to an Airplan
-// server has no objects of its own.
+// NewStoredObjectHandler returns a handler with zero options that reads objects
+// through a local backend client's storage. S3 and airplan backends are
+// rejected; callers that want object serving for an S3 backend or custom
+// options use NewStoredObjectHandlerWithOptions.
 func NewStoredObjectHandler(client *Client) (*StoredObjectHandler, error) {
 	if client == nil || client.cfg == nil ||
 		client.cfg.EffectiveBackend() != BackendLocal {
@@ -35,9 +59,33 @@ func NewStoredObjectHandler(client *Client) (*StoredObjectHandler, error) {
 			"airplan: stored objects can only be served from a local backend",
 		)
 	}
+	return NewStoredObjectHandlerWithOptions(client, StoredObjectOptions{})
+}
+
+// NewStoredObjectHandlerWithOptions returns a handler that reads objects through
+// client's storage for either the local or S3 backend. Clients using the
+// remote airplan transport are rejected because they own no storage of their
+// own.
+func NewStoredObjectHandlerWithOptions(
+	client *Client, opts StoredObjectOptions,
+) (*StoredObjectHandler, error) {
+	if client == nil || client.cfg == nil || client.remote != nil {
+		return nil, errors.New(
+			"airplan: stored objects can only be served from an s3 or local backend",
+		)
+	}
+	switch client.cfg.EffectiveBackend() {
+	case BackendLocal, BackendS3:
+	default:
+		return nil, errors.New(
+			"airplan: stored objects can only be served from an s3 or local backend",
+		)
+	}
 	return &StoredObjectHandler{
-		client:   client,
-		basePath: localServedBasePath(client.cfg.PublicBaseURL),
+		client:    client,
+		basePath:  localServedBasePath(client.cfg.PublicBaseURL),
+		keyPrefix: strings.Trim(client.cfg.KeyPrefix, "/"),
+		opts:      opts,
 	}, nil
 }
 
@@ -46,17 +94,19 @@ func NewStoredObjectHandler(client *Client) (*StoredObjectHandler, error) {
 // of the request path, and a reverse proxy must forward the path unchanged.
 //
 // Every path that names no object is the same 404. An empty key, a missing
-// key, a path outside the base path, and a path that merely looks like a
+// key, a path outside the base path or configured key_prefix, a withheld
+// control object when HideMarkers is set, and a path that merely looks like a
 // directory are indistinguishable to the client on purpose: the difference
 // would tell a probing client how the storage is laid out without helping a
 // legitimate reader, who always arrives with a key Airplan itself generated.
 // The path is judged before the method, so a path that cannot name an object
 // is a 404 whatever the method; only an object path answers another method
-// with 405, and without looking the object up. An object file that is present
+// with 405, and without looking the object up. An object that is present
 // but unreadable is a 500 (see respondError).
 func (h *StoredObjectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	key, served := servedObjectKey(r.URL.Path, h.basePath)
-	if !served {
+	h.setPolicyHeaders(w)
+	key, served := servedObjectKey(r.URL.Path, h.basePath, h.keyPrefix)
+	if !served || (h.opts.HideMarkers && isHiddenControlObject(key)) {
 		h.respondError(w, errObjectNotFound)
 		return
 	}
@@ -105,19 +155,52 @@ func (h *StoredObjectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 //
 // The whole path is checked before basePath is removed, and basePath is only
 // removed at a segment boundary: with a base of "/plans", "/plans/x" names
-// the key "x" and "/plansx/y" names nothing. A path outside basePath names no
-// object, and neither does a key the store cannot hold.
-func servedObjectKey(path, basePath string) (string, bool) {
-	for _, segment := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
+// the key "x" and "/plansx/y" names nothing. When keyPrefix is non-empty, the
+// resolved key must also begin with keyPrefix + "/" at a segment boundary. A
+// path outside basePath or keyPrefix names no object, and neither does a key
+// the store cannot hold.
+func servedObjectKey(requestPath, basePath, keyPrefix string) (string, bool) {
+	for _, segment := range strings.Split(strings.TrimPrefix(requestPath, "/"), "/") {
 		if segment == "" || segment == "." || segment == ".." {
 			return "", false
 		}
 	}
-	key, inside := strings.CutPrefix(path, basePath+"/")
+	key, inside := strings.CutPrefix(requestPath, basePath+"/")
 	if !inside || validateLocalKey(key) != nil {
 		return "", false
 	}
+	if keyPrefix != "" && !strings.HasPrefix(key, keyPrefix+"/") {
+		return "", false
+	}
 	return key, true
+}
+
+func isHiddenControlObject(key string) bool {
+	switch path.Base(key) {
+	case MarkerFilename,
+		CollectionMarkerFilename,
+		ProtectedFilename,
+		VersionsFilename:
+		return true
+	default:
+		return false
+	}
+}
+
+func (h *StoredObjectHandler) setPolicyHeaders(w http.ResponseWriter) {
+	if h.opts.SecurityHeaders {
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "no-referrer")
+		if !h.client.cfg.Indexable {
+			w.Header().Set("X-Robots-Tag", "noindex, nofollow")
+		}
+	}
+	if h.opts.SandboxCSP {
+		w.Header().Set(
+			"Content-Security-Policy",
+			"sandbox allow-scripts allow-popups allow-downloads",
+		)
+	}
 }
 
 // respondError maps a failed read to its response. Only an absent object is

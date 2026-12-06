@@ -8,8 +8,11 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/jimeh/airplan/airplan"
 	"github.com/jimeh/airplan/api"
@@ -292,4 +295,416 @@ func TestServeReservedRoutesMatchRegisteredRoutes(t *testing.T) {
 			t.Errorf("%q is treated as a reserved route", route)
 		}
 	}
+}
+
+type fakeServeS3Object struct {
+	body        []byte
+	contentType string
+}
+
+type fakeServeS3 struct {
+	server  *httptest.Server
+	mu      sync.Mutex
+	gets    []string
+	objects map[string]fakeServeS3Object
+}
+
+func newFakeServeS3(t *testing.T, objects map[string]fakeServeS3Object) *fakeServeS3 {
+	t.Helper()
+	fake := &fakeServeS3{objects: objects}
+	fake.server = httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			key, ok := strings.CutPrefix(r.URL.Path, "/plans/")
+			if !ok {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			fake.mu.Lock()
+			fake.gets = append(fake.gets, key)
+			fake.mu.Unlock()
+			obj, exists := fake.objects[key]
+			if !exists {
+				w.Header().Set("Content-Type", "application/xml")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w,
+					`<Error><Code>NoSuchKey</Code><Message>missing</Message></Error>`)
+				return
+			}
+			if obj.contentType != "" {
+				w.Header().Set("Content-Type", obj.contentType)
+			}
+			w.Header().Set("Content-Length", strconv.Itoa(len(obj.body)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(obj.body)
+		},
+	))
+	t.Cleanup(fake.server.Close)
+	return fake
+}
+
+func (f *fakeServeS3) getKeys() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, len(f.gets))
+	copy(out, f.gets)
+	return out
+}
+
+func startLiveServe(t *testing.T, args ...string) string {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	var stderr serveLogBuffer
+	cmd := newRootCmd()
+	cmd.SetOut(io.Discard)
+	cmd.SetErr(&stderr)
+	fullArgs := append([]string{"serve", "--listen", "127.0.0.1:0"}, args...)
+	cmd.SetArgs(fullArgs)
+
+	done := make(chan error, 1)
+	go func() {
+		done <- cmd.ExecuteContext(ctx)
+	}()
+	t.Cleanup(func() {
+		cancel()
+		if err := <-done; err != nil {
+			t.Errorf("serve exited with error: %v\nstderr:\n%s", err, stderr.String())
+		}
+	})
+
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		select {
+		case err := <-done:
+			t.Fatalf("serve exited early: %v\nstderr:\n%s", err, stderr.String())
+		default:
+		}
+		for _, line := range strings.Split(stderr.String(), "\n") {
+			if addr, ok := strings.CutPrefix(line, "airplan: serving on "); ok {
+				return strings.TrimSpace(addr)
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatalf("timed out waiting for serve listen line; stderr:\n%s", stderr.String())
+	return ""
+}
+
+func liveRequest(t *testing.T, method, target string) *http.Response {
+	t.Helper()
+	client := &http.Client{
+		CheckRedirect: func(*http.Request, []*http.Request) error {
+			return http.ErrUseLastResponse
+		},
+	}
+	req, err := http.NewRequest(method, target, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		t.Fatalf("%s %s: %v", method, target, err)
+	}
+	t.Cleanup(func() { _ = resp.Body.Close() })
+	return resp
+}
+
+func TestServeS3DefaultDoesNotServeObjects(t *testing.T) {
+	isolateEnv(t)
+	fake := newFakeServeS3(t, map[string]fakeServeS3Object{
+		"dir1/page.html": {body: []byte("<html>hi</html>"), contentType: "text/html"},
+	})
+	t.Setenv("AIRPLAN_SERVER_TOKEN", serveObjectsToken)
+	t.Setenv("AIRPLAN_ENDPOINT", fake.server.URL)
+	t.Setenv("AIRPLAN_BUCKET", "plans")
+
+	baseURL := startLiveServe(t)
+	resp := liveRequest(t, http.MethodGet, baseURL+"/dir1/page.html")
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /dir1/page.html without --serve-objects = %d, want 404", resp.StatusCode)
+	}
+	if got := fake.getKeys(); len(got) != 0 {
+		t.Fatalf("S3 storage was consulted without --serve-objects: %v", got)
+	}
+	if got := liveRequest(t, http.MethodGet, baseURL+"/healthz").StatusCode; got != http.StatusOK {
+		t.Errorf("GET /healthz = %d, want 200", got)
+	}
+}
+
+func TestServeS3ServeObjectsWithAndWithoutBasePath(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		publicBaseURL string
+		keyPrefix     string
+		objectPath    string
+		outsidePath   string
+		useEnv        bool
+	}{
+		{
+			name:          "empty public_base_url via flag",
+			publicBaseURL: "",
+			keyPrefix:     "team/plans",
+			objectPath:    "/team/plans/dir1/page.html",
+			outsidePath:   "/other/dir1/page.html",
+		},
+		{
+			name:          "prefixed public_base_url via env",
+			publicBaseURL: "https://plans.example.com/team%20plans",
+			keyPrefix:     "api",
+			objectPath:    "/team%20plans/api/dir1/page.html",
+			outsidePath:   "/team%20plans/other/dir1/page.html",
+			useEnv:        true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateEnv(t)
+			fake := newFakeServeS3(t, map[string]fakeServeS3Object{
+				tc.keyPrefix + "/dir1/page.html": {
+					body:        []byte("<!doctype html><p>S3</p>"),
+					contentType: "text/html; charset=utf-8",
+				},
+				tc.keyPrefix + "/dir1/" + airplan.MarkerFilename: {
+					body:        []byte(`{"schema":"airplan-upload"}`),
+					contentType: "application/json",
+				},
+				tc.keyPrefix + "/dir1/" + airplan.CollectionMarkerFilename: {
+					body:        []byte(`{"schema":"airplan-upload"}`),
+					contentType: "application/json",
+				},
+				tc.keyPrefix + "/dir1/" + airplan.ProtectedFilename: {
+					body:        []byte(`{"schema":"airplan-protection"}`),
+					contentType: "application/json",
+				},
+				tc.keyPrefix + "/dir1/" + airplan.VersionsFilename: {
+					body:        []byte(`{"schema":"airplan-versions"}`),
+					contentType: "application/json",
+				},
+				tc.keyPrefix + "/dir1/" + airplan.DiffFilename: {
+					body:        []byte("--- a\n+++ b\n"),
+					contentType: "text/plain; charset=utf-8",
+				},
+				"other/dir1/page.html": {
+					body: []byte("outside prefix"),
+				},
+			})
+			t.Setenv("AIRPLAN_SERVER_TOKEN", serveObjectsToken)
+			t.Setenv("AIRPLAN_ENDPOINT", fake.server.URL)
+			t.Setenv("AIRPLAN_BUCKET", "plans")
+			t.Setenv("AIRPLAN_PUBLIC_BASE_URL", tc.publicBaseURL)
+			t.Setenv("AIRPLAN_KEY_PREFIX", tc.keyPrefix)
+
+			var serveArgs []string
+			if tc.useEnv {
+				t.Setenv("AIRPLAN_SERVER_SERVE_OBJECTS", "true")
+				t.Setenv("AIRPLAN_SERVER_HIDE_MARKERS", "true")
+				t.Setenv("AIRPLAN_SERVER_OBJECT_SECURITY_HEADERS", "true")
+				t.Setenv("AIRPLAN_SERVER_OBJECT_SANDBOX_CSP", "true")
+			} else {
+				serveArgs = []string{
+					"--serve-objects",
+					"--hide-markers",
+					"--object-security-headers",
+					"--object-sandbox-csp",
+				}
+			}
+
+			baseURL := startLiveServe(t, serveArgs...)
+
+			// Served page has hardening headers.
+			resp := liveRequest(t, http.MethodGet, baseURL+tc.objectPath)
+			body, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusOK || string(body) != "<!doctype html><p>S3</p>" {
+				t.Fatalf("GET object = %d %q", resp.StatusCode, body)
+			}
+			for header, want := range map[string]string{
+				"Cache-Control":           "no-store",
+				"X-Content-Type-Options":  "nosniff",
+				"Referrer-Policy":         "no-referrer",
+				"X-Robots-Tag":            "noindex, nofollow",
+				"Content-Security-Policy": "sandbox allow-scripts allow-popups allow-downloads",
+			} {
+				if got := resp.Header.Get(header); got != want {
+					t.Errorf("%s = %q, want %q", header, got, want)
+				}
+			}
+
+			// Diff file stays served.
+			diffURL := strings.TrimSuffix(tc.objectPath, "page.html") + airplan.DiffFilename
+			if got := liveRequest(t, http.MethodGet, baseURL+diffURL).StatusCode; got != http.StatusOK {
+				t.Errorf("GET diff = %d, want 200", got)
+			}
+
+			// Hidden markers and outside-prefix keys return 404 with hardening headers and 0 extra S3 hits.
+			before := len(fake.getKeys())
+			dirURL := strings.TrimSuffix(tc.objectPath, "page.html")
+			for _, hidden := range []string{
+				dirURL + airplan.MarkerFilename,
+				dirURL + airplan.CollectionMarkerFilename,
+				dirURL + airplan.ProtectedFilename,
+				dirURL + airplan.VersionsFilename,
+				tc.outsidePath,
+			} {
+				r := liveRequest(t, http.MethodGet, baseURL+hidden)
+				if r.StatusCode != http.StatusNotFound {
+					t.Errorf("GET %s = %d, want 404", hidden, r.StatusCode)
+				}
+				if got := r.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+					t.Errorf("404 %s missing X-Content-Type-Options", hidden)
+				}
+				if got := r.Header.Get("Content-Security-Policy"); got == "" {
+					t.Errorf("404 %s missing CSP", hidden)
+				}
+			}
+			if after := len(fake.getKeys()); after != before {
+				t.Errorf("hidden/outside requests touched S3 (%d -> %d): %v",
+					before, after, fake.getKeys()[before:])
+			}
+
+			// 405 carries Allow and hardening headers.
+			postResp := liveRequest(t, http.MethodPost, baseURL+tc.objectPath)
+			if postResp.StatusCode != http.StatusMethodNotAllowed {
+				t.Errorf("POST object = %d, want 405", postResp.StatusCode)
+			}
+			if got := postResp.Header.Get("Allow"); got != "GET, HEAD" {
+				t.Errorf("POST Allow = %q", got)
+			}
+			if got := postResp.Header.Get("X-Robots-Tag"); got != "noindex, nofollow" {
+				t.Errorf("405 X-Robots-Tag = %q", got)
+			}
+
+			// Fixed routes keep working.
+			for target, want := range map[string]int{
+				"/healthz":             http.StatusOK,
+				"/openapi.yaml":        http.StatusOK,
+				"/api/v1/capabilities": http.StatusUnauthorized,
+				"/mcp":                 http.StatusUnauthorized,
+			} {
+				if got := liveRequest(t, http.MethodGet, baseURL+target).StatusCode; got != want {
+					t.Errorf("GET %s = %d, want %d", target, got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestServeS3FlagOverridesEnvForHardeningOptions(t *testing.T) {
+	isolateEnv(t)
+	fake := newFakeServeS3(t, map[string]fakeServeS3Object{
+		"dir1/page.html": {
+			body: []byte("<html>ok</html>"), contentType: "text/html",
+		},
+		"dir1/" + airplan.MarkerFilename: {
+			body: []byte(`{"schema":"airplan-upload"}`), contentType: "application/json",
+		},
+	})
+	t.Setenv("AIRPLAN_SERVER_TOKEN", serveObjectsToken)
+	t.Setenv("AIRPLAN_ENDPOINT", fake.server.URL)
+	t.Setenv("AIRPLAN_BUCKET", "plans")
+	t.Setenv("AIRPLAN_SERVER_SERVE_OBJECTS", "false")
+	t.Setenv("AIRPLAN_SERVER_HIDE_MARKERS", "true")
+	t.Setenv("AIRPLAN_SERVER_OBJECT_SECURITY_HEADERS", "true")
+	t.Setenv("AIRPLAN_SERVER_OBJECT_SANDBOX_CSP", "true")
+
+	baseURL := startLiveServe(
+		t,
+		"--serve-objects=true",
+		"--hide-markers=false",
+		"--object-security-headers=false",
+		"--object-sandbox-csp=false",
+	)
+	markerResp := liveRequest(t, http.MethodGet, baseURL+"/dir1/"+airplan.MarkerFilename)
+	if markerResp.StatusCode != http.StatusOK {
+		t.Fatalf("GET marker with --hide-markers=false = %d, want 200", markerResp.StatusCode)
+	}
+	for _, absent := range []string{
+		"X-Content-Type-Options",
+		"Referrer-Policy",
+		"X-Robots-Tag",
+		"Content-Security-Policy",
+	} {
+		if got := markerResp.Header.Get(absent); got != "" {
+			t.Errorf("%s = %q, want absent when overridden to false", absent, got)
+		}
+	}
+}
+
+func TestServeRefusesReservedS3PrefixWhenServingObjects(t *testing.T) {
+	for _, tc := range []struct {
+		name          string
+		publicBaseURL string
+		keyPrefix     string
+		wantErr       string
+	}{
+		{
+			name:      "reserved key_prefix without base path",
+			keyPrefix: "api/plans",
+			wantErr:   `reserved route segment "api"`,
+		},
+		{
+			name:          "reserved public_base_url path",
+			publicBaseURL: "https://plans.example.com/mcp/plans",
+			keyPrefix:     "team",
+			wantErr:       `reserved route segment "mcp"`,
+		},
+		{
+			name:          "empty segment in public_base_url",
+			publicBaseURL: "https://plans.example.com/a//b",
+			wantErr:       "empty, dot, or dot-dot segments",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			isolateEnv(t)
+			t.Setenv("AIRPLAN_SERVER_TOKEN", serveObjectsToken)
+			t.Setenv("AIRPLAN_ENDPOINT", "https://s3.example.com")
+			t.Setenv("AIRPLAN_BUCKET", "plans")
+			t.Setenv("AIRPLAN_PUBLIC_BASE_URL", tc.publicBaseURL)
+			t.Setenv("AIRPLAN_KEY_PREFIX", tc.keyPrefix)
+
+			_, _, err := executeCommand(
+				t, "", "", "serve", "--listen", "127.0.0.1:0", "--serve-objects",
+			)
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("serve error = %v, want substring %q", err, tc.wantErr)
+			}
+		})
+	}
+}
+
+func TestServeLocalRejectsDisablingServeObjects(t *testing.T) {
+	setupLocalEnv := func(t *testing.T) {
+		t.Helper()
+		isolateEnv(t)
+		t.Setenv("AIRPLAN_SERVER_TOKEN", serveObjectsToken)
+		t.Setenv("AIRPLAN_BACKEND", "local")
+		t.Setenv("AIRPLAN_STORAGE_DIR", filepath.Join(t.TempDir(), "storage"))
+		t.Setenv("AIRPLAN_PUBLIC_BASE_URL", "https://plans.example.com")
+	}
+
+	t.Run("flag false", func(t *testing.T) {
+		setupLocalEnv(t)
+		_, _, err := executeCommand(
+			t, "", "", "serve", "--listen", "127.0.0.1:0", "--serve-objects=false",
+		)
+		if err == nil || !strings.Contains(err.Error(), "--serve-objects cannot be disabled") {
+			t.Fatalf("serve error = %v, want local --serve-objects rejection", err)
+		}
+	})
+
+	t.Run("env false", func(t *testing.T) {
+		setupLocalEnv(t)
+		t.Setenv("AIRPLAN_SERVER_SERVE_OBJECTS", "false")
+		_, _, err := executeCommand(t, "", "", "serve", "--listen", "127.0.0.1:0")
+		if err == nil || !strings.Contains(err.Error(), "--serve-objects cannot be disabled") {
+			t.Fatalf("serve error = %v, want local AIRPLAN_SERVER_SERVE_OBJECTS rejection", err)
+		}
+	})
+
+	t.Run("flag true overrides env false", func(t *testing.T) {
+		setupLocalEnv(t)
+		t.Setenv("AIRPLAN_SERVER_SERVE_OBJECTS", "false")
+		baseURL := startLiveServe(t, "--serve-objects=true")
+		if got := liveRequest(t, http.MethodGet, baseURL+"/healthz").StatusCode; got != http.StatusOK {
+			t.Fatalf("GET /healthz = %d, want 200", got)
+		}
+	})
 }

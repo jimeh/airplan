@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -476,6 +477,625 @@ func TestStoredObjectHandlerFailsClosedOnUnreadableObjects(t *testing.T) {
 		if strings.Contains(string(body), dir) ||
 			strings.Contains(string(body), strings.Trim(strconv.Quote(dir), `"`)) {
 			t.Errorf("GET %q named the storage directory: %q", target, body)
+		}
+	}
+}
+
+type fakeObjectS3 struct {
+	server   *httptest.Server
+	mu       sync.Mutex
+	requests []string
+	objects  map[string]fakeS3Object
+	failKeys map[string]fakeS3Failure
+}
+
+type fakeS3Object struct {
+	body        []byte
+	contentType string
+}
+
+type fakeS3Failure struct {
+	status int
+	code   string
+	msg    string
+}
+
+func newFakeObjectS3(
+	t *testing.T,
+	objects map[string]fakeS3Object,
+	failKeys map[string]fakeS3Failure,
+) *fakeObjectS3 {
+	t.Helper()
+	fake := &fakeObjectS3{
+		objects:  objects,
+		failKeys: failKeys,
+	}
+	fake.server = httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, r *http.Request) {
+			key, ok := strings.CutPrefix(r.URL.Path, "/plans/")
+			if !ok {
+				w.Header().Set("Content-Type", "application/xml")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w,
+					`<Error><Code>NoSuchBucket</Code><Message>bucket missing</Message></Error>`)
+				return
+			}
+			fake.mu.Lock()
+			fake.requests = append(fake.requests, key)
+			fake.mu.Unlock()
+
+			if fail, failed := fake.failKeys[key]; failed {
+				if fail.code != "" {
+					w.Header().Set("Content-Type", "application/xml")
+				}
+				w.WriteHeader(fail.status)
+				if fail.code != "" {
+					_, _ = io.WriteString(w,
+						`<Error><Code>`+fail.code+`</Code><Message>`+fail.msg+`</Message></Error>`)
+				}
+				return
+			}
+			obj, exists := fake.objects[key]
+			if !exists {
+				w.Header().Set("Content-Type", "application/xml")
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = io.WriteString(w,
+					`<Error><Code>NoSuchKey</Code><Message>missing</Message></Error>`)
+				return
+			}
+			if obj.contentType != "" {
+				w.Header().Set("Content-Type", obj.contentType)
+			} else {
+				w.Header()["Content-Type"] = nil
+			}
+			w.Header().Set("Content-Length", strconv.Itoa(len(obj.body)))
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write(obj.body)
+		},
+	))
+	t.Cleanup(fake.server.Close)
+	return fake
+}
+
+func (f *fakeObjectS3) requestedKeys() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	out := make([]string, len(f.requests))
+	copy(out, f.requests)
+	return out
+}
+
+func TestStoredObjectHandlerWithOptionsRejectsRemoteAndAcceptsS3AndLocal(t *testing.T) {
+	if _, err := NewStoredObjectHandlerWithOptions(nil, StoredObjectOptions{}); err == nil {
+		t.Fatal("nil client was accepted")
+	}
+	if _, err := NewStoredObjectHandlerWithOptions(&Client{}, StoredObjectOptions{}); err == nil {
+		t.Fatal("client with nil config was accepted")
+	}
+	transport, err := newHTTPTransport(&Config{
+		Backend: BackendAirplan, APIURL: "https://airplan.example.com",
+		APIToken: "01234567890123456789012345678901",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewStoredObjectHandlerWithOptions(
+		&Client{cfg: &Config{Backend: BackendAirplan}, remote: transport},
+		StoredObjectOptions{},
+	); err == nil {
+		t.Fatal("airplan-backend client was accepted")
+	}
+	if _, err := NewStoredObjectHandlerWithOptions(
+		&Client{cfg: &Config{Backend: BackendS3}, remote: transport},
+		StoredObjectOptions{},
+	); err == nil {
+		t.Fatal("client with remote transport was accepted")
+	}
+
+	s3Client, err := New(context.Background(), &Config{
+		Backend:         BackendS3,
+		Endpoint:        "https://s3.example.com",
+		Bucket:          "plans",
+		AccessKeyID:     "test-id",
+		SecretAccessKey: "test-secret",
+		Repository:      "none",
+		ManifestPath:    filepath.Join(t.TempDir(), "manifest.jsonl"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewStoredObjectHandlerWithOptions(s3Client, StoredObjectOptions{}); err != nil {
+		t.Fatalf("S3 client rejected: %v", err)
+	}
+	if _, err := NewStoredObjectHandler(s3Client); err == nil {
+		t.Fatal("NewStoredObjectHandler accepted S3 client")
+	}
+
+	localClient, err := New(context.Background(), &Config{
+		Backend:       BackendLocal,
+		StorageDir:    t.TempDir(),
+		PublicBaseURL: "https://plans.example.com",
+		Repository:    "none",
+		ManifestPath:  filepath.Join(t.TempDir(), "manifest.jsonl"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewStoredObjectHandlerWithOptions(localClient, StoredObjectOptions{}); err != nil {
+		t.Fatalf("local client rejected: %v", err)
+	}
+}
+
+func TestStoredObjectHandlerS3ProxyAndErrorMapping(t *testing.T) {
+	t.Setenv("AWS_MAX_ATTEMPTS", "1")
+	const (
+		accessID     = "AKIA_SECRET_KEY_ID_SENTINEL"
+		secretAccess = "SECRET_ACCESS_KEY_SENTINEL"
+	)
+	fake := newFakeObjectS3(t, map[string]fakeS3Object{
+		"team/plans/dir1/page.html": {
+			body:        []byte("<!doctype html><p>Hello</p>"),
+			contentType: "text/html; charset=utf-8",
+		},
+		"team/plans/dir1/empty.bin": {
+			body: []byte{},
+		},
+		"team/plans/dir1/raw.txt": {
+			body: []byte("plain"),
+		},
+		"outside/dir1/secret.html": {
+			body: []byte("should never be fetched"),
+		},
+		"team/plansx/dir1/lookalike.html": {
+			body: []byte("should never be fetched"),
+		},
+	}, map[string]fakeS3Failure{
+		"team/plans/dir1/notfound.html": {
+			status: http.StatusNotFound, code: "NotFound", msg: "not found",
+		},
+		"team/plans/dir1/nobucket.html": {
+			status: http.StatusNotFound, code: "NoSuchBucket", msg: "no bucket",
+		},
+		"team/plans/dir1/bare404.html": {
+			status: http.StatusNotFound,
+		},
+		"team/plans/dir1/denied.html": {
+			status: http.StatusForbidden,
+			code:   "AccessDenied",
+			msg:    accessID + " " + secretAccess + " https://secret.endpoint.invalid",
+		},
+		"team/plans/dir1/boom.html": {
+			status: http.StatusInternalServerError,
+			code:   "InternalError",
+			msg:    "internal S3 failure at " + accessID,
+		},
+	})
+
+	for _, tc := range []struct {
+		name          string
+		publicBaseURL string
+		prefix        string
+		requestPrefix string
+	}{
+		{
+			name:          "empty public_base_url",
+			publicBaseURL: "",
+			prefix:        "/team/plans/",
+			requestPrefix: "/team/plans",
+		},
+		{
+			name:          "root public_base_url",
+			publicBaseURL: "https://plans.example.com",
+			prefix:        "team/plans",
+			requestPrefix: "/team/plans",
+		},
+		{
+			name:          "path prefixed public_base_url",
+			publicBaseURL: "https://plans.example.com/shared/docs/",
+			prefix:        "team/plans",
+			requestPrefix: "/shared/docs/team/plans",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, err := New(context.Background(), &Config{
+				Backend:         BackendS3,
+				Endpoint:        fake.server.URL,
+				Bucket:          "plans",
+				AccessKeyID:     accessID,
+				SecretAccessKey: secretAccess,
+				PublicBaseURL:   tc.publicBaseURL,
+				KeyPrefix:       tc.prefix,
+				Repository:      "none",
+				ManifestPath:    filepath.Join(t.TempDir(), "manifest.jsonl"),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			handler, err := NewStoredObjectHandlerWithOptions(client, StoredObjectOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			server := httptest.NewServer(handler)
+			t.Cleanup(server.Close)
+
+			// Successful GET and HEAD.
+			resp := get(t, server, http.MethodGet, tc.requestPrefix+"/dir1/page.html")
+			body, _ := io.ReadAll(resp.Body)
+			if resp.StatusCode != http.StatusOK || string(body) != "<!doctype html><p>Hello</p>" {
+				t.Fatalf("GET page = %d %q", resp.StatusCode, body)
+			}
+			if got := resp.Header.Get("Content-Type"); got != "text/html; charset=utf-8" {
+				t.Errorf("Content-Type = %q", got)
+			}
+			if got := resp.Header.Get("Cache-Control"); got != "no-store" {
+				t.Errorf("Cache-Control = %q", got)
+			}
+			if got := resp.Header.Get("Content-Length"); got != "27" {
+				t.Errorf("Content-Length = %q", got)
+			}
+
+			headResp := get(t, server, http.MethodHead, tc.requestPrefix+"/dir1/page.html")
+			headBody, _ := io.ReadAll(headResp.Body)
+			if headResp.StatusCode != http.StatusOK || len(headBody) != 0 {
+				t.Fatalf("HEAD page = %d len=%d", headResp.StatusCode, len(headBody))
+			}
+			if got := headResp.Header.Get("Content-Length"); got != "27" {
+				t.Errorf("HEAD Content-Length = %q", got)
+			}
+
+			// Zero-byte object.
+			emptyResp := get(t, server, http.MethodGet, tc.requestPrefix+"/dir1/empty.bin")
+			emptyBody, _ := io.ReadAll(emptyResp.Body)
+			if emptyResp.StatusCode != http.StatusOK || len(emptyBody) != 0 {
+				t.Fatalf("GET empty = %d %q", emptyResp.StatusCode, emptyBody)
+			}
+			if got := emptyResp.Header.Get("Content-Length"); got != "0" {
+				t.Errorf("empty Content-Length = %q, want 0", got)
+			}
+
+			// Default content type when S3 omits one.
+			rawResp := get(t, server, http.MethodGet, tc.requestPrefix+"/dir1/raw.txt")
+			if got := rawResp.Header.Get("Content-Type"); got != "binary/octet-stream" {
+				t.Errorf("raw Content-Type = %q, want binary/octet-stream", got)
+			}
+
+			// S3 404 variants map cleanly to 404.
+			for _, missing := range []string{
+				"/dir1/missing.html",
+				"/dir1/notfound.html",
+				"/dir1/nobucket.html",
+				"/dir1/bare404.html",
+			} {
+				r := get(t, server, http.MethodGet, tc.requestPrefix+missing)
+				b, _ := io.ReadAll(r.Body)
+				if r.StatusCode != http.StatusNotFound || string(b) != "404 page not found\n" {
+					t.Errorf("GET %s = %d %q, want 404", missing, r.StatusCode, b)
+				}
+			}
+
+			// Genuine S3 failures map to 500 without leaking credentials or endpoints.
+			for _, failing := range []string{"/dir1/denied.html", "/dir1/boom.html"} {
+				r := get(t, server, http.MethodGet, tc.requestPrefix+failing)
+				b, _ := io.ReadAll(r.Body)
+				if r.StatusCode != http.StatusInternalServerError ||
+					string(b) != "500 internal server error\n" {
+					t.Errorf("GET %s = %d %q, want generic 500", failing, r.StatusCode, b)
+				}
+				for _, secret := range []string{accessID, secretAccess, fake.server.URL, "plans"} {
+					if strings.Contains(string(b), secret) {
+						t.Errorf("500 response leaked %q: %q", secret, b)
+					}
+				}
+			}
+
+			// KeyPrefix confinement blocks keys outside KeyPrefix before touching S3.
+			before := len(fake.requestedKeys())
+			baseOnly := strings.TrimSuffix(tc.requestPrefix, "/team/plans")
+			for _, method := range []string{http.MethodGet, http.MethodPost} {
+				for _, outside := range []string{
+					baseOnly + "/outside/dir1/secret.html",
+					baseOnly + "/team/plansx/dir1/lookalike.html",
+					baseOnly + "/team/plans",
+					baseOnly + "/team/plans/",
+				} {
+					r := get(t, server, method, outside)
+					if r.StatusCode != http.StatusNotFound {
+						t.Errorf("%s %s = %d, want 404", method, outside, r.StatusCode)
+					}
+				}
+			}
+			if after := len(fake.requestedKeys()); after != before {
+				t.Errorf("outside-prefix requests hit S3 storage (%d -> %d): %v",
+					before, after, fake.requestedKeys()[before:])
+			}
+		})
+	}
+}
+
+func TestStoredObjectHandlerHideMarkersAndDiffs(t *testing.T) {
+	fake := newFakeObjectS3(t, map[string]fakeS3Object{
+		"dir1/page.html": {
+			body: []byte("<!doctype html>"), contentType: "text/html; charset=utf-8",
+		},
+		"dir1/" + MarkerFilename: {
+			body: []byte(`{"schema":"airplan-upload"}`), contentType: "application/json",
+		},
+		"dir1/" + CollectionMarkerFilename: {
+			body: []byte(`{"schema":"airplan-upload","kind":"collection"}`), contentType: "application/json",
+		},
+		"dir1/" + ProtectedFilename: {
+			body: []byte(`{"schema":"airplan-protection"}`), contentType: "application/json",
+		},
+		"dir1/" + VersionsFilename: {
+			body: []byte(`{"schema":"airplan-versions"}`), contentType: "application/json",
+		},
+		"dir1/" + DiffFilename: {
+			body: []byte("--- a/plan.md\n+++ b/plan.md\n"), contentType: "text/plain; charset=utf-8",
+		},
+	}, nil)
+
+	client, err := New(context.Background(), &Config{
+		Backend:         BackendS3,
+		Endpoint:        fake.server.URL,
+		Bucket:          "plans",
+		AccessKeyID:     "test-id",
+		SecretAccessKey: "test-secret",
+		PublicBaseURL:   "https://plans.example.com",
+		Repository:      "none",
+		ManifestPath:    filepath.Join(t.TempDir(), "manifest.jsonl"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := NewStoredObjectHandlerWithOptions(client, StoredObjectOptions{
+		HideMarkers: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	hiddenNames := []string{
+		MarkerFilename,
+		CollectionMarkerFilename,
+		ProtectedFilename,
+		VersionsFilename,
+	}
+	for _, name := range hiddenNames {
+		for _, method := range []string{http.MethodGet, http.MethodHead, http.MethodPost} {
+			resp := get(t, server, method, "/dir1/"+name)
+			if resp.StatusCode != http.StatusNotFound {
+				t.Errorf("%s /dir1/%s = %d, want 404", method, name, resp.StatusCode)
+			}
+			if got := resp.Header.Get("Allow"); got != "" {
+				t.Errorf("%s /dir1/%s set Allow=%q on 404", method, name, got)
+			}
+		}
+	}
+	if got := fake.requestedKeys(); len(got) != 0 {
+		t.Fatalf("hidden control files touched S3 storage: %v", got)
+	}
+
+	// .airplan-changes.diff must remain publicly served.
+	diffResp := get(t, server, http.MethodGet, "/dir1/"+DiffFilename)
+	diffBody, _ := io.ReadAll(diffResp.Body)
+	if diffResp.StatusCode != http.StatusOK ||
+		string(diffBody) != "--- a/plan.md\n+++ b/plan.md\n" {
+		t.Fatalf("GET diff = %d %q", diffResp.StatusCode, diffBody)
+	}
+	if postDiff := get(t, server, http.MethodPost, "/dir1/"+DiffFilename); postDiff.StatusCode != http.StatusMethodNotAllowed {
+		t.Errorf("POST diff = %d, want 405", postDiff.StatusCode)
+	}
+
+	// Normal page remains served.
+	if pageResp := get(t, server, http.MethodGet, "/dir1/page.html"); pageResp.StatusCode != http.StatusOK {
+		t.Errorf("GET page = %d, want 200", pageResp.StatusCode)
+	}
+}
+
+func TestStoredObjectHandlerSecurityAndSandboxHeaders(t *testing.T) {
+	t.Setenv("AWS_MAX_ATTEMPTS", "1")
+	fake := newFakeObjectS3(t, map[string]fakeS3Object{
+		"dir1/page.html": {
+			body: []byte("<!doctype html>"), contentType: "text/html; charset=utf-8",
+		},
+		"dir1/" + MarkerFilename: {
+			body: []byte(`{"schema":"airplan-upload"}`), contentType: "application/json",
+		},
+	}, map[string]fakeS3Failure{
+		"dir1/boom.html": {status: http.StatusInternalServerError},
+	})
+
+	newServer := func(indexable bool, opts StoredObjectOptions) *httptest.Server {
+		client, err := New(context.Background(), &Config{
+			Backend:         BackendS3,
+			Endpoint:        fake.server.URL,
+			Bucket:          "plans",
+			AccessKeyID:     "test-id",
+			SecretAccessKey: "test-secret",
+			PublicBaseURL:   "https://plans.example.com",
+			Indexable:       indexable,
+			Repository:      "none",
+			ManifestPath:    filepath.Join(t.TempDir(), "manifest.jsonl"),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		h, err := NewStoredObjectHandlerWithOptions(client, opts)
+		if err != nil {
+			t.Fatal(err)
+		}
+		srv := httptest.NewServer(h)
+		t.Cleanup(srv.Close)
+		return srv
+	}
+
+	const wantCSP = "sandbox allow-scripts allow-popups allow-downloads"
+
+	t.Run("security headers and sandbox CSP on every response when non-indexable", func(t *testing.T) {
+		srv := newServer(false, StoredObjectOptions{
+			HideMarkers:     true,
+			SecurityHeaders: true,
+			SandboxCSP:      true,
+		})
+		for _, req := range []struct {
+			method, target string
+			wantStatus     int
+		}{
+			{http.MethodGet, "/dir1/page.html", http.StatusOK},
+			{http.MethodHead, "/dir1/page.html", http.StatusOK},
+			{http.MethodGet, "/dir1/" + MarkerFilename, http.StatusNotFound},
+			{http.MethodGet, "/dir1/missing.html", http.StatusNotFound},
+			{http.MethodGet, "/", http.StatusNotFound},
+			{http.MethodPost, "/dir1/page.html", http.StatusMethodNotAllowed},
+			{http.MethodGet, "/dir1/boom.html", http.StatusInternalServerError},
+		} {
+			resp := get(t, srv, req.method, req.target)
+			if resp.StatusCode != req.wantStatus {
+				t.Errorf("%s %s = %d, want %d", req.method, req.target, resp.StatusCode, req.wantStatus)
+			}
+			if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+				t.Errorf("%s %s X-Content-Type-Options = %q", req.method, req.target, got)
+			}
+			if got := resp.Header.Get("Referrer-Policy"); got != "no-referrer" {
+				t.Errorf("%s %s Referrer-Policy = %q", req.method, req.target, got)
+			}
+			if got := resp.Header.Get("X-Robots-Tag"); got != "noindex, nofollow" {
+				t.Errorf("%s %s X-Robots-Tag = %q", req.method, req.target, got)
+			}
+			if got := resp.Header.Get("Content-Security-Policy"); got != wantCSP {
+				t.Errorf("%s %s Content-Security-Policy = %q", req.method, req.target, got)
+			}
+		}
+	})
+
+	t.Run("security headers omit X-Robots-Tag when indexable", func(t *testing.T) {
+		srv := newServer(true, StoredObjectOptions{
+			SecurityHeaders: true,
+		})
+		for _, req := range []struct {
+			method, target string
+			wantStatus     int
+		}{
+			{http.MethodGet, "/dir1/page.html", http.StatusOK},
+			{http.MethodGet, "/missing/page.html", http.StatusNotFound},
+			{http.MethodPost, "/dir1/page.html", http.StatusMethodNotAllowed},
+		} {
+			resp := get(t, srv, req.method, req.target)
+			if resp.StatusCode != req.wantStatus {
+				t.Errorf("%s %s = %d, want %d", req.method, req.target, resp.StatusCode, req.wantStatus)
+			}
+			if got := resp.Header.Get("X-Content-Type-Options"); got != "nosniff" {
+				t.Errorf("%s %s X-Content-Type-Options = %q", req.method, req.target, got)
+			}
+			if got := resp.Header.Get("Referrer-Policy"); got != "no-referrer" {
+				t.Errorf("%s %s Referrer-Policy = %q", req.method, req.target, got)
+			}
+			if got := resp.Header.Get("X-Robots-Tag"); got != "" {
+				t.Errorf("%s %s X-Robots-Tag = %q, want absent", req.method, req.target, got)
+			}
+			if got := resp.Header.Get("Content-Security-Policy"); got != "" {
+				t.Errorf("%s %s CSP = %q, want absent", req.method, req.target, got)
+			}
+		}
+	})
+
+	t.Run("zero options omit security and CSP headers", func(t *testing.T) {
+		srv := newServer(false, StoredObjectOptions{})
+		for _, req := range []struct {
+			method, target string
+			wantStatus     int
+		}{
+			{http.MethodGet, "/dir1/page.html", http.StatusOK},
+			{http.MethodGet, "/missing/page.html", http.StatusNotFound},
+			{http.MethodPost, "/dir1/page.html", http.StatusMethodNotAllowed},
+		} {
+			resp := get(t, srv, req.method, req.target)
+			if resp.StatusCode != req.wantStatus {
+				t.Errorf("%s %s = %d, want %d", req.method, req.target, resp.StatusCode, req.wantStatus)
+			}
+			for _, header := range []string{
+				"X-Content-Type-Options",
+				"Referrer-Policy",
+				"X-Robots-Tag",
+				"Content-Security-Policy",
+			} {
+				if got := resp.Header.Get(header); got != "" {
+					t.Errorf("%s %s %s = %q, want absent", req.method, req.target, header, got)
+				}
+			}
+		}
+	})
+}
+
+func TestStoredObjectHandlerLocalKeyPrefixConfinementAndHideMarkers(t *testing.T) {
+	dir := t.TempDir()
+	client, err := New(context.Background(), &Config{
+		Backend:       BackendLocal,
+		StorageDir:    dir,
+		PublicBaseURL: "https://plans.example.com",
+		KeyPrefix:     "team",
+		Repository:    "none",
+		ManifestPath:  filepath.Join(t.TempDir(), "manifest.jsonl"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.StorageReady(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	for key, body := range map[string]string{
+		"team/dir1/page.html":                   "<!doctype html><p>Local</p>",
+		"team/dir1/" + MarkerFilename:           `{"schema":"airplan-upload"}`,
+		"team/dir1/" + CollectionMarkerFilename: `{"schema":"airplan-upload"}`,
+		"team/dir1/" + ProtectedFilename:        `{"schema":"airplan-protection"}`,
+		"team/dir1/" + VersionsFilename:         `{"schema":"airplan-versions"}`,
+		"team/dir1/" + DiffFilename:             "diff body",
+		"outside/dir1/page.html":                "outside",
+		"teamx/dir1/lookalike.html":             "lookalike",
+	} {
+		if err := client.st.put(context.Background(), object{
+			Key: key, Body: []byte(body), ContentType: "text/plain; charset=utf-8",
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	handler, err := NewStoredObjectHandlerWithOptions(client, StoredObjectOptions{
+		HideMarkers:     true,
+		SecurityHeaders: true,
+		SandboxCSP:      true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	if resp := get(t, server, http.MethodGet, "/team/dir1/page.html"); resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /team/dir1/page.html = %d, want 200", resp.StatusCode)
+	}
+	if resp := get(t, server, http.MethodGet, "/team/dir1/"+DiffFilename); resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET diff = %d, want 200", resp.StatusCode)
+	}
+	for _, withheld := range []string{
+		"/outside/dir1/page.html",
+		"/teamx/dir1/lookalike.html",
+		"/team/dir1/" + MarkerFilename,
+		"/team/dir1/" + CollectionMarkerFilename,
+		"/team/dir1/" + ProtectedFilename,
+		"/team/dir1/" + VersionsFilename,
+	} {
+		resp := get(t, server, http.MethodGet, withheld)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %s = %d, want 404", withheld, resp.StatusCode)
+		}
+		if got := resp.Header.Get("X-Robots-Tag"); got != "noindex, nofollow" {
+			t.Errorf("GET %s X-Robots-Tag = %q", withheld, got)
+		}
+		if got := resp.Header.Get("Content-Security-Policy"); got != "sandbox allow-scripts allow-popups allow-downloads" {
+			t.Errorf("GET %s CSP = %q", withheld, got)
 		}
 	}
 }

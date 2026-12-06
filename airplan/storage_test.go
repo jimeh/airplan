@@ -10,6 +10,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+
+	"github.com/aws/aws-sdk-go-v2/service/s3/types"
+	"github.com/aws/smithy-go"
 )
 
 func TestExactSizeReadSeekerBoundsGrowthAndDetectsTruncation(t *testing.T) {
@@ -216,6 +219,99 @@ func TestStorageGetBytesNotFound(t *testing.T) {
 	_, err := st.getBytes(context.Background(), "random/missing", 4)
 	if !errors.Is(err, errObjectNotFound) {
 		t.Fatalf("error = %v, want errObjectNotFound", err)
+	}
+}
+
+type fakeAPIError struct {
+	code string
+}
+
+func (e fakeAPIError) Error() string        { return e.code }
+func (e fakeAPIError) ErrorCode() string    { return e.code }
+func (e fakeAPIError) ErrorMessage() string { return e.code }
+func (e fakeAPIError) ErrorFault() smithy.ErrorFault {
+	return smithy.FaultClient
+}
+
+func TestS3NotFoundErrorClassification(t *testing.T) {
+	for _, err := range []error{
+		&types.NoSuchKey{},
+		&types.NotFound{},
+		&types.NoSuchBucket{},
+		fakeAPIError{code: "NoSuchKey"},
+		fakeAPIError{code: "NotFound"},
+		fakeAPIError{code: "NoSuchBucket"},
+	} {
+		if !s3NotFound(err) {
+			t.Errorf("s3NotFound(%T %v) = false, want true", err, err)
+		}
+	}
+	if s3NotFound(fakeAPIError{code: "AccessDenied"}) {
+		t.Error("s3NotFound(AccessDenied) = true, want false")
+	}
+
+	for _, test := range []struct {
+		name   string
+		status int
+		body   string
+		want   bool
+	}{
+		{
+			name:   "NoSuchKey",
+			status: http.StatusNotFound,
+			body:   `<Error><Code>NoSuchKey</Code><Message>missing</Message></Error>`,
+			want:   true,
+		},
+		{
+			name:   "NotFound",
+			status: http.StatusNotFound,
+			body:   `<Error><Code>NotFound</Code><Message>missing</Message></Error>`,
+			want:   true,
+		},
+		{
+			name:   "NoSuchBucket",
+			status: http.StatusNotFound,
+			body:   `<Error><Code>NoSuchBucket</Code><Message>missing</Message></Error>`,
+			want:   true,
+		},
+		{
+			name:   "bare 404",
+			status: http.StatusNotFound,
+			want:   true,
+		},
+		{
+			name:   "403 AccessDenied",
+			status: http.StatusForbidden,
+			body:   `<Error><Code>AccessDenied</Code><Message>denied</Message></Error>`,
+			want:   false,
+		},
+		{
+			name:   "500 InternalError",
+			status: http.StatusInternalServerError,
+			body:   `<Error><Code>InternalError</Code><Message>boom</Message></Error>`,
+			want:   false,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Setenv("AWS_MAX_ATTEMPTS", "1")
+			server := httptest.NewServer(http.HandlerFunc(
+				func(w http.ResponseWriter, _ *http.Request) {
+					if test.body != "" {
+						w.Header().Set("Content-Type", "application/xml")
+					}
+					w.WriteHeader(test.status)
+					_, _ = io.WriteString(w, test.body)
+				},
+			))
+			t.Cleanup(server.Close)
+
+			st := newTestStorage(t, server.URL)
+			_, _, _, _, err := st.openObject(context.Background(), "random/missing")
+			if got := errors.Is(err, errObjectNotFound); got != test.want {
+				t.Fatalf("errors.Is(err, errObjectNotFound) = %t (err=%v), want %t",
+					got, err, test.want)
+			}
+		})
 	}
 }
 

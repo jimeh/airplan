@@ -819,30 +819,30 @@ func (c *Config) validateLocal() error {
 	if err := c.validateStorage(); err != nil {
 		return err
 	}
-	return c.validateServedPrefix()
+	return c.ValidateServedPrefix()
 }
 
-// validateServedPrefix checks the path every local object URL begins with:
+// ValidateServedPrefix checks the path every served object URL begins with:
 // the public_base_url path followed by key_prefix. The base path must not
 // have an empty, "." or ".." segment, because serve refuses every request path
 // that has one. The first segment of the combined prefix must not be a
 // reserved route, because serve answers those paths as fixed routes. An empty
 // combined prefix cannot collide: the first segment of every uploaded key is
 // the 26-character random upload directory.
-func (c *Config) validateServedPrefix() error {
+func (c *Config) ValidateServedPrefix() error {
 	basePath := localServedBasePath(c.PublicBaseURL)
 	if basePath != "" {
-		for _, segment := range strings.Split(basePath[1:], "/") {
+		for _, segment := range strings.Split(strings.TrimPrefix(basePath, "/"), "/") {
 			if segment == "" || segment == "." || segment == ".." {
 				return fmt.Errorf(
-					"airplan: invalid public_base_url %q: the local backend "+
+					"airplan: invalid public_base_url %q: airplan serve "+
 						"cannot serve beneath a path with empty, dot, or "+
 						"dot-dot segments",
 					c.PublicBaseURL,
 				)
 			}
 		}
-		first, _, _ := strings.Cut(basePath[1:], "/")
+		first, _, _ := strings.Cut(strings.TrimPrefix(basePath, "/"), "/")
 		if IsReservedServeSegment(first) {
 			return fmt.Errorf(
 				"airplan: public_base_url %q path starts with the reserved "+
@@ -871,15 +871,15 @@ func (c *Config) validateServedPrefix() error {
 var reservedServeSegments = []string{"api", "healthz", "mcp", "openapi.yaml"}
 
 // IsReservedServeSegment reports whether segment is the first path segment of
-// one of airplan serve's fixed routes (SPEC.md §11). A local server never
-// serves a stored object beneath one of them.
+// one of airplan serve's fixed routes (SPEC.md §11). An object-serving server
+// never serves a stored object beneath one of them.
 func IsReservedServeSegment(segment string) bool {
 	return segment != "" && slices.Contains(reservedServeSegments, segment)
 }
 
-// localServedBasePath returns the decoded path of a local backend's
+// localServedBasePath returns the decoded path of a served backend's
 // public_base_url without trailing slashes, which is how URL assembly joins
-// it to a key. Every local object URL begins with it, and airplan serve
+// it to a key. Every served object URL begins with it, and airplan serve
 // strips it from a request path to find the key. It is "" when the URL has no
 // path or cannot be parsed; otherwise it begins with "/".
 func localServedBasePath(publicBaseURL string) string {

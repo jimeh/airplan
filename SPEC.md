@@ -1,6 +1,6 @@
 # airplan — Tool Specification
 
-**Spec version: 0.65.0**
+**Spec version: 0.66.0**
 
 Semantic versioning, applied to the spec itself: while below 1.0,
 **minor** covers observable behavior changes — including breaking
@@ -1695,6 +1695,8 @@ airplan sync [--config PATH] [--profile NAME] [--concurrency N]
 airplan serve [--listen ADDR] [--allow-non-loopback] [--token-file PATH]
               [--allowed-origin ORIGIN] [--temp-dir PATH]
               [--log-level LEVEL] [--max-files N]
+              [--serve-objects[=BOOL]] [--hide-markers]
+              [--object-security-headers] [--object-sandbox-csp]
 airplan mcp
 ```
 
@@ -1972,6 +1974,10 @@ AIRPLAN_SERVER_TOKEN_FILE
 AIRPLAN_SERVER_ALLOWED_ORIGINS
 AIRPLAN_SERVER_TEMP_DIR
 AIRPLAN_SERVER_LOG_LEVEL
+AIRPLAN_SERVER_SERVE_OBJECTS
+AIRPLAN_SERVER_HIDE_MARKERS
+AIRPLAN_SERVER_OBJECT_SECURITY_HEADERS
+AIRPLAN_SERVER_OBJECT_SANDBOX_CSP
 ```
 
 For `s3`, credential fallback order is `AIRPLAN_*` env → profile file values →
@@ -1987,7 +1993,9 @@ assemble a URL from its endpoint and bucket, but a storage directory gives
 nothing to build one from, so a link could not be printed.
 
 A `local` profile's objects are served by `airplan serve` at exactly the path
-their printed URLs name (§11), so `local` adds two rules about that path. The
+their printed URLs name (§11), and an `s3` profile serving objects with
+`--serve-objects` follows the same path mapping, so both add two rules about
+that path. The
 decoded `public_base_url` path, with trailing slashes removed, must not contain
 an empty, `.`, or `..` segment. The served prefix is that path followed by
 `key_prefix`; its first segment must not be a reserved route segment (`api`,
@@ -1996,7 +2004,8 @@ because every uploaded key begins with its 26-character random upload
 directory. So `key_prefix = "api"` is rejected with no base path and accepted
 beneath a base path such as `/plans`, and a base path of `/api` is rejected
 whatever the `key_prefix`. Both rules are checked by every operation that
-uses `local` storage, including `serve` before it listens; plain history
+uses `local` storage, and by `serve` before listening when `--serve-objects` is
+enabled on `s3`; plain history
 `list` and `config show` read no storage and do not check them.
 
 `endpoint` and `public_base_url` must be absolute HTTP(S) URLs with a
@@ -2960,9 +2969,22 @@ machine) and must be safe:
   trusted artifacts.
 - Document assets are also uploaded byte-for-byte. SVG, HTML, JavaScript, and
   other active assets may execute when opened or embedded according to browser
-  rules. Airplan does not sanitize them or add a Content Security Policy. A
-  useful CSP would require a separate compatibility design for authored HTML,
-  scripts, Mermaid, themes, and custom templates.
+  rules. Airplan does not sanitize them or add a Content Security Policy by
+  default. A general CSP would require a separate compatibility design for
+  authored HTML, scripts, Mermaid, themes, and custom templates. When serving
+  objects through `airplan serve`, operators may opt into
+  `--object-sandbox-csp` (`Content-Security-Policy: sandbox allow-scripts
+  allow-popups allow-downloads`), `--object-security-headers`
+  (`X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and
+  `X-Robots-Tag: noindex, nofollow` unless `indexable` is true), and
+  `--hide-markers` (withholding `.airplan.json`, `.airplan-collection.json`,
+  `.airplan-protected.json`, and `.airplan-versions.json` with `404` while
+  still serving `.airplan-changes.diff`). Because `--object-sandbox-csp` omits
+  `allow-same-origin`, sandboxed pages execute in an opaque origin: this
+  isolates them from `/api` and `/mcp` on the same origin, prevents same-origin
+  `localStorage` preferences and `.airplan-versions.json` fetches, and may
+  break authored HTML or Mermaid integrations that rely on same-origin state
+  or unrestricted browsing contexts.
 - Every child page and asset URL shares the entry's capability boundary. Anyone
   who learns one declared child URL can identify and manage the complete owner
   when they also have valid Airplan credentials.
@@ -2973,9 +2995,10 @@ machine) and must be safe:
   server's storage directory is reported as the bucket `local` (§11), and
   storage failures, including a corrupt object file, surface as generic
   errors.
-- With the `local` backend, `airplan serve` serves uploaded objects on the
-  same origin as `/api` and `/mcp`. Uploaded pages may run authored scripts,
-  and those scripts run with that origin. This is acceptable because the REST
+- When `airplan serve` serves uploaded objects (always for `local`, or for `s3`
+  with `--serve-objects`), objects share an origin with `/api` and `/mcp`.
+  Uploaded pages may run authored scripts, and without `--object-sandbox-csp`
+  those scripts run with that origin. This is acceptable because the REST
   API and hosted MCP authenticate only with a bearer token that the browser
   never attaches on its own: no cookie or other ambient credential exists for
   a page to borrow. Hosted MCP also rejects any request whose `Origin` header
@@ -3224,6 +3247,28 @@ wins over its server-specific environment fallback. Its options are:
   must be positive; the server always enforces a file-count limit. It bounds
   both document bundle items and collection files for REST uploads and hosted
   MCP tools, and is advertised as `document_bundle.max_items`.
+- `--serve-objects`, with `AIRPLAN_SERVER_SERVE_OBJECTS` as its fallback. It
+  defaults to `true` for `local` and `false` for `s3`. Disabling object serving
+  (`--serve-objects=false` or `AIRPLAN_SERVER_SERVE_OBJECTS=false`) when the
+  backend is `local` is rejected because `local` storage has no external
+  object endpoint. Enabling it on `s3` proxies anonymous object reads through
+  `serve` so the S3 bucket itself can remain private.
+- `--hide-markers`, with `AIRPLAN_SERVER_HIDE_MARKERS` as its fallback and
+  `false` as the default. When enabled, Airplan ownership markers
+  (`.airplan.json`, `.airplan-collection.json`), purge-protection sentinels
+  (`.airplan-protected.json`), and revision-index metadata
+  (`.airplan-versions.json`) return `404` before storage is consulted;
+  `.airplan-changes.diff` remains served so published revision links keep
+  working.
+- `--object-security-headers`, with `AIRPLAN_SERVER_OBJECT_SECURITY_HEADERS`
+  as its fallback and `false` as the default. When enabled, every object
+  response (including `404` and `405`) sets `X-Content-Type-Options: nosniff`,
+  `Referrer-Policy: no-referrer`, and — when `indexable` is `false` —
+  `X-Robots-Tag: noindex, nofollow`.
+- `--object-sandbox-csp`, with `AIRPLAN_SERVER_OBJECT_SANDBOX_CSP` as its
+  fallback and `false` as the default. When enabled, every object response
+  (including `404` and `405`) sets
+  `Content-Security-Policy: sandbox allow-scripts allow-popups allow-downloads`.
 
 Environment-derived host and port are combined without losing IPv6 address
 syntax. `AIRPLAN_SERVER_HOST` must be non-empty when set.
@@ -3262,38 +3307,53 @@ HTTP or MCP bodies, Authorization values, tool arguments or results, upload
 content, capability URLs or keys, S3 response bodies, endpoints, buckets,
 credentials, token metadata, or filesystem paths.
 
-For a `local` profile, the same listener also serves the stored objects
-anonymously, so that a reverse proxy can forward public links to it. A `GET`
+For a `local` profile (always) or an `s3` profile with `--serve-objects`
+enabled, the same listener also serves the stored objects anonymously, so that a
+reverse proxy can forward public links to it (keeping an S3 bucket private). A
+`GET`
 or `HEAD` for an object's path (`/<key>` beneath the `public_base_url` path,
 described below) returns the stored object with its stored
 `Content-Type` (or `binary/octet-stream` when none was stored),
 `Cache-Control: no-store`, and `Content-Length`; a `HEAD` carries no body.
-Ownership markers are served like any other object, as they are in a public
-bucket. Object requests need no bearer token and are not subject to the MCP
+By default, ownership markers are served like any other object, as they are in
+a public bucket, and no extra security or CSP headers are added; enabling
+`--hide-markers`, `--object-security-headers`, or `--object-sandbox-csp`
+applies those respective policies (with header options applying to every object
+response including `404` and `405`). Object requests need no bearer token and
+are not subject to the MCP
 Origin allowlist. The path is judged before the method: a path that cannot
-name an object (the root path, a path outside the base path, a path with an
-empty, `.`, or `..` segment, or a key the storage cannot hold) is a `404` for
+name an object (the root path, a path outside the base path, a path outside
+the configured `key_prefix`, a withheld control object under `--hide-markers`,
+a path with an empty, `.`, or `..` segment, or an invalid key) is a `404` for
 every method. Every other method on an object path is a `405` with
 `Allow: GET, HEAD`, whether or not an object is stored there. A `GET` or
-`HEAD` also gets a `404` for a missing key and for any path that names a
+`HEAD` also gets a `404` for a missing key (including S3 `NoSuchKey`, `NotFound`,
+`NoSuchBucket`, or HTTP 404 responses) and for any path that names a
 directory, without distinguishing between these cases; there are no directory
 listings, no redirects to an index document, no range or conditional
 requests, and no `ETag` or `Last-Modified` headers. Paths beginning with a reserved first
 segment (`api`, `healthz`, `openapi.yaml`, `mcp`) always go to the fixed
-routes with their existing authentication, which is why §7 rejects a `local`
-served prefix whose first segment is one of them.
+routes with their existing authentication, which is why §7 rejects a served
+prefix whose first segment is one of them for `local` and for `s3` when
+`--serve-objects` is enabled.
 
 Each object is served at exactly the path its printed URL names: the decoded
 `public_base_url` path, without trailing slashes, followed by `/<key>`. With
 `public_base_url = "https://plans.example.com/plans"`, the object `<key>` is
-served at `/plans/<key>`, and `/<key>` without the base path is a `404`. A
+served at `/plans/<key>`, and `/<key>` without the base path is a `404`. On
+`s3` with `--serve-objects`, an empty `public_base_url` leaves the base path
+empty and serves keys directly at `/<key>`. A
 reverse proxy must therefore forward the full request path unchanged rather
 than strip the base path. The request path is first checked whole, decoded:
 an empty, `.`, or `..` segment anywhere is a `404`. The base path is then
 removed only at a segment boundary, so with base `/plans` the path
 `/plansx/<key>` is a `404`; a path outside the base path is a `404`, never a
-redirect. A stored object file that is present but corrupt, or that holds a
-different key than the one its path names, is a `500` rather than a `404`.
+redirect. When `key_prefix` is set (normalized by stripping leading and trailing
+slashes), only keys strictly beneath `<key_prefix>/` at a segment boundary are
+served; requests outside it return `404` before consulting storage. A stored
+object that is present in local storage but corrupt or key-mismatched, or a
+non-404 S3 backend error, is a `500` rather than a `404` without exposing
+credentials, endpoints, or storage paths.
 Stored-object requests are logged by route class only (`object`) with method,
 status, and duration.
 
