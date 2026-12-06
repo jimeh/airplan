@@ -991,41 +991,6 @@ func TestLocalStorageListingHonoursCancellation(t *testing.T) {
 	}
 }
 
-// cancelWhenContext cancels itself once cancelled returns true, checked
-// whenever Err or Done is called. It lets a test cancel at an observable
-// point inside an operation, such as after its first deletion, without
-// timing, and Err and Done always agree because both read the same
-// cancellable context.
-type cancelWhenContext struct {
-	context.Context
-	cancel    context.CancelFunc
-	cancelled func() bool
-}
-
-func newCancelWhenContext(t *testing.T, cancelled func() bool) cancelWhenContext {
-	t.Helper()
-
-	ctx, cancel := context.WithCancel(context.Background())
-	t.Cleanup(cancel)
-	return cancelWhenContext{Context: ctx, cancel: cancel, cancelled: cancelled}
-}
-
-func (c cancelWhenContext) check() {
-	if c.cancelled() {
-		c.cancel()
-	}
-}
-
-func (c cancelWhenContext) Err() error {
-	c.check()
-	return c.Context.Err()
-}
-
-func (c cancelWhenContext) Done() <-chan struct{} {
-	c.check()
-	return c.Context.Done()
-}
-
 // A batch deletion cancelled after its first key stops there: the first
 // object is gone and every later one is untouched.
 func TestLocalStorageCancelledBatchDeleteStopsBetweenKeys(t *testing.T) {
@@ -1038,11 +1003,15 @@ func TestLocalStorageCancelledBatchDeleteStopsBetweenKeys(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	firstPath := filepath.Join(store.dir, filepath.FromSlash(localObjectPath(keys[0])))
-	ctx := newCancelWhenContext(t, func() bool {
-		_, err := os.Stat(firstPath)
-		return errors.Is(err, os.ErrNotExist)
-	})
+	// The context is cancelled at the deletion boundary itself, so the test
+	// holds whether the loop checks Err or watches Done.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	store.afterDelete = func(key string) {
+		if key == keys[0] {
+			cancel()
+		}
+	}
 	if err := store.deleteKeys(ctx, keys); !errors.Is(err, context.Canceled) {
 		t.Fatalf("interrupted deleteKeys = %v, want context.Canceled", err)
 	}

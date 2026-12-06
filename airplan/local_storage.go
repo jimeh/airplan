@@ -39,6 +39,10 @@ import (
 // exactly once, streaming it into the staging file while hashing it.
 type localStorage struct {
 	dir string
+
+	// afterDelete, when set, runs after each key a batch deletion removes.
+	// It is a test hook that lets a test act at that exact boundary.
+	afterDelete func(key string)
 }
 
 var _ objectStore = (*localStorage)(nil)
@@ -697,6 +701,9 @@ func (s *localStorage) deleteKeys(ctx context.Context, keys []string) error {
 			}
 			if err := removeLocalObject(root, key); err != nil {
 				return fmt.Errorf("airplan: delete %q: %w", key, err)
+			}
+			if s.afterDelete != nil {
+				s.afterDelete(key)
 			}
 		}
 		return nil
