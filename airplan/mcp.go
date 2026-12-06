@@ -588,6 +588,9 @@ func NewMCPServerWithOptions(
 		if err != nil {
 			return nil, nil, mcpOperationError(ctx, err, !localFiles, options.Logger)
 		}
+		if !localFiles {
+			result.Result.Warnings = serverSafeWarnings(result.Result.Warnings)
+		}
 		return uploadToolContent(&result.Result), *result, nil
 	})
 
@@ -627,6 +630,9 @@ func NewMCPServerWithOptions(
 			for index := range result.Items {
 				result.Items[index].Plan.Profile = ""
 				result.Items[index].Error = serverSafeItemError(result.Items[index].Error)
+				if upgraded := result.Items[index].Result; upgraded != nil {
+					upgraded.Result.Warnings = serverSafeWarnings(upgraded.Result.Warnings)
+				}
 			}
 		}
 		return partialToolResult(
@@ -720,6 +726,10 @@ func NewMCPServerWithOptions(
 		}
 		if !localFiles {
 			result.Warnings = serverSafeWarnings(result.Warnings)
+			result.Added = serverSafeManifestRecords(result.Added)
+			result.Enriched = serverSafeManifestRecords(result.Enriched)
+			result.Tombstoned = serverSafeManifestRecords(result.Tombstoned)
+			result.Protection = serverSafeManifestRecords(result.Protection)
 			for index := range result.Failures {
 				result.Failures[index].Error = serverSafeItemError(
 					result.Failures[index].Error,
@@ -760,21 +770,9 @@ func NewMCPServerWithOptions(
 		}
 		if !localFiles {
 			result.Warnings = serverSafeWarnings(result.Warnings)
-			for index := range result.Candidates {
-				result.Candidates[index].Warnings = serverSafeWarnings(
-					result.Candidates[index].Warnings,
-				)
-			}
-			for index := range result.Protected {
-				result.Protected[index].Warnings = serverSafeWarnings(
-					result.Protected[index].Warnings,
-				)
-			}
-			for index := range result.Versioned {
-				result.Versioned[index].Warnings = serverSafeWarnings(
-					result.Versioned[index].Warnings,
-				)
-			}
+			serverSafePurgeCandidates(result.Candidates)
+			serverSafePurgeCandidates(result.Protected)
+			serverSafePurgeCandidates(result.Versioned)
 		}
 		return nil, *result, nil
 	})
@@ -814,13 +812,33 @@ func NewMCPServerWithOptions(
 	return server
 }
 
+// serverSafeManifestRecords returns a copy of records without the server's
+// profile name. A nil input stays nil so the JSON shape is unchanged.
 func serverSafeManifestRecords(records []ManifestRecord) []ManifestRecord {
+	if records == nil {
+		return nil
+	}
 	safe := make([]ManifestRecord, len(records))
 	copy(safe, records)
 	for index := range safe {
 		safe[index].Profile = ""
 	}
 	return safe
+}
+
+// serverSafePurgeCandidates redacts hosted purge candidates in place, matching
+// the REST purge preview (SPEC.md §11).
+func serverSafePurgeCandidates(candidates []PurgeCandidate) {
+	for index := range candidates {
+		candidate := &candidates[index]
+		candidate.Record.Profile = ""
+		candidate.Warnings = serverSafeWarnings(candidate.Warnings)
+		if candidate.Inspection != nil {
+			inspection := *candidate.Inspection
+			inspection.Warnings = serverSafeWarnings(inspection.Warnings)
+			candidate.Inspection = &inspection
+		}
+	}
 }
 
 func mcpInlineDocument(input mcpUploadDocumentInput, repository string, hosted bool) (DocumentInput, error) {
