@@ -73,9 +73,13 @@ func TestMCPToolSurfaceAndManifestList(t *testing.T) {
 			hasNewRevision := false
 			hasUpdateDocument := false
 			uploadDocumentDescription := ""
+			var uploadCollectionSchema any
 			for _, tool := range tools.Tools {
 				hasUploadFiles = hasUploadFiles || tool.Name == "upload_files"
-				hasUploadCollection = hasUploadCollection || tool.Name == "upload_collection"
+				if tool.Name == "upload_collection" {
+					hasUploadCollection = true
+					uploadCollectionSchema = tool.InputSchema
+				}
 				hasUploadPaths = hasUploadPaths || tool.Name == "upload_paths"
 				hasUploadDocumentFiles = hasUploadDocumentFiles || tool.Name == "upload_document_files"
 				hasRevisionFiles = hasRevisionFiles || tool.Name == "new_document_revision_files"
@@ -87,6 +91,34 @@ func TestMCPToolSurfaceAndManifestList(t *testing.T) {
 			}
 			if !hasUploadCollection {
 				t.Fatalf("upload_collection missing for %s", test.name)
+			}
+			schemaJSON, err := json.Marshal(uploadCollectionSchema)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var schemaObj struct {
+				Properties struct {
+					Files struct {
+						Items struct {
+							Properties map[string]struct {
+								Type any `json:"type"`
+							} `json:"properties"`
+							OneOf []any `json:"oneOf"`
+						} `json:"items"`
+					} `json:"files"`
+				} `json:"properties"`
+			}
+			if err := json.Unmarshal(schemaJSON, &schemaObj); err != nil {
+				t.Fatalf("unmarshal upload_collection schema: %v", err)
+			}
+			for _, field := range []string{"content", "content_base64"} {
+				prop, ok := schemaObj.Properties.Files.Items.Properties[field]
+				if !ok || prop.Type != "string" {
+					t.Fatalf("upload_collection %s schema type = %#v, want \"string\"", field, prop.Type)
+				}
+			}
+			if len(schemaObj.Properties.Files.Items.OneOf) != 2 {
+				t.Fatalf("upload_collection items oneOf = %#v, want 2 branches", schemaObj.Properties.Files.Items.OneOf)
 			}
 			if hasUploadFiles != test.localFiles {
 				t.Fatalf("upload_files present = %t", hasUploadFiles)
@@ -2118,21 +2150,63 @@ func TestMCPUploadCollectionValidationAndLimits(t *testing.T) {
 				args: map[string]any{"files": []any{
 					map[string]any{"name": "missing.txt"},
 				}},
-				want: "must specify content or content_base64",
+				want: "validating /properties/files/items",
 			},
 			{
 				name: "both content and content_base64 non-empty",
 				args: map[string]any{"files": []any{
 					map[string]any{"name": "both.txt", "content": "hi", "content_base64": "aGk="},
 				}},
-				want: "not both",
+				want: "validating /properties/files/items",
 			},
 			{
 				name: "both empty content and empty content_base64",
 				args: map[string]any{"files": []any{
 					map[string]any{"name": "both-empty.txt", "content": "", "content_base64": ""},
 				}},
-				want: "not both",
+				want: "validating /properties/files/items",
+			},
+			{
+				name: "content string with explicit null content_base64",
+				args: map[string]any{"files": []any{
+					map[string]any{"name": "null-b64.txt", "content": "text", "content_base64": nil},
+				}},
+				want: "validating /properties/files/items",
+			},
+			{
+				name: "explicit null content with content_base64",
+				args: map[string]any{"files": []any{
+					map[string]any{"name": "null-text.bin", "content": nil, "content_base64": "aGk="},
+				}},
+				want: "validating /properties/files/items",
+			},
+			{
+				name: "explicit null content only",
+				args: map[string]any{"files": []any{
+					map[string]any{"name": "null-only.txt", "content": nil},
+				}},
+				want: "validating /properties/files/items",
+			},
+			{
+				name: "base64 with LF line break",
+				args: map[string]any{"files": []any{
+					map[string]any{"name": "lf.bin", "content_base64": "SGVs\nbG8="},
+				}},
+				want: "content_base64 is invalid",
+			},
+			{
+				name: "base64 with CRLF line break",
+				args: map[string]any{"files": []any{
+					map[string]any{"name": "crlf.bin", "content_base64": "SGVsbG8=\r\n"},
+				}},
+				want: "content_base64 is invalid",
+			},
+			{
+				name: "base64 multiple-of-4 with CR/LF padding",
+				args: map[string]any{"files": []any{
+					map[string]any{"name": "crlf4.bin", "content_base64": "SGVsbG8=\r\n\n\n"},
+				}},
+				want: "content_base64 is invalid",
 			},
 			{
 				name: "invalid base64",
@@ -2352,6 +2426,37 @@ func TestMCPUploadCollectionValidationAndLimits(t *testing.T) {
 		}
 		if len(in.Files) != 2 || in.Files[0].Size != 16<<20 || in.Files[1].Size != 16<<20 {
 			t.Fatalf("files = %+v", in.Files)
+		}
+
+		// CR/LF inside base64 must be rejected cleanly at preflight (not overcounted or accepted).
+		wrappedExact := "SGVsbG8="[:4] + "\n" + "SGVsbG8="[4:] + "\r\n\n"
+		if _, err := mcpInlineCollection(mcpUploadCollectionInput{
+			Files: []mcpCollectionFileInput{
+				{Name: "wrapped.bin", ContentBase64: &wrappedExact},
+			},
+		}, true, 0); err == nil || !strings.Contains(err.Error(), "content_base64 is invalid") {
+			t.Fatalf("wrapped base64 error = %v", err)
+		}
+
+		// Go-level defense in depth for direct callers: explicit null JSON, missing, and both fields.
+		for _, rawJSON := range []string{
+			`{"name":"null.txt","content":"text","content_base64":null}`,
+			`{"name":"null.bin","content":null,"content_base64":"aGk="}`,
+		} {
+			var decoded mcpCollectionFileInput
+			if err := json.Unmarshal([]byte(rawJSON), &decoded); err == nil {
+				t.Fatalf("expected UnmarshalJSON to reject %s", rawJSON)
+			}
+		}
+		if _, err := mcpInlineCollection(mcpUploadCollectionInput{
+			Files: []mcpCollectionFileInput{{Name: "missing.txt"}},
+		}, true, 0); err == nil || !strings.Contains(err.Error(), "must specify content or content_base64") {
+			t.Fatalf("direct missing payload error = %v", err)
+		}
+		if _, err := mcpInlineCollection(mcpUploadCollectionInput{
+			Files: []mcpCollectionFileInput{{Name: "both.txt", Content: strPtr(""), ContentBase64: strPtr("")}},
+		}, true, 0); err == nil || !strings.Contains(err.Error(), "not both") {
+			t.Fatalf("direct both payloads error = %v", err)
 		}
 	})
 

@@ -3565,10 +3565,10 @@ compatibility tool with the same input schema, output schema, handler, and
 behavior. Its description identifies the canonical name. No removal is
 scheduled.
 
-The `upload_collection` tool accepts ordered `files` (`name`, exactly one of
-UTF-8 `content` or strict standard `content_base64`, and optional
+The `upload_collection` tool accepts ordered `files` (`name`, exactly one non-null
+UTF-8 `content` or strict standard `content_base64` without line breaks, and optional
 `content_type`), optional `title`, `repository_url`, `max_size`,
-`max_total_size`, and `max_files`. Empty `files`, missing or ambiguous
+`max_total_size`, and `max_files`. Empty `files`, missing, null, or ambiguous
 `content`/`content_base64`, invalid, traversal, reserved, or duplicate
 collection filenames, and invalid base64 fail before the operation runs. Hosted
 calls validate `repository_url` (empty or `none`, or an explicit repository URL;

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -108,8 +109,86 @@ const maxMCPInlineAssetBytes = int64(32 << 20)
 type mcpCollectionFileInput struct {
 	Name          string  `json:"name" jsonschema:"Filename stored in the collection."`
 	Content       *string `json:"content,omitempty" jsonschema:"UTF-8 text file content. Specify exactly one of content or content_base64."`
-	ContentBase64 *string `json:"content_base64,omitempty" jsonschema:"Strict standard base64 file bytes. The decoded aggregate limit across all files is 32 MiB."`
+	ContentBase64 *string `json:"content_base64,omitempty" jsonschema:"Strict standard base64 file bytes without line breaks. The decoded aggregate limit across all files is 32 MiB."`
 	ContentType   string  `json:"content_type,omitempty"`
+}
+
+func (f *mcpCollectionFileInput) UnmarshalJSON(data []byte) error {
+	type alias mcpCollectionFileInput
+	var raw struct {
+		Name          string          `json:"name"`
+		Content       json.RawMessage `json:"content"`
+		ContentBase64 json.RawMessage `json:"content_base64"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Content), []byte("null")) {
+		return fmt.Errorf("airplan: collection file %q content cannot be null", raw.Name)
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.ContentBase64), []byte("null")) {
+		return fmt.Errorf("airplan: collection file %q content_base64 cannot be null", raw.Name)
+	}
+	var decoded alias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*f = mcpCollectionFileInput(decoded)
+	return nil
+}
+
+func mcpUploadCollectionInputSchema() json.RawMessage {
+	return json.RawMessage(`{
+		"type": "object",
+		"additionalProperties": false,
+		"required": ["files"],
+		"properties": {
+			"files": {
+				"type": "array",
+				"description": "Files to upload together as one Airplan collection.",
+				"items": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["name"],
+					"properties": {
+						"name": {
+							"type": "string",
+							"description": "Filename stored in the collection."
+						},
+						"content": {
+							"type": "string",
+							"description": "UTF-8 text file content. Specify exactly one of content or content_base64."
+						},
+						"content_base64": {
+							"type": "string",
+							"description": "Strict standard base64 file bytes without line breaks. The decoded aggregate limit across all files is 32 MiB."
+						},
+						"content_type": {
+							"type": "string"
+						}
+					},
+					"oneOf": [
+						{
+							"required": ["content"],
+							"not": {"required": ["content_base64"]}
+						},
+						{
+							"required": ["content_base64"],
+							"not": {"required": ["content"]}
+						}
+					]
+				}
+			},
+			"title": {"type": "string"},
+			"repository_url": {"type": "string"},
+			"max_size": {"type": "integer"},
+			"max_total_size": {"type": "integer"},
+			"max_files": {
+				"type": "integer",
+				"description": "Maximum collection file count; 0 uses the default of 1000."
+			}
+		}
+	}`)
 }
 
 type mcpUploadCollectionInput struct {
@@ -370,6 +449,7 @@ func NewMCPServerWithOptions(
 		Name: "upload_collection",
 		Description: "Upload inline UTF-8 or base64-encoded files as one " +
 			"Airplan collection and return its overview and direct member URLs.",
+		InputSchema: mcpUploadCollectionInputSchema(),
 	}, func(ctx context.Context, _ *mcp.CallToolRequest,
 		input mcpUploadCollectionInput,
 	) (*mcp.CallToolResult, FilesResult, error) {
@@ -1065,6 +1145,9 @@ func validateMCPCollectionFiles(files []mcpCollectionFileInput) error {
 }
 
 func mcpBase64DecodedLen(encoded string) (int64, bool) {
+	if strings.ContainsAny(encoded, "\r\n") || len(encoded)%4 != 0 {
+		return 0, false
+	}
 	decodedLen := int64(base64.StdEncoding.DecodedLen(len(encoded)))
 	if strings.HasSuffix(encoded, "==") {
 		decodedLen -= 2
@@ -1086,6 +1169,12 @@ func decodeMCPCollectionFile(file mcpCollectionFileInput) (FileInput, error) {
 		size = int64(len(*file.Content))
 		reader = strings.NewReader(*file.Content)
 	} else {
+		if strings.ContainsAny(*file.ContentBase64, "\r\n") {
+			return FileInput{}, fmt.Errorf(
+				"airplan: collection file %q content_base64 is invalid: line breaks are not allowed",
+				file.Name,
+			)
+		}
 		decoded, err := base64.StdEncoding.Strict().DecodeString(*file.ContentBase64)
 		if err != nil {
 			return FileInput{}, fmt.Errorf(

@@ -1121,9 +1121,10 @@ Tool registration and handlers are shared. Inline `upload_document`,
 `update_document` accept inline UTF-8 and strict-base64 payloads. The
 compatibility and canonical revision tools share one schema and handler.
 Decoding enforces a 32 MiB aggregate payload limit independently of the
-Streamable HTTP body ceiling; `upload_collection` counts both UTF-8 `content`
-and base64-decoded `content_base64` bytes against that ceiling and validates
-file counts, filenames, and payload selection before decoding.
+Streamable HTTP body ceiling: document tools count inline `assets` toward that
+limit, while `upload_collection` counts all member payloads (UTF-8 `content` and
+base64-decoded `content_base64`) and validates file counts, filenames, and
+payload selection before decoding.
 
 With `LocalFiles`, stdio also registers inferred `upload_paths`, explicit or
 inferred `upload_document_files`, `new_document_revision_files`, and collection
