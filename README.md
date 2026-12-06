@@ -448,11 +448,16 @@ The Caddyfile example below shows host-splitting **routing for `bearer` mode**
 only. Because Caddy's `reverse_proxy` forwards incoming headers such as
 `Remote-User` unchanged by default, do **not** expose `api.example.com` with a
 bare `reverse_proxy` when running `--auth-mode=header` — in `header` mode the
-proxy must strip any client-supplied identity header and enforce forward-auth on
-`/api`, `/api/*`, `/mcp`, and `/mcp/*` (leaving
-`/.well-known/oauth-protected-resource*`, `/healthz`, and `/openapi.yaml`
-unauthenticated); see the [server guide](docs/server.md) for `header` mode
-requirements:
+proxy must always strip any client-supplied identity header before forwarding,
+authenticate callers on `/api`, `/api/*`, and authenticated `/mcp`/`/mcp/*`
+requests while leaving `/.well-known/oauth-protected-resource*`, `/healthz`,
+and `/openapi.yaml` unauthenticated, allow unauthenticated `OPTIONS` preflight
+requests on `/mcp` and `/mcp/` to reach Airplan's Origin check, and either
+forward unauthenticated `/mcp` requests (with the identity header stripped) so
+Airplan emits the `WWW-Authenticate: Bearer resource_metadata="..."` challenge
+and allowlisted CORS headers or emit that exact challenge and applicable CORS
+headers from the gateway itself (never a login redirect on `/mcp`); see the
+[server guide](docs/server.md) for `header` mode requirements:
 
 ```caddyfile
 # Routing-only example for default --auth-mode=bearer.
@@ -468,8 +473,11 @@ plans.example.com {
 }
 
 # API clients: only the API, MCP, metadata, schema, and health routes.
-# For --auth-mode=header, add your forward-auth gate here to authenticate
-# callers and overwrite/strip the trusted identity header before proxying.
+# For --auth-mode=header, strip any client-supplied identity header on every
+# forwarded request, allow unauthenticated MCP OPTIONS preflight and (unless
+# the gateway emits the RFC 9728 WWW-Authenticate challenge and CORS headers
+# itself) unauthenticated MCP challenges to reach Airplan, and inject the
+# verified identity header only for authenticated callers.
 api.example.com {
     @api path /.well-known /.well-known/* /api /api/* /mcp /mcp/* /openapi.yaml /healthz
     handle @api {

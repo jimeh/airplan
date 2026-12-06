@@ -133,10 +133,16 @@ Because header authentication trusts the incoming request header directly:
   browser check (`Sec-Fetch-Site` and `Origin` vs `Host`) before reading request
   bodies and reject cross-origin writes with `403 Forbidden`.
 - **Reverse-proxy requirement**: ensure your reverse proxy strips any
-  client-supplied copies of the configured identity header before forwarding,
-  blocks direct network access to the `airplan serve` listener from untrusted
-  clients, and serves uploaded pages from a separate origin when using browser
-  sessions.
+  client-supplied copies of the configured identity header on every forwarded
+  request, blocks direct network access to the `airplan serve` listener from
+  untrusted clients, and serves uploaded pages from a separate origin when
+  using browser sessions. When using browser MCP connectors or RFC 9728
+  discovery, also allow unauthenticated `OPTIONS` preflight requests on `/mcp`
+  and `/mcp/` to reach Airplan's Origin check, and either forward
+  unauthenticated `/mcp` requests (with the identity header stripped) so
+  Airplan emits `401` with `WWW-Authenticate` and allowlisted CORS headers or
+  return that configured challenge and applicable CORS headers from the gateway
+  itself (never a login redirect on `/mcp`).
 
 ## Connect MCP clients
 
