@@ -3323,8 +3323,11 @@ an independent key prefix and per-user manifest:
   `401 Unauthorized`.)
 - Each validated user is scoped to `<base_key_prefix>/<user>` (or `<user>` when
   no base `key_prefix` is configured) and, unless manifest recording is
-  disabled, an isolated manifest at `<dir>/users/<user>/<base>` derived from the
-  resolved configured or default manifest path; users never share a manifest
+  disabled, an isolated manifest at `<dir>/users/<hex(user)>/<base>` derived from
+  the resolved configured or default manifest path (where `<hex(user)>` is the
+  lowercase hexadecimal encoding of the UTF-8 username bytes so case-distinct
+  usernames never collide on case-insensitive filesystems and cannot trigger
+  platform reserved device names); users never share a manifest file or lock
   file.
 - Every REST endpoint and hosted MCP tool executes strictly inside the
   authenticated user's `key_prefix` and manifest. Cross-user capability URLs,

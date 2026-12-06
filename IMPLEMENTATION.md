@@ -1072,8 +1072,9 @@ logical limit, the metadata limit, and the complete request envelope.
 mounts REST and hosted MCP on one `net/http.Server`, and handles SIGINT/SIGTERM
 with bounded graceful shutdown. When `--multi-user-prefix` is enabled, a
 mutex-guarded bounded LRU runtime manager (`serveUserManager`, 256-entry
-capacity) clones the base `*airplan.Config` for each validated user with
-`<base_key_prefix>/<user>` and an isolated `users/<user>/` manifest path, lazily
+capacity) coalesces concurrent in-flight runtime builds per username and clones
+the base `*airplan.Config` for each validated user with `<base_key_prefix>/<user>`
+and a case-collision-safe isolated `users/<hex(user)>/` manifest path, lazily
 constructing per-user `*airplan.Client`, `*airplan.HTTPOperations`, and stateless
 inner Streamable HTTP MCP handlers after pre-body username validation while
 keeping `StoredObjectHandler` bound to the base local client so anonymous

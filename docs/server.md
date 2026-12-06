@@ -5,9 +5,13 @@ storage. The `airplan` backend sends the same operations to `airplan serve`, so
 client machines only need a server URL and bearer token. The `local` backend
 stores uploads in a directory on the machine instead of a bucket.
 
-Airplan v1 is a single-user service. It has one static bearer token and no
-accounts, roles, OAuth flow, or token issuance. Run only one server process for
-each manifest.
+By default, Airplan v1 runs as a single-user service with one static bearer
+token and no built-in accounts, roles, OAuth authorization server, or token
+issuance. Behind a trusted authenticating reverse proxy, you can switch to
+proxy-supplied trusted-header authentication (`--auth-mode=header` with
+`--trust-proxy-auth`) and optionally isolate authenticated users into separate
+storage prefixes and manifests with `--multi-user-prefix`. Run only one server
+process for each manifest (or per isolated manifest tree in multi-user mode).
 
 ## Start the native server
 
@@ -173,8 +177,11 @@ airplan --profile storage serve \
   untrusted username value.
 - Each validated user receives `<base_key_prefix>/<user>` (or `<user>` when
   no base `key_prefix` is set) and, unless manifests are disabled, an isolated
-  manifest at `<dir>/users/<user>/<manifest-file>` relative to the configured
-  `--manifest` / `AIRPLAN_MANIFEST` or platform default manifest path.
+  manifest and lock file at `<dir>/users/<hex(user)>/<manifest-file>` (lowercase
+  hex encoding of the username bytes so case-distinct names such as `Alice` and
+  `alice` remain separate even on case-insensitive filesystems) relative to the
+  configured `--manifest` / `AIRPLAN_MANIFEST` or platform default manifest
+  path.
 - REST endpoints and hosted MCP tools operate exclusively within that user's
   `key_prefix` and manifest. Cross-user URLs, keys, marker keys, and upload IDs
   are refused or treated as missing. Published capability URLs remain unguessable

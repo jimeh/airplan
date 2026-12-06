@@ -3,6 +3,7 @@ package cli
 import (
 	"container/list"
 	"context"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"maps"
@@ -38,6 +39,12 @@ type serveUserCacheEntry struct {
 	runtime *serveUserRuntime
 }
 
+type serveUserBuildCall struct {
+	done    chan struct{}
+	runtime *serveUserRuntime
+	err     error
+}
+
 type serveUserManager struct {
 	baseCfg           *airplan.Config
 	baseManifest      string
@@ -45,10 +52,12 @@ type serveUserManager struct {
 	mcpOptions        airplan.MCPHTTPOptions
 	requireUnreserved bool
 	capacity          int
+	buildRuntime      func(context.Context, string) (*serveUserRuntime, error)
 
-	mu      sync.Mutex
-	entries map[string]*list.Element
-	order   *list.List
+	mu       sync.Mutex
+	entries  map[string]*list.Element
+	order    *list.List
+	inflight map[string]*serveUserBuildCall
 }
 
 func newServeUserManager(
@@ -79,7 +88,7 @@ func newServeUserManager(
 	mcpOpts := mcpOptions
 	mcpOpts.AllowedOrigins = slices.Clone(mcpOptions.AllowedOrigins)
 
-	return &serveUserManager{
+	m := &serveUserManager{
 		baseCfg:           clonedCfg,
 		baseManifest:      baseManifest,
 		serverVersion:     serverVersion,
@@ -88,7 +97,10 @@ func newServeUserManager(
 		capacity:          capacity,
 		entries:           make(map[string]*list.Element),
 		order:             list.New(),
-	}, nil
+		inflight:          make(map[string]*serveUserBuildCall),
+	}
+	m.buildRuntime = m.buildUserRuntime
+	return m, nil
 }
 
 func cloneServeConfig(cfg *airplan.Config) *airplan.Config {
@@ -123,7 +135,7 @@ func userManifestPath(baseManifest, user string) string {
 	return filepath.Join(
 		filepath.Dir(baseManifest),
 		"users",
-		user,
+		hex.EncodeToString([]byte(user)),
 		filepath.Base(baseManifest),
 	)
 }
@@ -148,6 +160,9 @@ func (m *serveUserManager) runtimeForUser(
 	if ctx == nil {
 		return nil, errors.New("airplan: nil context")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	if err := m.validateUser(user); err != nil {
 		return nil, err
 	}
@@ -159,34 +174,66 @@ func (m *serveUserManager) runtimeForUser(
 		m.mu.Unlock()
 		return rt, nil
 	}
+	if call, ok := m.inflight[user]; ok {
+		m.mu.Unlock()
+		select {
+		case <-call.done:
+			if call.err != nil {
+				return nil, call.err
+			}
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			return call.runtime, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+	call := &serveUserBuildCall{done: make(chan struct{})}
+	m.inflight[user] = call
+	builder := m.buildRuntime
+	if builder == nil {
+		builder = m.buildUserRuntime
+	}
 	m.mu.Unlock()
 
-	rt, err := m.buildUserRuntime(ctx, user)
+	rt, err := builder(context.WithoutCancel(ctx), user)
+
+	m.mu.Lock()
+	delete(m.inflight, user)
+	call.runtime = rt
+	call.err = err
+	if err == nil {
+		if elem, ok := m.entries[user]; ok {
+			m.order.MoveToFront(elem)
+			call.runtime = elem.Value.(*serveUserCacheEntry).runtime
+		} else {
+			elem := m.order.PushFront(&serveUserCacheEntry{
+				user:    user,
+				runtime: rt,
+			})
+			m.entries[user] = elem
+			for m.order.Len() > m.capacity {
+				oldest := m.order.Back()
+				if oldest == nil {
+					break
+				}
+				m.order.Remove(oldest)
+				evicted := oldest.Value.(*serveUserCacheEntry)
+				delete(m.entries, evicted.user)
+			}
+		}
+	}
+	close(call.done)
+	m.mu.Unlock()
+
 	if err != nil {
 		return nil, err
 	}
-
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if elem, ok := m.entries[user]; ok {
-		m.order.MoveToFront(elem)
-		return elem.Value.(*serveUserCacheEntry).runtime, nil
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	elem := m.order.PushFront(&serveUserCacheEntry{
-		user:    user,
-		runtime: rt,
-	})
-	m.entries[user] = elem
-	for m.order.Len() > m.capacity {
-		oldest := m.order.Back()
-		if oldest == nil {
-			break
-		}
-		m.order.Remove(oldest)
-		evicted := oldest.Value.(*serveUserCacheEntry)
-		delete(m.entries, evicted.user)
-	}
-	return rt, nil
+	return call.runtime, nil
 }
 
 func (m *serveUserManager) buildUserRuntime(

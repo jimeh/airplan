@@ -19,6 +19,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jimeh/airplan/airplan"
@@ -614,9 +615,9 @@ func TestServeMultiUserPreBodyRejectionAndNoReflection(t *testing.T) {
 		if strings.Contains(string(rawBody), user) {
 			t.Fatalf("response reflected untrusted username %q in %s", user, rawBody)
 		}
-		userDir := filepath.Join(filepath.Dir(h.cfg.ManifestPath), "users", user)
-		if _, statErr := os.Stat(userDir); !errors.Is(statErr, os.ErrNotExist) {
-			t.Fatalf("user dir %q exists unexpectedly (%v)", userDir, statErr)
+		usersRoot := filepath.Join(filepath.Dir(h.cfg.ManifestPath), "users")
+		if _, statErr := os.Stat(usersRoot); !errors.Is(statErr, os.ErrNotExist) {
+			t.Fatalf("users dir %q exists unexpectedly (%v)", usersRoot, statErr)
 		}
 	}
 
@@ -766,6 +767,11 @@ func TestServeMultiUserEndToEndRESTIsolation(t *testing.T) {
 			}
 			aliceManifest := userManifestPath(h.cfg.ManifestPath, "alice")
 			bobManifest := userManifestPath(h.cfg.ManifestPath, "bob")
+			if !strings.Contains(aliceManifest, filepath.Join("users", "616c696365")) ||
+				!strings.Contains(bobManifest, filepath.Join("users", "626f62")) {
+				t.Fatalf("unexpected encoded manifest paths: alice=%q bob=%q",
+					aliceManifest, bobManifest)
+			}
 			for _, mp := range []string{aliceManifest, bobManifest} {
 				info, statErr := os.Stat(mp)
 				if statErr != nil {
@@ -1467,4 +1473,123 @@ func TestServeMultiUserCacheBoundednessAndConcurrency(t *testing.T) {
 			}
 		}
 	})
+
+	t.Run("coalesces_concurrent_cache_misses_per_user", func(t *testing.T) {
+		h := newMultiUserServeHarness(t, nil, nil, 8)
+		var buildCount atomic.Int32
+		started := make(chan struct{})
+		release := make(chan struct{})
+		var startOnce sync.Once
+
+		origBuilder := h.manager.buildRuntime
+		h.manager.buildRuntime = func(ctx context.Context, user string) (*serveUserRuntime, error) {
+			if user == "burst" {
+				buildCount.Add(1)
+				startOnce.Do(func() { close(started) })
+				<-release
+			}
+			return origBuilder(ctx, user)
+		}
+
+		const workers = 16
+		runtimes := make([]*serveUserRuntime, workers)
+		errs := make([]error, workers)
+		var wg sync.WaitGroup
+		for i := range workers {
+			wg.Add(1)
+			go func(idx int) {
+				defer wg.Done()
+				runtimes[idx], errs[idx] = h.manager.runtimeForUser(context.Background(), "burst")
+			}(i)
+		}
+
+		<-started
+		// Verify a canceled waiter unblocks independently without canceling the shared build.
+		cancelCtx, cancel := context.WithCancel(context.Background())
+		cancelDone := make(chan error, 1)
+		go func() {
+			_, err := h.manager.runtimeForUser(cancelCtx, "burst")
+			cancelDone <- err
+		}()
+		cancel()
+		if err := <-cancelDone; !errors.Is(err, context.Canceled) {
+			t.Fatalf("canceled waiter err = %v, want context.Canceled", err)
+		}
+
+		close(release)
+		wg.Wait()
+
+		if got := buildCount.Load(); got != 1 {
+			t.Fatalf("buildCount = %d, want 1", got)
+		}
+		for i := range workers {
+			if errs[i] != nil {
+				t.Fatalf("worker %d err = %v", i, errs[i])
+			}
+			if runtimes[i] == nil || runtimes[i] != runtimes[0] {
+				t.Fatalf("worker %d returned distinct runtime %p vs %p", i, runtimes[i], runtimes[0])
+			}
+		}
+	})
+}
+
+func TestServeMultiUserCaseDistinctUsersIsolateManifests(t *testing.T) {
+	h := newMultiUserServeHarness(t, nil, nil, 0)
+	ctx := context.Background()
+
+	upperClient := h.restClient(t, "Alice")
+	lowerClient := h.restClient(t, "alice")
+
+	upperDoc, err := upperClient.UploadDocument(
+		ctx,
+		httpapi.DocumentMetadata{Name: "upper.md", Slug: "upper"},
+		strings.NewReader("# Alice upper\n"),
+	)
+	if err != nil {
+		t.Fatalf("Alice upload = %v", err)
+	}
+	lowerDoc, err := lowerClient.UploadDocument(
+		ctx,
+		httpapi.DocumentMetadata{Name: "lower.md", Slug: "lower"},
+		strings.NewReader("# alice lower\n"),
+	)
+	if err != nil {
+		t.Fatalf("alice upload = %v", err)
+	}
+
+	upperManifest := userManifestPath(h.cfg.ManifestPath, "Alice")
+	lowerManifest := userManifestPath(h.cfg.ManifestPath, "alice")
+	wantUpper := filepath.Join(filepath.Dir(h.cfg.ManifestPath), "users", "416c696365", filepath.Base(h.cfg.ManifestPath))
+	wantLower := filepath.Join(filepath.Dir(h.cfg.ManifestPath), "users", "616c696365", filepath.Base(h.cfg.ManifestPath))
+	if upperManifest != wantUpper || lowerManifest != wantLower {
+		t.Fatalf("paths = (%q, %q), want (%q, %q)", upperManifest, lowerManifest, wantUpper, wantLower)
+	}
+
+	upperInfo, err := os.Stat(upperManifest)
+	if err != nil {
+		t.Fatalf("stat Alice manifest: %v", err)
+	}
+	lowerInfo, err := os.Stat(lowerManifest)
+	if err != nil {
+		t.Fatalf("stat alice manifest: %v", err)
+	}
+	if os.SameFile(upperInfo, lowerInfo) {
+		t.Fatalf("Alice (%q) and alice (%q) unexpectedly share the same file", upperManifest, lowerManifest)
+	}
+
+	upperList, err := upperClient.ListManifestUploads(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(upperList.Records) != 1 || upperList.Records[0].Key != upperDoc.Key {
+		t.Fatalf("Alice manifest records = %+v, want only %q", upperList.Records, upperDoc.Key)
+	}
+
+	lowerList, err := lowerClient.ListManifestUploads(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(lowerList.Records) != 1 || lowerList.Records[0].Key != lowerDoc.Key {
+		t.Fatalf("alice manifest records = %+v, want only %q", lowerList.Records, lowerDoc.Key)
+	}
 }
