@@ -658,18 +658,10 @@ func (c *Client) prepareRevisionTarget(
 			return nil, nil, err
 		}
 	}
-	if target.needsPageRepair {
-		target, err = c.repairRevisionPage(ctx, target)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	if err := c.repairFirstRevisionPromotionFromMember(ctx, target, true); err != nil {
-		return nil, nil, err
-	}
 
 	latest := target
 	seen := map[string]bool{latest.pageKey: true}
+	var pendingPageRepairs []*revisionDocument
 	for latest.versions != nil &&
 		latest.versions.LatestRevision != latest.versions.CurrentRevision {
 		entry := liveVersionsRevision(latest.versions, latest.versions.LatestRevision)
@@ -709,12 +701,37 @@ func (c *Client) prepareRevisionTarget(
 				),
 			}
 		}
-		if latest.needsPageRepair {
-			latest, err = c.repairRevisionPage(ctx, latest)
-			if err != nil {
-				return nil, nil, err
-			}
+		if latest.needsPageRepair &&
+			latest.versions.LatestRevision != latest.versions.CurrentRevision {
+			pendingPageRepairs = append(pendingPageRepairs, latest)
 		}
+	}
+	if err := c.checkRevisionRenderRecipe(latest.marker.Render); err != nil {
+		return nil, nil, err
+	}
+	if target.needsPageRepair {
+		wasLatest := target == latest
+		target, err = c.repairRevisionPage(ctx, target)
+		if err != nil {
+			return nil, nil, err
+		}
+		if wasLatest {
+			latest = target
+		}
+	}
+	for _, member := range pendingPageRepairs {
+		if _, err := c.repairRevisionPage(ctx, member); err != nil {
+			return nil, nil, err
+		}
+	}
+	if latest != target && latest.needsPageRepair {
+		latest, err = c.repairRevisionPage(ctx, latest)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := c.repairFirstRevisionPromotionFromMember(ctx, target, true); err != nil {
+		return nil, nil, err
 	}
 	if target.needsPromotion {
 		if latest.marker.Revision == nil || target.versions == nil ||
@@ -723,9 +740,6 @@ func (c *Client) prepareRevisionTarget(
 			return nil, nil, errors.New(
 				"airplan: interrupted predecessor promotion cannot be reconciled",
 			)
-		}
-		if err := c.checkRevisionRenderRecipe(latest.marker.Render); err != nil {
-			return nil, nil, err
 		}
 		if err := c.promoteStandaloneRevision(
 			ctx, target, target.versions.ChainID, *target.versions,

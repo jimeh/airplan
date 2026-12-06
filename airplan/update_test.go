@@ -4067,95 +4067,112 @@ func TestUpdateDocumentAllowsHealthyHistoricalCustomTemplatePredecessor(t *testi
 }
 
 func TestUpdateDocumentRejectsLatestTemplateMismatchBeforeInterruptedPromotionRepair(t *testing.T) {
-	store := newUpgradeStore(t)
-	defaultClient := store.client(t, "")
-	customClient := newUpdateCustomTemplateClient(t, store)
-	ctx := context.Background()
+	cases := []struct {
+		name      string
+		failKeyFn func(first *Result) string
+	}{
+		{
+			name:      "needsPromotion",
+			failKeyFn: func(first *Result) string { return first.MarkerKey },
+		},
+		{
+			name:      "needsPageRepair",
+			failKeyFn: func(first *Result) string { return first.Key },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newUpgradeStore(t)
+			defaultClient := store.client(t, "")
+			customClient := newUpdateCustomTemplateClient(t, store)
+			ctx := context.Background()
 
-	first, err := defaultClient.Upload(ctx, Input{
-		Reader: strings.NewReader("# Builtin\n\nOne.\n"),
-		Name:   "plan.md",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	store.mu.Lock()
-	store.failPutKey = first.MarkerKey
-	store.mu.Unlock()
-	if _, err := defaultClient.UpdateDocument(ctx, UpdateDocumentInput{
-		Target: first.URL,
-		Input:  Input{Reader: strings.NewReader("# Builtin\n\nTwo.\n"), Name: "plan.md"},
-	}); err == nil {
-		t.Fatal("expected interrupted promotion failure")
-	}
-	store.mu.Lock()
-	store.failPutKey = ""
-	store.mu.Unlock()
+			first, err := defaultClient.Upload(ctx, Input{
+				Reader: strings.NewReader("# Builtin\n\nOne.\n"),
+				Name:   "plan.md",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store.mu.Lock()
+			store.failPutKey = tc.failKeyFn(first)
+			store.mu.Unlock()
+			if _, err := defaultClient.UpdateDocument(ctx, UpdateDocumentInput{
+				Target: first.URL,
+				Input:  Input{Reader: strings.NewReader("# Builtin\n\nTwo.\n"), Name: "plan.md"},
+			}); err == nil {
+				t.Fatal("expected interrupted promotion failure")
+			}
+			store.mu.Lock()
+			store.failPutKey = ""
+			store.mu.Unlock()
 
-	versionsBody, ok := store.get(first.ID + "/" + VersionsFilename)
-	if !ok {
-		t.Fatal("missing interrupted versions metadata")
-	}
-	versions, err := DecodeVersionsMetadata(versionsBody, defaultClient.cfg, first.Key)
-	if err != nil || len(versions.Revisions) != 2 {
-		t.Fatalf("versions = %+v, %v", versions, err)
-	}
-	secondURL := versions.Revisions[1].URL
-	secondKey, err := KeyFromURLOrKey(defaultClient.cfg, secondURL)
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondDirPrefix, err := uploadDirPrefixForKeyPrefix(secondKey, defaultClient.cfg.KeyPrefix)
-	if err != nil {
-		t.Fatal(err)
-	}
-	secondVersions := *versions
-	secondVersions.CurrentRevision = 2
-	encodedSecondVersions, err := EncodeVersionsMetadata(secondVersions, defaultClient.cfg, secondKey)
-	if err != nil {
-		t.Fatal(err)
-	}
-	store.set(secondDirPrefix+VersionsFilename, encodedSecondVersions)
+			versionsBody, ok := store.get(first.ID + "/" + VersionsFilename)
+			if !ok {
+				t.Fatal("missing interrupted versions metadata")
+			}
+			versions, err := DecodeVersionsMetadata(versionsBody, defaultClient.cfg, first.Key)
+			if err != nil || len(versions.Revisions) != 2 {
+				t.Fatalf("versions = %+v, %v", versions, err)
+			}
+			secondURL := versions.Revisions[1].URL
+			secondKey, err := KeyFromURLOrKey(defaultClient.cfg, secondURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			secondDirPrefix, err := uploadDirPrefixForKeyPrefix(secondKey, defaultClient.cfg.KeyPrefix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			secondVersions := *versions
+			secondVersions.CurrentRevision = 2
+			encodedSecondVersions, err := EncodeVersionsMetadata(secondVersions, defaultClient.cfg, secondKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store.set(secondDirPrefix+VersionsFilename, encodedSecondVersions)
 
-	plan, err := customClient.PlanUpgradeDocument(ctx, secondURL, UpgradeDocumentOptions{Force: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if plan.State != UpgradeStateUpgradeable {
-		t.Fatalf("plan.State = %q (%s), want %q", plan.State, plan.Reason, UpgradeStateUpgradeable)
-	}
-	if _, err := customClient.UpgradeDocument(ctx, *plan); err != nil {
-		t.Fatal(err)
-	}
+			plan, err := customClient.PlanUpgradeDocument(ctx, secondURL, UpgradeDocumentOptions{Force: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.State != UpgradeStateUpgradeable {
+				t.Fatalf("plan.State = %q (%s), want %q", plan.State, plan.Reason, UpgradeStateUpgradeable)
+			}
+			if _, err := customClient.UpgradeDocument(ctx, *plan); err != nil {
+				t.Fatal(err)
+			}
 
-	store.mu.Lock()
-	putsBefore := store.puts
-	store.mu.Unlock()
+			store.mu.Lock()
+			putsBefore := store.puts
+			store.mu.Unlock()
 
-	for _, target := range []string{first.URL, secondURL} {
-		_, err = defaultClient.UpdateDocument(ctx, UpdateDocumentInput{
-			Target: target,
-			Input:  Input{Reader: strings.NewReader("# Builtin\n\nThree.\n"), Name: "plan.md"},
+			for _, target := range []string{first.URL, secondURL} {
+				_, err = defaultClient.UpdateDocument(ctx, UpdateDocumentInput{
+					Target: target,
+					Input:  Input{Reader: strings.NewReader("# Builtin\n\nThree.\n"), Name: "plan.md"},
+				})
+				if !errors.Is(err, ErrInvalidTarget) || errors.Is(err, ErrNotFound) {
+					t.Fatalf("UpdateDocument(%s) error = %v, want ErrInvalidTarget", target, err)
+				}
+				_, err = defaultClient.CreateDocumentRevision(ctx, CreateDocumentRevisionInput{
+					Target: target,
+					Document: DocumentInput{
+						Entry: PageInput{Reader: strings.NewReader("# Builtin\n\nThree.\n"), Path: "plan.md"},
+					},
+				})
+				if !errors.Is(err, ErrInvalidTarget) || errors.Is(err, ErrNotFound) {
+					t.Fatalf("CreateDocumentRevision(%s) error = %v, want ErrInvalidTarget", target, err)
+				}
+			}
+
+			store.mu.Lock()
+			putsAfter := store.puts
+			store.mu.Unlock()
+			if putsAfter != putsBefore {
+				t.Fatalf("storage puts = %d, want 0", putsAfter-putsBefore)
+			}
 		})
-		if !errors.Is(err, ErrInvalidTarget) || errors.Is(err, ErrNotFound) {
-			t.Fatalf("UpdateDocument(%s) error = %v, want ErrInvalidTarget", target, err)
-		}
-		_, err = defaultClient.CreateDocumentRevision(ctx, CreateDocumentRevisionInput{
-			Target: target,
-			Document: DocumentInput{
-				Entry: PageInput{Reader: strings.NewReader("# Builtin\n\nThree.\n"), Path: "plan.md"},
-			},
-		})
-		if !errors.Is(err, ErrInvalidTarget) || errors.Is(err, ErrNotFound) {
-			t.Fatalf("CreateDocumentRevision(%s) error = %v, want ErrInvalidTarget", target, err)
-		}
-	}
-
-	store.mu.Lock()
-	putsAfter := store.puts
-	store.mu.Unlock()
-	if putsAfter != putsBefore {
-		t.Fatalf("storage puts = %d, want 0", putsAfter-putsBefore)
 	}
 }
 
