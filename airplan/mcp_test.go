@@ -1037,6 +1037,169 @@ func TestHostedMCPHidesProtectedPurgeWarnings(t *testing.T) {
 	}
 }
 
+// TestHostedMCPRedactsNestedProgress covers hosted results whose profile names
+// and warnings sit below the top level (SPEC.md §11). Partial results reach
+// the caller through StructuredContent rather than the SDK's typed output, so
+// each tool is exercised on both paths where they differ.
+func TestHostedMCPRedactsNestedProgress(t *testing.T) {
+	const (
+		privateProfile = "private-profile"
+		privatePath    = "/private/airplan/manifest.jsonl"
+		markerKey      = "aaaaaaaaaaaaaaaaaaaaaaaaaa/.airplan.json"
+	)
+	privateWarning := "manifest not recorded: open " + privatePath + ": denied"
+	record := func() ManifestRecord {
+		return ManifestRecord{
+			Type: "upload", MarkerKey: markerKey, Profile: privateProfile,
+		}
+	}
+	syncResult := func() *SyncManifestResult {
+		return &SyncManifestResult{
+			Added: []ManifestRecord{record()}, Enriched: []ManifestRecord{record()},
+			Tombstoned: []ManifestRecord{record()},
+			Protection: []ManifestRecord{record()},
+		}
+	}
+	bulkResult := func() *BulkUpgradeResult {
+		return &BulkUpgradeResult{Upgraded: 1, Items: []BulkUpgradeItemResult{{
+			Result: &UpgradeDocumentResult{
+				Upgraded: true,
+				Result: Result{
+					MarkerKey: markerKey, Warnings: []string{privateWarning},
+				},
+			},
+		}}}
+	}
+	purgeCandidate := func() PurgeCandidate {
+		return PurgeCandidate{
+			UploadID: "aaaaaaaaaaaaaaaaaaaaaaaaaa", Record: record(),
+			Inspection: &UploadInspection{
+				MarkerKey: markerKey, Warnings: []string{privateWarning},
+			},
+		}
+	}
+	bulkApply := &mcp.CallToolParams{Name: "upgrade_documents", Arguments: map[string]any{
+		"apply": true,
+		"items": []map[string]any{{
+			"target": "aaaaaaaaaaaaaaaaaaaaaaaaaa", "state": "upgradeable",
+			"target_marker_version": 7, "target_producer_version": "test",
+			"target_renderer_generation": 1,
+		}},
+	}}
+	for _, test := range []struct {
+		name      string
+		transport *mcpTestTransport
+		call      *mcp.CallToolParams
+		partial   bool
+		// records counts the marker keys every redacted collection must keep.
+		records int
+	}{
+		{
+			name:      "sync_manifest success",
+			transport: &mcpTestTransport{syncResult: syncResult()},
+			call:      &mcp.CallToolParams{Name: "sync_manifest", Arguments: map[string]any{}},
+			records:   4,
+		},
+		{
+			name: "sync_manifest partial",
+			transport: &mcpTestTransport{
+				syncResult: syncResult(), syncErr: errors.New("one marker failed"),
+			},
+			call:    &mcp.CallToolParams{Name: "sync_manifest", Arguments: map[string]any{}},
+			partial: true,
+			records: 4,
+		},
+		{
+			name:      "upgrade_documents success",
+			transport: &mcpTestTransport{bulkResult: bulkResult()},
+			call:      bulkApply,
+			records:   1,
+		},
+		{
+			name: "upgrade_documents partial",
+			transport: &mcpTestTransport{
+				bulkResult: bulkResult(), bulkErr: errors.New("one upgrade failed"),
+			},
+			call:    bulkApply,
+			partial: true,
+			records: 1,
+		},
+		{
+			name: "upgrade_document apply",
+			transport: &mcpTestTransport{
+				upgradePlan: &UpgradeDocumentPlan{
+					Target: "aaaaaaaaaaaaaaaaaaaaaaaaaa", State: UpgradeStateUpgradeable,
+				},
+				upgradeResult: &UpgradeDocumentResult{
+					Upgraded: true,
+					Result: Result{
+						MarkerKey: markerKey, Warnings: []string{privateWarning},
+					},
+				},
+			},
+			call: &mcp.CallToolParams{Name: "upgrade_document", Arguments: map[string]any{
+				"url_or_key": "aaaaaaaaaaaaaaaaaaaaaaaaaa", "apply": true,
+			}},
+			records: 1,
+		},
+		{
+			name: "preview_purge",
+			transport: &mcpTestTransport{planResult: &PurgePlan{
+				Candidates: []PurgeCandidate{purgeCandidate()},
+				Protected:  []PurgeCandidate{purgeCandidate()},
+				Versioned:  []PurgeCandidate{purgeCandidate()},
+			}},
+			call:    &mcp.CallToolParams{Name: "preview_purge", Arguments: map[string]any{"all": true}},
+			records: 6,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			client := &Client{cfg: &Config{}, remote: test.transport}
+			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+			defer cancel()
+			server := NewMCPServer(client, "test", false)
+			clientTransport, serverTransport := mcp.NewInMemoryTransports()
+			serverSession, err := server.Connect(ctx, serverTransport, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = serverSession.Close() }()
+			protocolClient := mcp.NewClient(&mcp.Implementation{
+				Name: "test", Version: "test",
+			}, nil)
+			session, err := protocolClient.Connect(ctx, clientTransport, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer func() { _ = session.Close() }()
+			result, err := session.CallTool(ctx, test.call)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if result.IsError != test.partial || result.StructuredContent == nil {
+				t.Fatalf("result = %+v, want partial %v", result, test.partial)
+			}
+			encoded, err := json.Marshal(result)
+			if err != nil {
+				t.Fatal(err)
+			}
+			visible := string(encoded)
+			structured, err := json.Marshal(result.StructuredContent)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Count(string(structured), markerKey); got != test.records {
+				t.Fatalf("structured content has %d records, want %d: %s",
+					got, test.records, structured)
+			}
+			if strings.Contains(visible, privateProfile) ||
+				strings.Contains(visible, privatePath) {
+				t.Fatalf("server detail leaked: %s", visible)
+			}
+		})
+	}
+}
+
 func TestHostedMCPLogsSafeToolOutcome(t *testing.T) {
 	const (
 		contentSentinel  = "private-upload-content-sentinel"
