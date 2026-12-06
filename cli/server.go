@@ -16,7 +16,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode"
 	"unicode/utf8"
 
 	"github.com/jimeh/airplan/airplan"
@@ -445,7 +444,8 @@ func buildServeMCPMetadata(opts serveHandlerOptions) (*serveMCPMetadata, error) 
 	if err != nil {
 		return nil, err
 	}
-	if hasDivertedSegments(resourceURL.Path) {
+	rawPath := strings.TrimRight(resourceURL.EscapedPath(), "/")
+	if hasDivertedSegments(resourceURL.Path) || hasDivertedSegments(rawPath) {
 		return nil, fmt.Errorf(
 			"airplan: invalid --mcp-resource-url %q: path must not contain empty, dot, or dot-dot segments",
 			opts.mcpResourceURL,
@@ -462,8 +462,6 @@ func buildServeMCPMetadata(opts serveHandlerOptions) (*serveMCPMetadata, error) 
 		}
 	}
 
-	rawPath := strings.TrimRight(resourceURL.EscapedPath(), "/")
-	decodedPath := strings.TrimRight(resourceURL.Path, "/")
 	metadataURL := fmt.Sprintf(
 		"%s://%s/.well-known/oauth-protected-resource%s",
 		resourceURL.Scheme,
@@ -471,8 +469,8 @@ func buildServeMCPMetadata(opts serveHandlerOptions) (*serveMCPMetadata, error) 
 		rawPath,
 	)
 	paths := []string{"/.well-known/oauth-protected-resource"}
-	if decodedPath != "" {
-		paths = append(paths, "/.well-known/oauth-protected-resource"+decodedPath)
+	if rawPath != "" {
+		paths = append(paths, "/.well-known/oauth-protected-resource"+rawPath)
 	}
 	doc := protectedResourceMetadata{
 		Resource:               opts.mcpResourceURL,
@@ -535,26 +533,21 @@ func validateServeMCPURL(name, raw string) (*url.URL, error) {
 	return u, nil
 }
 
+// RFC 6749 §3.3: scope-token = 1*( %x21 / %x23-5B / %x5D-7E )
 func validateServeMCPScope(scope string) error {
-	if scope == "" || !utf8.ValidString(scope) || strings.TrimSpace(scope) != scope {
-		return fmt.Errorf(
-			"airplan: invalid --mcp-oauth-scopes value %q: must be non-empty without whitespace",
-			scope,
+	if scope == "" {
+		return errors.New(
+			`airplan: invalid --mcp-oauth-scopes value "": must satisfy RFC 6749 scope-token syntax`,
 		)
 	}
 	for i := 0; i < len(scope); i++ {
-		if scope[i] < 0x20 || scope[i] == 0x7f || scope[i] == ' ' || scope[i] == '\t' {
+		b := scope[i]
+		if b < 0x21 || b > 0x7e || b == '"' || b == '\\' {
 			return fmt.Errorf(
-				"airplan: invalid --mcp-oauth-scopes value %q: whitespace and control characters are not allowed",
+				"airplan: invalid --mcp-oauth-scopes value %q: must satisfy RFC 6749 scope-token syntax",
 				scope,
 			)
 		}
-	}
-	if strings.IndexFunc(scope, unicode.IsSpace) != -1 {
-		return fmt.Errorf(
-			"airplan: invalid --mcp-oauth-scopes value %q: whitespace is not allowed",
-			scope,
-		)
 	}
 	return nil
 }
@@ -666,16 +659,14 @@ func newServeHandlerWithOptions(
 	challenge := ""
 	if metadata != nil {
 		challenge = fmt.Sprintf("Bearer resource_metadata=%q", metadata.metadataURL)
-		prmHandler := newProtectedResourceMetadataHandler(metadata.body)
-		for _, routePath := range metadata.paths {
-			registerMetadataRoute(mux, logger, routePath, prmHandler)
-		}
+		registerMetadataRoutes(mux, logger, metadata.paths, newProtectedResourceMetadataHandler(metadata.body))
 	}
 
 	authenticatedMCP := auth.WrapWithOptions(mcpHandler, httpapi.AuthWrapOptions{
-		Logger:    logger,
-		Transport: "mcp",
-		Challenge: challenge,
+		Logger:                   logger,
+		Transport:                "mcp",
+		Challenge:                challenge,
+		AllowCrossOriginRequests: true,
 	})
 	mcpRoute := mcpCORS(authenticatedMCP)
 	mux.Handle("/mcp", serverlog.HTTPMiddleware(
@@ -698,18 +689,30 @@ func newServeHandlerWithOptions(
 	return &localServeRoot{mux: mux, objects: objects}, nil
 }
 
-func registerMetadataRoute(
+func registerMetadataRoutes(
 	mux *http.ServeMux,
 	logger *slog.Logger,
-	routePath string,
+	allowedEscapedPaths []string,
 	handler http.Handler,
 ) {
-	mux.Handle(routePath, serverlog.HTTPMiddleware(
+	allowed := make(map[string]struct{}, len(allowedEscapedPaths))
+	for _, p := range allowedEscapedPaths {
+		allowed[p] = struct{}{}
+	}
+	dispatcher := serverlog.HTTPMiddleware(
 		logger,
 		"mcp",
-		func(*http.Request) string { return routePath },
-		handler,
-	))
+		func(*http.Request) string { return "/.well-known/oauth-protected-resource" },
+		http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if _, ok := allowed[r.URL.EscapedPath()]; !ok {
+				http.NotFound(w, r)
+				return
+			}
+			handler.ServeHTTP(w, r)
+		}),
+	)
+	mux.Handle("/.well-known/oauth-protected-resource", dispatcher)
+	mux.Handle("/.well-known/oauth-protected-resource/", dispatcher)
 }
 
 func newProtectedResourceMetadataHandler(body []byte) http.Handler {

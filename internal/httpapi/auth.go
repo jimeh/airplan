@@ -9,8 +9,10 @@ import (
 	"log/slog"
 	"net/http"
 	"net/textproto"
+	"net/url"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/jimeh/airplan/internal/serverlog"
 )
@@ -23,10 +25,12 @@ const (
 	authWrongScheme   authFailureReason = "wrong_scheme"
 	authMalformed     authFailureReason = "malformed"
 	authTokenMismatch authFailureReason = "token_mismatch"
+	authCrossOrigin   authFailureReason = "cross_origin"
 
 	defaultAuthChallenge     = "Bearer"
 	bearerUnauthorizedDetail = "A valid bearer token is required."
 	headerUnauthorizedDetail = "A valid authenticated user header is required."
+	headerCrossOriginDetail  = "Cross-origin write requests are not allowed."
 )
 
 type authenticatedUserContextKey struct{}
@@ -57,6 +61,10 @@ type AuthWrapOptions struct {
 	// Challenge sets the WWW-Authenticate header on 401 responses.
 	// When empty, it defaults to "Bearer".
 	Challenge string
+	// AllowCrossOriginRequests disables HeaderAuth's same-origin browser write
+	// check on this route when another middleware (such as MCP Origin/CORS)
+	// enforces an explicit Origin policy before authentication.
+	AllowCrossOriginRequests bool
 }
 
 func (o AuthWrapOptions) challenge() string {
@@ -110,6 +118,10 @@ func (a *BearerAuth) WrapWithOptions(
 	next http.Handler, opts AuthWrapOptions,
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if a == nil {
+			writeUnauthorized(w, r, opts, authMissing, bearerUnauthorizedDetail)
+			return
+		}
 		if reason := a.failureReason(r.Header.Values("Authorization")); reason != "" {
 			writeUnauthorized(w, r, opts, reason, bearerUnauthorizedDetail)
 			return
@@ -188,13 +200,62 @@ func (a *HeaderAuth) WrapWithOptions(
 	next http.Handler, opts AuthWrapOptions,
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		if a == nil || a.headerName == "" {
+			writeUnauthorized(w, r, opts, authMissing, headerUnauthorizedDetail)
+			return
+		}
 		user, reason := a.authenticate(r.Header.Values(a.headerName))
 		if reason != "" {
 			writeUnauthorized(w, r, opts, reason, headerUnauthorizedDetail)
 			return
 		}
+		if !opts.AllowCrossOriginRequests && !isSafeHTTPMethod(r.Method) &&
+			!sameOriginWriteRequest(r) {
+			writeForbiddenOrigin(w, r, opts)
+			return
+		}
 		next.ServeHTTP(w, r.WithContext(WithAuthenticatedUser(r.Context(), user)))
 	})
+}
+
+func isSafeHTTPMethod(method string) bool {
+	return method == http.MethodGet ||
+		method == http.MethodHead ||
+		method == http.MethodOptions
+}
+
+func sameOriginWriteRequest(r *http.Request) bool {
+	secFetchSites := r.Header.Values("Sec-Fetch-Site")
+	if len(secFetchSites) > 1 {
+		return false
+	}
+	if len(secFetchSites) == 1 {
+		switch secFetchSites[0] {
+		case "same-origin", "none":
+		default:
+			return false
+		}
+	}
+	origins := r.Header.Values("Origin")
+	if len(origins) > 1 {
+		return false
+	}
+	if len(origins) == 1 {
+		origin, err := canonicalOrigin(origins[0])
+		if err != nil || r.Host == "" {
+			return false
+		}
+		parsed, err := url.Parse(origin)
+		if err != nil || !strings.EqualFold(parsed.Host, r.Host) {
+			return false
+		}
+		if (r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) &&
+			parsed.Scheme != "https" {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *HeaderAuth) authenticate(values []string) (string, authFailureReason) {
@@ -212,16 +273,33 @@ func (a *HeaderAuth) authenticate(values []string) (string, authFailureReason) {
 }
 
 func validHeaderUserValue(value string) bool {
-	if value == "" || strings.TrimSpace(value) != value {
+	if value == "" || !utf8.ValidString(value) || strings.TrimSpace(value) != value {
 		return false
 	}
-	for i := 0; i < len(value); i++ {
-		b := value[i]
-		if b == ' ' || b == '\t' || b < 0x20 || b == 0x7f {
-			return false
-		}
+	return strings.IndexFunc(value, func(r rune) bool {
+		return unicode.IsSpace(r) || unicode.IsControl(r)
+	}) == -1
+}
+
+func writeForbiddenOrigin(
+	w http.ResponseWriter,
+	r *http.Request,
+	opts AuthWrapOptions,
+) {
+	if opts.Logger != nil {
+		opts.Logger.DebugContext(r.Context(), "cross-origin write rejected",
+			"transport", opts.Transport,
+			"reason", authCrossOrigin,
+			"request_id", serverlog.RequestID(r.Context()),
+		)
 	}
-	return strings.IndexFunc(value, unicode.IsSpace) == -1
+	writeProblem(w, r, Problem{
+		Type:   problemBaseURL + "origin-forbidden",
+		Title:  "Origin forbidden",
+		Status: http.StatusForbidden,
+		Detail: headerCrossOriginDetail,
+		Code:   "origin_forbidden",
+	})
 }
 
 func writeUnauthorized(

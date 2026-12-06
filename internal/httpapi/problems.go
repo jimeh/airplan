@@ -80,6 +80,10 @@ func safeProblemDetailForProblem(problem Problem) string {
 		problem.Detail == headerUnauthorizedDetail {
 		return headerUnauthorizedDetail
 	}
+	if problem.Code == "origin_forbidden" &&
+		problem.Detail == headerCrossOriginDetail {
+		return headerCrossOriginDetail
+	}
 	return safeProblemDetail(problem.Code)
 }
 

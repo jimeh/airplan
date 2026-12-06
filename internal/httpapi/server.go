@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 
 	"github.com/getkin/kin-openapi/openapi3filter"
 	contract "github.com/jimeh/airplan/api"
@@ -70,8 +71,13 @@ func NewServer(operations Operations, options Options) (*Server, error) {
 	if operations == nil {
 		return nil, errors.New("airplan HTTP API operations are nil")
 	}
-	if options.Token != "" && options.Auth != nil {
-		return nil, errors.New("airplan HTTP API must configure either Token or Auth, not both")
+	if options.Auth != nil {
+		if isNilAuthenticator(options.Auth) {
+			return nil, errors.New("airplan HTTP API authenticator is nil")
+		}
+		if options.Token != "" {
+			return nil, errors.New("airplan HTTP API must configure either Token or Auth, not both")
+		}
 	}
 	auth := options.Auth
 	if auth == nil {
@@ -113,6 +119,20 @@ func NewHandler(operations Operations, options Options) (http.Handler, error) {
 		return nil, err
 	}
 	return server.Handler()
+}
+
+func isNilAuthenticator(auth Authenticator) bool {
+	if auth == nil {
+		return true
+	}
+	v := reflect.ValueOf(auth)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Func,
+		reflect.Map, reflect.Slice, reflect.Chan:
+		return v.IsNil()
+	default:
+		return false
+	}
 }
 
 // Handler registers the generated strict server and schema request validator,

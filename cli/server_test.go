@@ -860,6 +860,30 @@ func TestResolveServeOptionsRejectsInvalidAuthAndMCPMetadata(t *testing.T) {
 			},
 		},
 		{
+			name: "scope with double quote",
+			env: map[string]string{
+				"AIRPLAN_SERVER_MCP_RESOURCE_URL":    "https://plans.example.com/mcp",
+				"AIRPLAN_SERVER_MCP_AUTH_SERVER_URL": "https://auth.example.com",
+				"AIRPLAN_SERVER_MCP_OAUTH_SCOPES":    `bad"scope`,
+			},
+		},
+		{
+			name: "scope with backslash",
+			flags: map[string]string{
+				"mcp-resource-url":    "https://plans.example.com/mcp",
+				"mcp-auth-server-url": "https://auth.example.com",
+				"mcp-oauth-scopes":    `bad\scope`,
+			},
+		},
+		{
+			name: "scope with non-ASCII character",
+			flags: map[string]string{
+				"mcp-resource-url":    "https://plans.example.com/mcp",
+				"mcp-auth-server-url": "https://auth.example.com",
+				"mcp-oauth-scopes":    "bad\u00e9scope",
+			},
+		},
+		{
 			name: "empty mcp-resource-url flag",
 			flags: map[string]string{
 				"mcp-resource-url":    "",
@@ -1172,6 +1196,35 @@ func TestServeHandlerHeaderAuthRFC9728AndMCPCORS(t *testing.T) {
 	if vary := authMCPResp.Header.Values("Vary"); len(vary) != 1 || vary[0] != "Origin" {
 		t.Fatalf("Vary = %#v, want single Origin", vary)
 	}
+
+	// 8. Authenticated GET /api/v1/uploads returns Cache-Control: no-store and
+	//    cross-origin REST POST in header mode returns 403 origin_forbidden.
+	uploadsReq, _ := http.NewRequest(http.MethodGet, server.URL+"/api/v1/uploads", nil)
+	uploadsReq.Header.Set("X-Forwarded-User", "alice")
+	uploadsResp, err := server.Client().Do(uploadsReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = uploadsResp.Body.Close()
+	if uploadsResp.StatusCode != http.StatusOK ||
+		uploadsResp.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("GET /api/v1/uploads status=%d Cache-Control=%q",
+			uploadsResp.StatusCode, uploadsResp.Header.Get("Cache-Control"))
+	}
+
+	csrfReq, _ := http.NewRequest(http.MethodPost, server.URL+"/api/v1/sync", strings.NewReader(`{"dry_run":true}`))
+	csrfReq.Header.Set("X-Forwarded-User", "alice")
+	csrfReq.Header.Set("Content-Type", "application/json")
+	csrfReq.Header.Set("Sec-Fetch-Site", "same-site")
+	csrfReq.Header.Set("Origin", "https://plans.example.com")
+	csrfResp, err := server.Client().Do(csrfReq)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = csrfResp.Body.Close()
+	if csrfResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("cross-origin POST /api/v1/sync status = %d, want 403", csrfResp.StatusCode)
+	}
 }
 
 func TestServeMetadataOmitsScopesWhenEmptyAndHandlesRootPath(t *testing.T) {
@@ -1214,6 +1267,79 @@ func TestServeMetadataOmitsScopesWhenEmptyAndHandlesRootPath(t *testing.T) {
 	if got := mcpRec.Header().Get("WWW-Authenticate"); got !=
 		`Bearer resource_metadata="https://plans.example.com/.well-known/oauth-protected-resource"` {
 		t.Fatalf("WWW-Authenticate = %q", got)
+	}
+}
+
+func TestServeMetadataEscapedResourceURLDoesNotPanicAndMatchesExactAdvertisedPath(t *testing.T) {
+	isolateEnv(t)
+	auth, err := httpapi.NewBearerAuth("01234567890123456789012345678901")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name           string
+		resourceURL    string
+		wantSuffix     string
+		mismatchSuffix string
+	}{
+		{
+			name:        "percent-encoded space",
+			resourceURL: "https://plans.example.com/team%20one/mcp",
+			wantSuffix:  "/team%20one/mcp",
+		},
+		{
+			name:           "percent-encoded slash",
+			resourceURL:    "https://plans.example.com/a%2Fb/mcp",
+			wantSuffix:     "/a%2Fb/mcp",
+			mismatchSuffix: "/a/b/mcp",
+		},
+		{
+			name:        "braces in path",
+			resourceURL: "https://plans.example.com/%7Bteam%7D/mcp",
+			wantSuffix:  "/%7Bteam%7D/mcp",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			handler, err := newServeHandlerWithOptions(
+				http.NotFoundHandler(), http.NotFoundHandler(), auth, nil, nil,
+				serveHandlerOptions{
+					mcpResourceURL:    tc.resourceURL,
+					mcpAuthServerURLs: []string{"https://auth.example.com"},
+				},
+			)
+			if err != nil {
+				t.Fatalf("newServeHandlerWithOptions(%s): %v", tc.resourceURL, err)
+			}
+			advertised := "/.well-known/oauth-protected-resource" + tc.wantSuffix
+			mcpRec := httptest.NewRecorder()
+			handler.ServeHTTP(mcpRec, httptest.NewRequest(http.MethodPost, "/mcp", nil))
+			wantChallenge := `Bearer resource_metadata="https://plans.example.com` + advertised + `"`
+			if got := mcpRec.Header().Get("WWW-Authenticate"); got != wantChallenge {
+				t.Fatalf("WWW-Authenticate = %q, want %q", got, wantChallenge)
+			}
+
+			getRec := httptest.NewRecorder()
+			handler.ServeHTTP(getRec, httptest.NewRequest(http.MethodGet, advertised, nil))
+			if getRec.Code != http.StatusOK {
+				t.Fatalf("GET %s = %d, want 200", advertised, getRec.Code)
+			}
+			var doc protectedResourceMetadata
+			if err := json.Unmarshal(getRec.Body.Bytes(), &doc); err != nil {
+				t.Fatalf("decode metadata: %v", err)
+			}
+			if doc.Resource != tc.resourceURL {
+				t.Fatalf("doc.Resource = %q, want %q", doc.Resource, tc.resourceURL)
+			}
+			if tc.mismatchSuffix != "" {
+				missRec := httptest.NewRecorder()
+				handler.ServeHTTP(missRec, httptest.NewRequest(
+					http.MethodGet, "/.well-known/oauth-protected-resource"+tc.mismatchSuffix, nil,
+				))
+				if missRec.Code != http.StatusNotFound {
+					t.Fatalf("GET %s = %d, want 404", tc.mismatchSuffix, missRec.Code)
+				}
+			}
+		})
 	}
 }
 

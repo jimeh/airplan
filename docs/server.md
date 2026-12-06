@@ -125,13 +125,18 @@ Because header authentication trusts the incoming request header directly:
   is rejected if explicitly set in `bearer` mode.
 - `--token-file`, `AIRPLAN_SERVER_TOKEN_FILE`, and `AIRPLAN_SERVER_TOKEN` are
   rejected when `--auth-mode=header` is selected.
-- The server rejects missing, duplicate, empty, whitespace-containing, or
-  control-character identity header values with `401 Unauthorized` before
-  reading request bodies, and never logs header values.
+- The server rejects missing, duplicate, empty, whitespace-containing,
+  invalid-UTF-8, or Unicode control-character identity header values with
+  `401 Unauthorized` before reading request bodies, never logs header values,
+  and sets `Cache-Control: no-store` on all header-authenticated responses.
+- For REST endpoints in `header` mode, unsafe methods enforce a same-origin
+  browser check (`Sec-Fetch-Site` and `Origin` vs `Host`) before reading request
+  bodies and reject cross-origin writes with `403 Forbidden`.
 - **Reverse-proxy requirement**: ensure your reverse proxy strips any
   client-supplied copies of the configured identity header before forwarding,
-  and block direct network access to the `airplan serve` listener from untrusted
-  clients.
+  blocks direct network access to the `airplan serve` listener from untrusted
+  clients, and serves uploaded pages from a separate origin when using browser
+  sessions.
 
 ## Connect MCP clients
 
@@ -150,7 +155,8 @@ validates OAuth bearer tokens), configure:
 - `--mcp-auth-server-url` (`AIRPLAN_SERVER_MCP_AUTH_SERVER_URL`): one or more
   authorization server URLs using the same URL rules.
 - `--mcp-oauth-scopes` (`AIRPLAN_SERVER_MCP_OAUTH_SCOPES`): optional list of
-  non-empty scope strings without whitespace or control characters.
+  non-empty RFC 6749 `scope-token` strings (printable ASCII excluding `"`, `\`,
+  whitespace, and control characters).
 
 Both `--mcp-resource-url` and at least one `--mcp-auth-server-url` must be set
 together. When configured:

@@ -2983,15 +2983,20 @@ machine) and must be safe:
   storage failures, including a corrupt object file, surface as generic
   errors.
 - With the `local` backend, `airplan serve` serves uploaded objects on the
-  same origin as `/api` and `/mcp`. Uploaded pages may run authored scripts,
-  and those scripts run with that origin. This is acceptable because the REST
-  API and hosted MCP authenticate only with a bearer token that the browser
-  never attaches on its own: no cookie or other ambient credential exists for
-  a page to borrow. Hosted MCP also rejects any request whose `Origin` header
-  is present and not on the `--allowed-origin` allowlist. Operators must
-  therefore never add the `public_base_url` origin to `--allowed-origin`.
-  Deployments that want the API on a separate origin can route it through a
-  second hostname at the reverse proxy; the process is the same.
+  same listener as `/api` and `/mcp`. Uploaded pages may run authored scripts,
+  and those scripts run with the origin that served them. In default `bearer`
+  mode, sharing an origin between uploaded pages and `/api`/`/mcp` is acceptable
+  because the REST API and hosted MCP authenticate only with a bearer token that
+  the browser never attaches on its own: no cookie or other ambient credential
+  exists for a page to borrow, and hosted MCP refuses any present `Origin`
+  header not on `--allowed-origin`. Operators must therefore never add the
+  `public_base_url` origin to `--allowed-origin`. In `--auth-mode=header` behind
+  a reverse proxy that sets session cookies or browser credentials, sharing an
+  origin with untrusted or script-bearing pages lets same-origin scripts act
+  under the user's proxy session, so operators **must** route uploaded pages on
+  a separate origin from `/api` and `/mcp`. Additionally, in `header` mode the
+  server rejects cross-origin unsafe REST requests (before reading bodies) and
+  sets `Cache-Control: no-store` on all header-authenticated responses.
 - Screenshots and recordings may reveal tokens, usernames, private messages,
   browser chrome, or unrelated desktop content. Review captures before upload.
   Filenames are also exposed in direct public URLs and the overview page.
@@ -3243,7 +3248,9 @@ wins over its server-specific environment fallback. Its options are:
   the same URL rules as `--mcp-resource-url`.
 - repeatable `--mcp-oauth-scopes` values, with comma-separated
   `AIRPLAN_SERVER_MCP_OAUTH_SCOPES` as the fallback. Each scope must be a
-  non-empty string without whitespace or ASCII control characters.
+  non-empty RFC 6749 `scope-token` string (`0x21`, `0x23`–`0x5B`, `0x5D`–`0x7E`;
+  no whitespace, control characters, double quotes, backslashes, or non-ASCII
+  bytes).
 - `--temp-dir`, with `AIRPLAN_SERVER_TEMP_DIR` as the fallback.
 - `--log-level`, with `AIRPLAN_SERVER_LOG_LEVEL` as its fallback. Accepted
   values are `error`, `warn`, `info`, `debug`, and `trace`; the default is
@@ -3273,21 +3280,31 @@ In `header` mode, `--trust-proxy-auth` is required and `--token-file`,
 `AIRPLAN_SERVER_TOKEN_FILE`, and `AIRPLAN_SERVER_TOKEN` are rejected. The
 server trusts a single reverse-proxy-supplied user identity header (default
 `Remote-User`, or `--auth-user-header`) and rejects missing, duplicate, empty,
-whitespace-containing, or control-character header values with HTTP 401 before
-reading request bodies. Operators using `header` mode must deploy behind a
-trusted reverse proxy that authenticates callers, strips any client-supplied
-copies of the configured header, and restricts direct access to the server
-listener.
+whitespace-containing, invalid-UTF-8, or Unicode control-character header values
+with HTTP 401 before reading request bodies. Every header-authenticated
+response sets `Cache-Control: no-store`. For REST endpoints, unsafe methods
+(`POST` and other non-`GET`/`HEAD`/`OPTIONS` methods) also enforce a
+same-origin browser check before reading request bodies: duplicate or
+non-`same-origin`/`none` `Sec-Fetch-Site` values, duplicate or `"null"`/malformed
+`Origin` values, or `Origin` values whose host/port or HTTPS scheme do not match
+the request target fail with `403 Forbidden` (`origin_forbidden`). Operators
+using `header` mode must deploy behind a trusted reverse proxy that
+authenticates callers, strips any client-supplied copies of the configured
+header, restricts direct access to the server listener, and serves uploaded
+pages on a separate origin from `/api` and `/mcp` when proxy sessions use browser
+cookies or ambient credentials.
 
 If any of `--mcp-resource-url`, `--mcp-auth-server-url`, or
 `--mcp-oauth-scopes` is set, both `--mcp-resource-url` and at least one
 `--mcp-auth-server-url` are required. When configured, `serve` derives the
 RFC 9728 protected-resource metadata URL from `--mcp-resource-url` by inserting
-`/.well-known/oauth-protected-resource` before the normalized resource path
-(omitting a trailing slash), and mounts an unauthenticated metadata handler at
-both `/.well-known/oauth-protected-resource` and (when the normalized resource
-path is non-empty) `/.well-known/oauth-protected-resource<resource-path>`. The
-metadata handler accepts `GET`, `HEAD`, and `OPTIONS` (returning `405` with
+`/.well-known/oauth-protected-resource` before the normalized escaped resource
+path (omitting a trailing slash), and mounts an unauthenticated metadata
+dispatcher matching exact escaped paths at
+`/.well-known/oauth-protected-resource` and (when the normalized escaped
+resource path is non-empty)
+`/.well-known/oauth-protected-resource<escaped-resource-path>`. The metadata
+handler accepts `GET`, `HEAD`, and `OPTIONS` (returning `405` with
 `Allow: GET, HEAD, OPTIONS` on other methods), emits `Cache-Control: no-store`,
 `Access-Control-Allow-Origin: *`,
 `Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, and
@@ -3429,8 +3446,11 @@ checked-in schema is embedded and returned by `GET /openapi.yaml`. Compatible
 changes remain under `/api/v1`; breaking changes require a new URL version.
 `GET /healthz`, `GET /openapi.yaml`, and configured `/.well-known/oauth-protected-resource*`
 endpoints are unauthenticated. The following endpoints require the configured
-server authentication (`Authorization: Bearer <token>` in `bearer` mode, or the
-trusted proxy identity header in `header` mode):
+deployment authentication (`Authorization: Bearer <token>` in `bearer` mode, or
+reverse-proxy authentication delivering the proxy-owned identity header in
+`header` mode; `api/openapi.yaml` documents only `bearerAuth` as a
+client-supplied security scheme because the trusted identity header must never
+be accepted directly from untrusted clients):
 
 ```text
 GET    /api/v1/capabilities

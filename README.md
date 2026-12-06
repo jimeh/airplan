@@ -434,12 +434,15 @@ because the server could not serve files there. Only that first segment
 counts: `key_prefix = "api"` is rejected with a bare `public_base_url` but is
 valid beneath `https://example.com/plans`.
 
-With this setup, uploaded pages share an origin with the API and MCP. That is
-safe because both authenticate only with the bearer token, which a browser
-never sends on its own, and hosted MCP refuses any request whose `Origin`
-header is not on the `--allowed-origin` list. Never add your
-`public_base_url` origin to that list. To keep the API on a separate origin
-anyway, give it a second hostname on the same server and set `api_url` to it:
+In default `bearer` mode, uploaded pages can share an origin with the API and
+MCP safely because both authenticate only with the bearer token (which a browser
+never sends on its own) and hosted MCP refuses any request whose `Origin` header
+is not on `--allowed-origin`. Never add your `public_base_url` origin to
+`--allowed-origin`. When using `--auth-mode=header` behind a browser-cookie or
+session-authenticating proxy, however, scripts on shared-origin uploaded pages
+run with the user's browser session and **must not** share an origin with `/api`
+or `/mcp`: route uploaded pages on a separate hostname (`plans.example.com`) from
+the API/MCP hostname (`api.example.com`):
 
 ```caddyfile
 # Public pages: everything except the API, MCP, metadata, and schema routes.
