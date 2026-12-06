@@ -332,6 +332,76 @@ func TestConfigShowReturnsResolutionErrors(t *testing.T) {
 	}
 }
 
+func TestConfigShowReportsPublicBaseURLAliases(t *testing.T) {
+	isolateEnv(t)
+	path := filepath.Join(t.TempDir(), "config.toml")
+	contents := `
+public_base_url = "https://plans.example.com"
+public_base_url_aliases = ["https://old.example.com"]
+
+[profiles.inherited]
+bucket = "inherited-plans"
+
+[profiles.cleared]
+public_base_url_aliases = []
+`
+	if err := os.WriteFile(path, []byte(contents), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	stdout, stderr, err := executeConfigCommand(
+		t, "show", "--json", "--config", path, "--profile", "inherited",
+	)
+	if err != nil {
+		t.Fatalf("Execute returned error: %v\nstderr:\n%s", err, stderr)
+	}
+	var inheritedOutput configShowJSON
+	if err := json.Unmarshal([]byte(stdout), &inheritedOutput); err != nil {
+		t.Fatal(err)
+	}
+	aliases := inheritedOutput.Fields["public_base_url_aliases"]
+	if !aliases.Set || aliases.Sensitive ||
+		!reflect.DeepEqual(aliases.Value, []any{"https://old.example.com"}) ||
+		aliases.Source == nil ||
+		aliases.Source.Name != "root.public_base_url_aliases" {
+		t.Fatalf("inherited aliases field = %+v", aliases)
+	}
+
+	stdout, stderr, err = executeConfigCommand(
+		t, "show", "--json", "--config", path, "--profile", "cleared",
+	)
+	if err != nil {
+		t.Fatalf("Execute returned error: %v\nstderr:\n%s", err, stderr)
+	}
+	var clearedOutput configShowJSON
+	if err := json.Unmarshal([]byte(stdout), &clearedOutput); err != nil {
+		t.Fatal(err)
+	}
+	cleared := clearedOutput.Fields["public_base_url_aliases"]
+	if !cleared.Set || cleared.Sensitive ||
+		!reflect.DeepEqual(cleared.Value, []any{}) ||
+		cleared.Source == nil ||
+		cleared.Source.Name != "profiles.cleared.public_base_url_aliases" {
+		t.Fatalf("cleared aliases field = %+v", cleared)
+	}
+
+	t.Setenv(
+		"AIRPLAN_PUBLIC_BASE_URL_ALIASES",
+		"https://env1.example.com, https://env2.example.com",
+	)
+	table, stderr, err := executeConfigCommand(
+		t, "show", "--config", path, "--profile", "inherited",
+	)
+	if err != nil {
+		t.Fatalf("Execute returned error: %v\nstderr:\n%s", err, stderr)
+	}
+	assertConfigTableRow(
+		t, table, "public_base_url_aliases",
+		"[https://env1.example.com https://env2.example.com]",
+		"AIRPLAN_PUBLIC_BASE_URL_ALIASES",
+	)
+}
+
 func TestConfigProfilesTable(t *testing.T) {
 	isolateEnv(t)
 	path := filepath.Join(t.TempDir(), "config.toml")

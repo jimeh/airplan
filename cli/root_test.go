@@ -766,6 +766,7 @@ func isolateEnv(t *testing.T) {
 	t.Setenv("AIRPLAN_BUCKET", "")
 	t.Setenv("AIRPLAN_REGION", "")
 	t.Setenv("AIRPLAN_PUBLIC_BASE_URL", "")
+	t.Setenv("AIRPLAN_PUBLIC_BASE_URL_ALIASES", "")
 	t.Setenv("AIRPLAN_KEY_PREFIX", "")
 	t.Setenv("AIRPLAN_TEMPLATE", "")
 	t.Setenv("AIRPLAN_COLLECTION_TEMPLATE", "")

@@ -197,6 +197,10 @@ func configDisplayFields(
 			Name: "public_base_url", Value: cfg.PublicBaseURL,
 			Set: cfg.PublicBaseURL != "",
 		},
+		{
+			Name: "public_base_url_aliases", Value: cfg.PublicBaseURLAliases,
+			Set: cfg.PublicBaseURLAliases != nil,
+		},
 		{Name: "key_prefix", Value: cfg.KeyPrefix, Set: cfg.KeyPrefix != ""},
 		{Name: "template", Value: cfg.Template, Set: cfg.Template != ""},
 		{

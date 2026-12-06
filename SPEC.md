@@ -1,6 +1,6 @@
 # airplan — Tool Specification
 
-**Spec version: 0.65.0**
+**Spec version: 0.66.0**
 
 Semantic versioning, applied to the spec itself: while below 1.0,
 **minor** covers observable behavior changes — including breaking
@@ -1952,6 +1952,7 @@ AIRPLAN_REGION
 AIRPLAN_ACCESS_KEY_ID
 AIRPLAN_SECRET_ACCESS_KEY
 AIRPLAN_PUBLIC_BASE_URL
+AIRPLAN_PUBLIC_BASE_URL_ALIASES
 AIRPLAN_KEY_PREFIX
 AIRPLAN_TEMPLATE
 AIRPLAN_COLLECTION_TEMPLATE
@@ -2001,7 +2002,19 @@ uses `local` storage, including `serve` before it listens; plain history
 
 `endpoint` and `public_base_url` must be absolute HTTP(S) URLs with a
 host and without user information, query, or fragment components.
-Path prefixes are allowed. `key_prefix` may contain arbitrary UTF-8
+Path prefixes are allowed. `public_base_url_aliases` is an optional
+profile-aware list of alternate public base URLs (or a comma-separated
+`AIRPLAN_PUBLIC_BASE_URL_ALIASES` environment value) accepted when resolving
+target URLs (§9); a profile setting replaces an inherited root list rather
+than merging with it, and an empty list (`[]`) clears inherited aliases. Each
+alias has leading and trailing whitespace trimmed, rejects empty items (such as
+empty elements or trailing/double commas), and must satisfy the same URL
+requirements as `public_base_url`. `public_base_url_aliases` is validated by
+direct-storage (`s3` and `local`) configurations and ignored during `airplan`
+backend validation, like `public_base_url`. It is not required by `local`, is
+not subject to `local`'s served-path restrictions, and does not substitute for
+`public_base_url` when assembling published URLs (§8) or serving objects (§11).
+`key_prefix` may contain arbitrary UTF-8
 path-segment text, but empty internal segments and `.` / `..`
 segments are rejected because intermediaries can normalize them.
 When public links are assembled, every object-key segment is
@@ -2684,13 +2697,17 @@ machine) and must be safe:
   fail-closed dual probe as `get` and validates it. Missing, conflicting,
   malformed, oversized, unsupported, or inconsistent ownership touches no
   bucket objects. Native storage tooling is the escape hatch.
-  Full URLs must use HTTP(S) and match the configured public base URL
-  or endpoint by host and base path; HTTP and HTTPS variants of the
-  same host are equivalent because the URL is parsed, not fetched. A
-  path-style endpoint URL must contain the configured bucket as its
-  exact bucket path segment — a missing or different bucket is an
-  error. Bucket-only URL parsing is allowed only when neither
-  connection URL is configured.
+  Full URLs must use HTTP(S) and match the configured `public_base_url`,
+  any configured `public_base_url_aliases` entry (checked in order after
+  `public_base_url` and before `endpoint`), or `endpoint` by host and
+  base path; HTTP and HTTPS variants of the same host are equivalent
+  because the URL is parsed, not fetched. When an alias matches, any
+  configured alias path prefix is stripped before checking the target key
+  and `key_prefix` confinement. A path-style endpoint URL must contain
+  the configured bucket as its exact bucket path segment — a missing or
+  different bucket is an error. Bucket-only URL parsing is allowed only
+  when `endpoint`, `public_base_url`, and `public_base_url_aliases` are
+  all unset.
 - Before any deletion, `delete` checks the directory listing it already
   performs for the purge-protection sentinel (§5). If the sentinel is
   present, the delete fails with an actionable error naming `unprotect` and

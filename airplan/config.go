@@ -86,6 +86,10 @@ var configFieldDefinitions = []configFieldDefinition{
 		overrideSource: "--public-base-url",
 	},
 	{
+		name: "public_base_url_aliases", envName: "AIRPLAN_PUBLIC_BASE_URL_ALIASES",
+		overrideSource: "ConfigOptions.Overrides.public_base_url_aliases",
+	},
+	{
 		name: "key_prefix", envName: "AIRPLAN_KEY_PREFIX",
 		overrideSource: "--key-prefix",
 	},
@@ -139,22 +143,23 @@ var configFieldDefinitions = []configFieldDefinition{
 // (SPEC.md §7). Boolean fields are pointers so profile merging can
 // distinguish "unset" from "false".
 type Settings struct {
-	Backend            string `toml:"backend" json:"backend,omitempty" jsonschema:"enum=s3,enum=airplan,enum=local,default=s3" jsonschema_description:"Operation backend: s3 for direct S3-compatible storage access, local for a storage directory on the local filesystem, or airplan for an Airplan HTTP server; defaults to s3."`
-	APIURL             string `toml:"api_url" json:"api_url,omitempty" jsonschema_description:"Absolute HTTP(S) URL of an Airplan server; HTTP is allowed only for loopback hosts."`
-	APIToken           string `toml:"api_token" json:"api_token,omitempty" jsonschema_description:"Bearer token used to authenticate to an Airplan server."`
-	Endpoint           string `toml:"endpoint" json:"endpoint,omitempty" jsonschema_description:"Absolute HTTP(S) S3-compatible API endpoint URL; path prefixes are allowed."`
-	Bucket             string `toml:"bucket" json:"bucket,omitempty" jsonschema_description:"Bucket where rendered plans are uploaded."`
-	StorageDir         string `toml:"storage_dir" json:"storage_dir,omitempty" jsonschema_description:"Directory holding uploaded plans for the local backend; created on first write. A relative path is relative to the working directory."`
-	Region             string `toml:"region" json:"region,omitempty" jsonschema_description:"S3 signing region; R2 commonly uses auto."`
-	AccessKeyID        string `toml:"access_key_id" json:"access_key_id,omitempty" jsonschema_description:"Access key ID for explicit credentials; must be paired with secret_access_key."`
-	SecretAccessKey    string `toml:"secret_access_key" json:"secret_access_key,omitempty" jsonschema_description:"Secret for explicit credentials; must be paired with access_key_id."`
-	PublicBaseURL      string `toml:"public_base_url" json:"public_base_url,omitempty" jsonschema_description:"Absolute HTTP(S) public base URL used to assemble share links; path prefixes are allowed."`
-	KeyPrefix          string `toml:"key_prefix" json:"key_prefix,omitempty" jsonschema_description:"UTF-8 path segments prepended to uploaded keys; empty, dot, and dot-dot segments are rejected."`
-	Template           string `toml:"template" json:"template,omitempty" jsonschema_description:"Path to the HTML template used for rendered pages."`
-	CollectionTemplate string `toml:"collection_template" json:"collection_template,omitempty" jsonschema_description:"Path to the HTML template used for collection overview pages."`
-	NoSource           *bool  `toml:"no_source" json:"no_source,omitempty" jsonschema_description:"Omit uploading the original source alongside rendered output."`
-	Indexable          *bool  `toml:"indexable" json:"indexable,omitempty" jsonschema_description:"Allow search indexing by omitting the noindex robots meta tag."`
-	NoExternalAssets   *bool  `toml:"no_external_assets" json:"no_external_assets,omitempty" jsonschema_description:"Disable airplan-managed features that load external assets when a page is viewed."`
+	Backend              string   `toml:"backend" json:"backend,omitempty" jsonschema:"enum=s3,enum=airplan,enum=local,default=s3" jsonschema_description:"Operation backend: s3 for direct S3-compatible storage access, local for a storage directory on the local filesystem, or airplan for an Airplan HTTP server; defaults to s3."`
+	APIURL               string   `toml:"api_url" json:"api_url,omitempty" jsonschema_description:"Absolute HTTP(S) URL of an Airplan server; HTTP is allowed only for loopback hosts."`
+	APIToken             string   `toml:"api_token" json:"api_token,omitempty" jsonschema_description:"Bearer token used to authenticate to an Airplan server."`
+	Endpoint             string   `toml:"endpoint" json:"endpoint,omitempty" jsonschema_description:"Absolute HTTP(S) S3-compatible API endpoint URL; path prefixes are allowed."`
+	Bucket               string   `toml:"bucket" json:"bucket,omitempty" jsonschema_description:"Bucket where rendered plans are uploaded."`
+	StorageDir           string   `toml:"storage_dir" json:"storage_dir,omitempty" jsonschema_description:"Directory holding uploaded plans for the local backend; created on first write. A relative path is relative to the working directory."`
+	Region               string   `toml:"region" json:"region,omitempty" jsonschema_description:"S3 signing region; R2 commonly uses auto."`
+	AccessKeyID          string   `toml:"access_key_id" json:"access_key_id,omitempty" jsonschema_description:"Access key ID for explicit credentials; must be paired with secret_access_key."`
+	SecretAccessKey      string   `toml:"secret_access_key" json:"secret_access_key,omitempty" jsonschema_description:"Secret for explicit credentials; must be paired with access_key_id."`
+	PublicBaseURL        string   `toml:"public_base_url" json:"public_base_url,omitempty" jsonschema_description:"Absolute HTTP(S) public base URL used to assemble share links; path prefixes are allowed."`
+	PublicBaseURLAliases []string `toml:"public_base_url_aliases" json:"public_base_url_aliases,omitempty" jsonschema_description:"Alternate absolute HTTP(S) public base URLs accepted when resolving target URLs; path prefixes are allowed."`
+	KeyPrefix            string   `toml:"key_prefix" json:"key_prefix,omitempty" jsonschema_description:"UTF-8 path segments prepended to uploaded keys; empty, dot, and dot-dot segments are rejected."`
+	Template             string   `toml:"template" json:"template,omitempty" jsonschema_description:"Path to the HTML template used for rendered pages."`
+	CollectionTemplate   string   `toml:"collection_template" json:"collection_template,omitempty" jsonschema_description:"Path to the HTML template used for collection overview pages."`
+	NoSource             *bool    `toml:"no_source" json:"no_source,omitempty" jsonschema_description:"Omit uploading the original source alongside rendered output."`
+	Indexable            *bool    `toml:"indexable" json:"indexable,omitempty" jsonschema_description:"Allow search indexing by omitting the noindex robots meta tag."`
+	NoExternalAssets     *bool    `toml:"no_external_assets" json:"no_external_assets,omitempty" jsonschema_description:"Disable airplan-managed features that load external assets when a page is viewed."`
 	// MermaidURL overrides the Mermaid module URL. Callers representing an
 	// explicit empty override must use ResolveMermaidURLOverride; a bare empty
 	// value is treated as unset when Settings are overlaid.
@@ -182,30 +187,31 @@ type FileConfig struct {
 // SPEC.md §7. Flag overrides are overlaid by the caller afterwards,
 // then completeness is checked with Validate.
 type Config struct {
-	Backend            Backend
-	APIURL             string
-	APIToken           string
-	Endpoint           string
-	Bucket             string
-	StorageDir         string
-	Region             string
-	AccessKeyID        string
-	SecretAccessKey    string
-	PublicBaseURL      string
-	KeyPrefix          string
-	Template           string
-	CollectionTemplate string
-	NoSource           bool
-	Indexable          bool
-	NoExternalAssets   bool
-	MermaidURL         string
-	LightTheme         string
-	DarkTheme          string
-	Theme              string
-	AvailableThemes    []string
-	Themes             map[string]ThemeConfig
-	ThemeBundle        *ThemeBundle
-	Repository         string
+	Backend              Backend
+	APIURL               string
+	APIToken             string
+	Endpoint             string
+	Bucket               string
+	StorageDir           string
+	Region               string
+	AccessKeyID          string
+	SecretAccessKey      string
+	PublicBaseURL        string
+	PublicBaseURLAliases []string
+	KeyPrefix            string
+	Template             string
+	CollectionTemplate   string
+	NoSource             bool
+	Indexable            bool
+	NoExternalAssets     bool
+	MermaidURL           string
+	LightTheme           string
+	DarkTheme            string
+	Theme                string
+	AvailableThemes      []string
+	Themes               map[string]ThemeConfig
+	ThemeBundle          *ThemeBundle
+	Repository           string
 
 	// ProducerVersion identifies the embedding Airplan release in ownership
 	// marker provenance. Empty derives it from Go build information or "dev".
@@ -658,6 +664,8 @@ func configOverrideIsSet(settings Settings, name string) bool {
 		return settings.SecretAccessKey != ""
 	case "public_base_url":
 		return settings.PublicBaseURL != ""
+	case "public_base_url_aliases":
+		return settings.PublicBaseURLAliases != nil
 	case "key_prefix":
 		return settings.KeyPrefix != ""
 	case "template":
@@ -783,6 +791,9 @@ func (c *Config) validateStorage() error {
 		if err := validateHTTPURL("public_base_url", c.PublicBaseURL); err != nil {
 			return err
 		}
+	}
+	if err := validatePublicBaseURLAliases(c.PublicBaseURLAliases); err != nil {
+		return err
 	}
 	if err := validateKeyPrefix(c.KeyPrefix); err != nil {
 		return err
@@ -1050,6 +1061,21 @@ func validateHTTPURL(name, raw string) error {
 				"are not allowed",
 			name, raw,
 		)
+	}
+	return nil
+}
+
+func validatePublicBaseURLAliases(aliases []string) error {
+	for _, alias := range aliases {
+		trimmed := strings.TrimSpace(alias)
+		if trimmed == "" {
+			return errors.New(
+				"airplan: invalid public_base_url_aliases: empty alias is not allowed",
+			)
+		}
+		if err := validateHTTPURL("public_base_url_aliases", trimmed); err != nil {
+			return err
+		}
 	}
 	return nil
 }
@@ -1394,6 +1420,12 @@ func applySettings(
 	if defined("public_base_url") {
 		cfg.PublicBaseURL = settings.PublicBaseURL
 	}
+	if defined("public_base_url_aliases") {
+		cfg.PublicBaseURLAliases = append([]string(nil), settings.PublicBaseURLAliases...)
+		if cfg.PublicBaseURLAliases == nil {
+			cfg.PublicBaseURLAliases = []string{}
+		}
+	}
 	if defined("key_prefix") {
 		cfg.KeyPrefix = settings.KeyPrefix
 	}
@@ -1459,17 +1491,42 @@ func applyEnv(cfg *Config, getenv func(string) string) error {
 		if value == "" {
 			continue
 		}
-		if field.name == "no_external_assets" {
+		switch field.name {
+		case "no_external_assets":
 			if err := applyEnvBoolValue(
 				&cfg.NoExternalAssets, value, field.envName,
 			); err != nil {
 				return err
 			}
 			continue
+		case "public_base_url_aliases":
+			aliases, err := parsePublicBaseURLAliases(value)
+			if err != nil {
+				return err
+			}
+			cfg.PublicBaseURLAliases = aliases
+			continue
 		}
 		applyEnvStringValue(cfg, field.name, value)
 	}
 	return nil
+}
+
+func parsePublicBaseURLAliases(value string) ([]string, error) {
+	parts := strings.Split(value, ",")
+	aliases := make([]string, 0, len(parts))
+	for _, part := range parts {
+		trimmed := strings.TrimSpace(part)
+		if trimmed == "" {
+			return nil, fmt.Errorf(
+				"airplan: invalid AIRPLAN_PUBLIC_BASE_URL_ALIASES %q: "+
+					"contains an empty alias",
+				value,
+			)
+		}
+		aliases = append(aliases, trimmed)
+	}
+	return aliases, nil
 }
 
 func applyEnvBoolValue(field *bool, value, name string) error {
@@ -1555,6 +1612,12 @@ func applyOverrides(cfg *Config, s Settings) {
 	} {
 		if value != "" {
 			*field = value
+		}
+	}
+	if s.PublicBaseURLAliases != nil {
+		cfg.PublicBaseURLAliases = append([]string(nil), s.PublicBaseURLAliases...)
+		if cfg.PublicBaseURLAliases == nil {
+			cfg.PublicBaseURLAliases = []string{}
 		}
 	}
 	if s.LightTheme != "" {
