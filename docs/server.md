@@ -144,6 +144,43 @@ Because header authentication trusts the incoming request header directly:
   return that configured challenge and applicable CORS headers from the gateway
   itself (never a login redirect on `/mcp`).
 
+### Multi-user prefix mode
+
+When running `--auth-mode=header --trust-proxy-auth`, you can add
+`--multi-user-prefix` (`AIRPLAN_SERVER_MULTI_USER_PREFIX=true`) to isolate
+authenticated users into separate `key_prefix` namespaces and separate manifest
+files on one server:
+
+```sh
+airplan --profile storage serve \
+  --auth-mode=header \
+  --trust-proxy-auth \
+  --multi-user-prefix
+```
+
+- `--multi-user-prefix` requires `--auth-mode=header` (and `--trust-proxy-auth`)
+  and is rejected in `bearer` mode before touching storage.
+- Authenticated usernames must match `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$`. With
+  the `local` backend, when neither `public_base_url` path nor `key_prefix`
+  supplies a preceding path segment, usernames matching reserved server route
+  segments (`.well-known`, `api`, `healthz`, `mcp`, `openapi.yaml`) are also
+  rejected; when a base segment such as `key_prefix = "users"` or
+  `public_base_url = "https://plans.example.com/plans"` is present (or when
+  using `s3`), names like `api` or `mcp` remain allowed.
+- Invalid or reserved usernames are rejected with `403 Forbidden` (`forbidden`)
+  and `Cache-Control: no-store` before reading request bodies, invoking MCP
+  handlers, or creating user clients/manifests, without logging or reflecting the
+  untrusted username value.
+- Each validated user receives `<base_key_prefix>/<user>` (or `<user>` when
+  no base `key_prefix` is set) and, unless manifests are disabled, an isolated
+  manifest at `<dir>/users/<user>/<manifest-file>` relative to the configured
+  `--manifest` / `AIRPLAN_MANIFEST` or platform default manifest path.
+- REST endpoints and hosted MCP tools operate exclusively within that user's
+  `key_prefix` and manifest. Cross-user URLs, keys, marker keys, and upload IDs
+  are refused or treated as missing. Published capability URLs remain unguessable
+  public links (and for `local` profiles, remain anonymously served by the
+  server's object handler under `/<base_prefix>/<user>/<id>/...`).
+
 ## Connect MCP clients
 
 Remote MCP clients connect to `https://airplan.example.com/mcp`. In default
@@ -372,6 +409,7 @@ default:
 | Non-loopback consent   | `--allow-non-loopback`  | `AIRPLAN_SERVER_ALLOW_NON_LOOPBACK`          |
 | Authentication mode    | `--auth-mode`           | `AIRPLAN_SERVER_AUTH_MODE`                   |
 | Proxy auth consent     | `--trust-proxy-auth`    | `AIRPLAN_SERVER_TRUST_PROXY_AUTH`            |
+| Multi-user isolation   | `--multi-user-prefix`   | `AIRPLAN_SERVER_MULTI_USER_PREFIX`           |
 | Auth user header       | `--auth-user-header`    | `AIRPLAN_SERVER_AUTH_USER_HEADER`            |
 | Token file             | `--token-file`          | `AIRPLAN_SERVER_TOKEN_FILE`                  |
 | Hosted MCP origins     | `--allowed-origin`      | `AIRPLAN_SERVER_ALLOWED_ORIGINS`             |

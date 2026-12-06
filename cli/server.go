@@ -30,6 +30,7 @@ type serveOptions struct {
 	listen            string
 	authMode          string
 	trustProxyAuth    bool
+	multiUserPrefix   bool
 	authUserHeader    string
 	tokenFile         string
 	allowedOrigins    []string
@@ -89,6 +90,8 @@ func newServeCmdWithOptions(opts *serveOptions) *cobra.Command {
 		"server authentication mode: bearer or header")
 	flags.BoolVar(&opts.trustProxyAuth, "trust-proxy-auth", false,
 		"acknowledge header auth requires a trusted reverse proxy stripping client headers")
+	flags.BoolVar(&opts.multiUserPrefix, "multi-user-prefix", false,
+		"isolate authenticated users by key prefix and per-user manifest in header auth mode")
 	flags.StringVar(&opts.authUserHeader, "auth-user-header", "Remote-User",
 		"authenticated user HTTP header name for header auth mode")
 	flags.StringVar(&opts.tokenFile, "token-file", "",
@@ -150,51 +153,11 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 	if err := client.StorageReady(cmd.Context()); err != nil {
 		return err
 	}
-	// A local profile serves its stored objects on the same listener. The S3
-	// backend leaves objects nil: its bucket is served by the storage
-	// provider, not by this server.
-	var objects http.Handler
-	if cfg.EffectiveBackend() == airplan.BackendLocal {
-		handler, err := airplan.NewStoredObjectHandler(client)
-		if err != nil {
-			return err
-		}
-		objects = handler
-	}
-
-	operations := &airplan.HTTPOperations{
-		Client: client, ServerVersion: buildVersion(),
-	}
-	rest, err := httpapi.NewHandler(operations, httpapi.Options{
-		Auth: auth, TempDir: opts.tempDir, Logger: logger,
-		MaxDocumentBytes:        DefaultServerDocumentBytes(),
-		MaxCollectionFileBytes:  airplan.DefaultMaxCollectionFileSize,
-		MaxCollectionTotalBytes: airplan.DefaultMaxCollectionTotalSize,
-		MaxFiles:                opts.maxFiles,
-	})
-	if err != nil {
-		return fmt.Errorf("airplan: construct HTTP API: %w", err)
-	}
-	mcpHandler, err := airplan.NewMCPHTTPHandlerWithOptions(
-		client, buildVersion(), airplan.MCPHTTPOptions{
-			AllowedOrigins: opts.allowedOrigins,
-			Logger:         logger,
-			MaxFiles:       opts.maxFiles,
-		},
+	handler, err := buildServeHTTPHandler(
+		cfg, client, auth, logger, opts, defaultServeUserCacheCapacity,
 	)
 	if err != nil {
 		return err
-	}
-	handler, err := newServeHandlerWithOptions(
-		rest, mcpHandler, auth, logger, objects, serveHandlerOptions{
-			allowedOrigins:    opts.allowedOrigins,
-			mcpResourceURL:    opts.mcpResourceURL,
-			mcpAuthServerURLs: opts.mcpAuthServerURLs,
-			mcpOAuthScopes:    opts.mcpOAuthScopes,
-		},
-	)
-	if err != nil {
-		return fmt.Errorf("airplan: construct serve handler: %w", err)
 	}
 
 	listener, err := net.Listen("tcp", opts.listen)
@@ -228,6 +191,114 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 		return fmt.Errorf("airplan: HTTP server shutdown: %w", err)
 	}
 	return nil
+}
+
+func buildServeHTTPHandler(
+	cfg *airplan.Config,
+	baseClient *airplan.Client,
+	auth httpapi.Authenticator,
+	logger *slog.Logger,
+	opts *serveOptions,
+	userCacheCapacity int,
+) (http.Handler, error) {
+	handler, _, err := buildServeHTTPHandlerWithManager(
+		cfg, baseClient, auth, logger, opts, userCacheCapacity,
+	)
+	return handler, err
+}
+
+func buildServeHTTPHandlerWithManager(
+	cfg *airplan.Config,
+	baseClient *airplan.Client,
+	auth httpapi.Authenticator,
+	logger *slog.Logger,
+	opts *serveOptions,
+	userCacheCapacity int,
+) (http.Handler, *serveUserManager, error) {
+	// A local profile serves its stored objects on the same listener. The S3
+	// backend leaves objects nil: its bucket is served by the storage
+	// provider, not by this server.
+	var objects http.Handler
+	if cfg.EffectiveBackend() == airplan.BackendLocal {
+		handler, err := airplan.NewStoredObjectHandler(baseClient)
+		if err != nil {
+			return nil, nil, err
+		}
+		objects = handler
+	}
+
+	maxFiles := opts.maxFiles
+	if maxFiles <= 0 {
+		maxFiles = airplan.DefaultMaxFiles
+	}
+	mcpOpts := airplan.MCPHTTPOptions{
+		AllowedOrigins: opts.allowedOrigins,
+		Logger:         logger,
+		MaxFiles:       maxFiles,
+	}
+
+	var (
+		operations   httpapi.Operations
+		mcpHandler   http.Handler
+		validateUser func(string) error
+		manager      *serveUserManager
+	)
+	if opts.multiUserPrefix {
+		if _, isHeader := auth.(*httpapi.HeaderAuth); !isHeader {
+			return nil, nil, errors.New(
+				"airplan: --multi-user-prefix requires header authentication",
+			)
+		}
+		var err error
+		manager, err = newServeUserManager(
+			cfg, buildVersion(), mcpOpts, userCacheCapacity,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+		validateUser = manager.validateUser
+		operations = manager.operations()
+		mcpHandler = httpapi.RequireValidUser(
+			validateUser, logger, "mcp", manager.mcpHandler(),
+		)
+	} else {
+		operations = &airplan.HTTPOperations{
+			Client: baseClient, ServerVersion: buildVersion(),
+		}
+		var err error
+		mcpHandler, err = airplan.NewMCPHTTPHandlerWithOptions(
+			baseClient, buildVersion(), mcpOpts,
+		)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+
+	rest, err := httpapi.NewHandler(operations, httpapi.Options{
+		Auth:                    auth,
+		ValidateUser:            validateUser,
+		TempDir:                 opts.tempDir,
+		Logger:                  logger,
+		MaxDocumentBytes:        DefaultServerDocumentBytes(),
+		MaxCollectionFileBytes:  airplan.DefaultMaxCollectionFileSize,
+		MaxCollectionTotalBytes: airplan.DefaultMaxCollectionTotalSize,
+		MaxFiles:                maxFiles,
+	})
+	if err != nil {
+		return nil, nil, fmt.Errorf("airplan: construct HTTP API: %w", err)
+	}
+	handler, err := newServeHandlerWithOptions(
+		rest, mcpHandler, auth, logger, objects, serveHandlerOptions{
+			allowedOrigins:    opts.allowedOrigins,
+			mcpResourceURL:    opts.mcpResourceURL,
+			mcpAuthServerURLs: opts.mcpAuthServerURLs,
+			mcpOAuthScopes:    opts.mcpOAuthScopes,
+		},
+	)
+	if err != nil {
+		return nil, nil, fmt.Errorf("airplan: construct serve handler: %w", err)
+	}
+	return handler, manager, nil
 }
 
 func buildServeAuthenticator(opts *serveOptions) (httpapi.Authenticator, error) {
@@ -308,6 +379,17 @@ func resolveServeOptions(cmd *cobra.Command, opts *serveOptions) error {
 			opts.trustProxyAuth = parsed
 		}
 	}
+	if !flags.Changed("multi-user-prefix") {
+		if value, ok := os.LookupEnv("AIRPLAN_SERVER_MULTI_USER_PREFIX"); ok {
+			parsed, err := parseServerBool(
+				"AIRPLAN_SERVER_MULTI_USER_PREFIX", value,
+			)
+			if err != nil {
+				return err
+			}
+			opts.multiUserPrefix = parsed
+		}
+	}
 	if flags.Changed("auth-user-header") {
 		opts.authUserHeaderExplicit = true
 	} else if value, ok := os.LookupEnv("AIRPLAN_SERVER_AUTH_USER_HEADER"); ok {
@@ -383,6 +465,11 @@ func validateServeOptions(tokenFileFlagChanged bool, opts *serveOptions) error {
 		if opts.trustProxyAuth {
 			return errors.New(
 				"airplan: --trust-proxy-auth is only supported with --auth-mode=header",
+			)
+		}
+		if opts.multiUserPrefix {
+			return errors.New(
+				"airplan: --multi-user-prefix is only supported with --auth-mode=header",
 			)
 		}
 		if opts.authUserHeaderExplicit {

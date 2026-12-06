@@ -3,7 +3,7 @@
 How _our_ implementation of [SPEC.md](SPEC.md) is built: language,
 dependencies, code structure, repo deliverables, phasing, and
 testing. Behavior is defined exclusively by the spec; nothing here
-may contradict it. Targets spec version 0.66.0.
+may contradict it. Targets spec version 0.67.0.
 
 ---
 
@@ -1032,7 +1032,9 @@ The REST adapter:
   whitespace, and control-character values, and attaching the user identity via
   `WithAuthenticatedUser` / `AuthenticatedUser`), rejecting authentication
   before body parsing and returning configurable `WWW-Authenticate` challenges
-  through `AuthWrapOptions`;
+  through `AuthWrapOptions`, plus optional `RequireValidUser` /
+  `Options.ValidateUser` pre-body enforcement returning sanitized `403`
+  `forbidden` problems;
 - maps typed failures to RFC 9457 problems with stable codes, generic
   code-selected detail, and request IDs;
 - replaces internal warning and per-item error detail with stable hosted
@@ -1066,10 +1068,18 @@ and ordered descriptors. Conflicting old and new per-page limit spellings fail.
 Capabilities advertise bundle support, canonical revision-route support, every
 logical limit, the metadata limit, and the complete request envelope.
 
-`airplan serve` constructs one operation service, readiness-checks storage,
+`airplan serve` constructs one base operation service, readiness-checks storage,
 mounts REST and hosted MCP on one `net/http.Server`, and handles SIGINT/SIGTERM
-with bounded graceful shutdown. It sets header, idle, and header-size limits
-but no short whole-request write timeout that would truncate large transfers.
+with bounded graceful shutdown. When `--multi-user-prefix` is enabled, a
+mutex-guarded bounded LRU runtime manager (`serveUserManager`, 256-entry
+capacity) clones the base `*airplan.Config` for each validated user with
+`<base_key_prefix>/<user>` and an isolated `users/<user>/` manifest path, lazily
+constructing per-user `*airplan.Client`, `*airplan.HTTPOperations`, and stateless
+inner Streamable HTTP MCP handlers after pre-body username validation while
+keeping `StoredObjectHandler` bound to the base local client so anonymous
+capability URLs resolve identically across users. It sets header, idle, and
+header-size limits but no short whole-request write timeout that would truncate
+large transfers.
 The process is deliberately single-instance and relies on persistent
 file-backed manifest state.
 

@@ -149,6 +149,7 @@ credentials file.
 | `AIRPLAN_SERVER_ALLOW_NON_LOOPBACK`  | Acknowledge non-loopback serving                  |
 | `AIRPLAN_SERVER_AUTH_MODE`           | Select `bearer` or `header` authentication        |
 | `AIRPLAN_SERVER_TRUST_PROXY_AUTH`    | Acknowledge reverse-proxy trust for header auth   |
+| `AIRPLAN_SERVER_MULTI_USER_PREFIX`   | Enable per-user key prefix and manifest isolation |
 | `AIRPLAN_SERVER_AUTH_USER_HEADER`    | Set the trusted user header name                  |
 | `AIRPLAN_SERVER_TOKEN`               | Provide the static server token                   |
 | `AIRPLAN_SERVER_TOKEN_FILE`          | Read the static token from a file                 |

@@ -113,7 +113,7 @@ func TestResolveServeOptionsDefaults(t *testing.T) {
 	if opts.allowNonLoopback {
 		t.Fatal("non-loopback acknowledgement enabled by default")
 	}
-	if opts.authMode != "bearer" || opts.trustProxyAuth ||
+	if opts.authMode != "bearer" || opts.trustProxyAuth || opts.multiUserPrefix ||
 		opts.authUserHeader != "Remote-User" || opts.authUserHeaderExplicit {
 		t.Fatalf("unexpected auth defaults: %+v", opts)
 	}
@@ -182,6 +182,7 @@ func TestResolveServeOptionsHeaderAuthAndPrecedence(t *testing.T) {
 	isolateEnv(t)
 	t.Setenv("AIRPLAN_SERVER_AUTH_MODE", "header")
 	t.Setenv("AIRPLAN_SERVER_TRUST_PROXY_AUTH", "true")
+	t.Setenv("AIRPLAN_SERVER_MULTI_USER_PREFIX", "true")
 	t.Setenv("AIRPLAN_SERVER_AUTH_USER_HEADER", "X-Env-User")
 	t.Setenv("AIRPLAN_SERVER_MCP_RESOURCE_URL", "https://env.example.com/mcp")
 	t.Setenv("AIRPLAN_SERVER_MCP_AUTH_SERVER_URL", "https://auth-env.example.com")
@@ -192,7 +193,7 @@ func TestResolveServeOptionsHeaderAuthAndPrecedence(t *testing.T) {
 	if err := resolveServeOptions(command, opts); err != nil {
 		t.Fatal(err)
 	}
-	if opts.authMode != "header" || !opts.trustProxyAuth ||
+	if opts.authMode != "header" || !opts.trustProxyAuth || !opts.multiUserPrefix ||
 		opts.authUserHeader != "X-Env-User" || !opts.authUserHeaderExplicit {
 		t.Fatalf("resolved header auth env = %+v", opts)
 	}
@@ -203,6 +204,7 @@ func TestResolveServeOptionsHeaderAuthAndPrecedence(t *testing.T) {
 	for _, kv := range []struct{ name, value string }{
 		{"auth-mode", "header"},
 		{"trust-proxy-auth", "true"},
+		{"multi-user-prefix", "false"},
 		{"auth-user-header", "X-Flag-User"},
 		{"mcp-resource-url", "https://flag.example.com/mcp"},
 		{"mcp-auth-server-url", "https://auth-flag1.example.com"},
@@ -217,7 +219,7 @@ func TestResolveServeOptionsHeaderAuthAndPrecedence(t *testing.T) {
 	if err := resolveServeOptions(command, opts); err != nil {
 		t.Fatal(err)
 	}
-	if opts.authUserHeader != "X-Flag-User" ||
+	if opts.authUserHeader != "X-Flag-User" || opts.multiUserPrefix ||
 		opts.mcpResourceURL != "https://flag.example.com/mcp" ||
 		!reflect.DeepEqual(opts.mcpAuthServerURLs, []string{
 			"https://auth-flag1.example.com", "https://auth-flag2.example.com",
@@ -376,6 +378,7 @@ func unsetServerEnvironment(t *testing.T) {
 		"AIRPLAN_SERVER_ALLOW_NON_LOOPBACK",
 		"AIRPLAN_SERVER_AUTH_MODE",
 		"AIRPLAN_SERVER_TRUST_PROXY_AUTH",
+		"AIRPLAN_SERVER_MULTI_USER_PREFIX",
 		"AIRPLAN_SERVER_AUTH_USER_HEADER",
 		"AIRPLAN_SERVER_TOKEN",
 		"AIRPLAN_SERVER_TOKEN_FILE",
@@ -696,6 +699,22 @@ func TestResolveServeOptionsRejectsInvalidAuthAndMCPMetadata(t *testing.T) {
 		{
 			name: "trust-proxy-auth in bearer mode",
 			env:  map[string]string{"AIRPLAN_SERVER_TRUST_PROXY_AUTH": "true"},
+		},
+		{
+			name: "multi-user-prefix in bearer mode via env",
+			env:  map[string]string{"AIRPLAN_SERVER_MULTI_USER_PREFIX": "true"},
+		},
+		{
+			name:  "multi-user-prefix in bearer mode via flag",
+			flags: map[string]string{"multi-user-prefix": "true"},
+		},
+		{
+			name: "invalid multi-user-prefix boolean",
+			env: map[string]string{
+				"AIRPLAN_SERVER_AUTH_MODE":         "header",
+				"AIRPLAN_SERVER_TRUST_PROXY_AUTH":  "true",
+				"AIRPLAN_SERVER_MULTI_USER_PREFIX": "yes",
+			},
 		},
 		{
 			name: "invalid trust-proxy-auth boolean",
@@ -1351,6 +1370,12 @@ func TestServeCommandRejectsInvalidAuthFlagsBeforeStorage(t *testing.T) {
 	_, _, err := executeCommand(t, "", "", "serve", "--auth-mode=header")
 	if err == nil || !strings.Contains(err.Error(), "--trust-proxy-auth") {
 		t.Fatalf("serve --auth-mode=header without trust flag = %v", err)
+	}
+
+	isolateEnv(t)
+	_, _, err = executeCommand(t, "", "", "serve", "--multi-user-prefix")
+	if err == nil || !strings.Contains(err.Error(), "--auth-mode=header") {
+		t.Fatalf("serve --multi-user-prefix in bearer mode = %v", err)
 	}
 
 	isolateEnv(t)

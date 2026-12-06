@@ -2318,3 +2318,16 @@ storage_dir = "/plans"
 			}
 		})
 }
+
+func TestValidateKeyPrefix(t *testing.T) {
+	for _, valid := range []string{"", "team", "org/team", "/team/", "team/Jiméh plans"} {
+		if err := ValidateKeyPrefix(valid); err != nil {
+			t.Errorf("ValidateKeyPrefix(%q) = %v, want nil", valid, err)
+		}
+	}
+	for _, invalid := range []string{"team//plans", "team/./plans", "team/../plans", ".", "..", string([]byte{0xff})} {
+		if err := ValidateKeyPrefix(invalid); err == nil {
+			t.Errorf("ValidateKeyPrefix(%q) = nil, want error", invalid)
+		}
+	}
+}

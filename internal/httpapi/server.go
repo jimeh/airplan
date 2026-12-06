@@ -37,6 +37,7 @@ const (
 type Options struct {
 	Token                      string
 	Auth                       Authenticator
+	ValidateUser               func(string) error
 	Logger                     *slog.Logger
 	TempDir                    string
 	OpenAPI                    []byte
@@ -85,6 +86,11 @@ func NewServer(operations Operations, options Options) (*Server, error) {
 		auth, err = NewBearerAuth(options.Token)
 		if err != nil {
 			return nil, err
+		}
+	}
+	if options.ValidateUser != nil {
+		if _, isBearer := auth.(*BearerAuth); isBearer {
+			return nil, errors.New("airplan HTTP API ValidateUser requires header authentication")
 		}
 	}
 	applyOptionDefaults(&options)
@@ -208,7 +214,13 @@ func (s *Server) Handler() (http.Handler, error) {
 		})
 		if len(r.URL.Path) >= len("/api/v1/") &&
 			r.URL.Path[:len("/api/v1/")] == "/api/v1/" {
-			s.auth.WrapWithLogger(next, s.options.Logger, "rest").ServeHTTP(w, r)
+			authed := http.Handler(next)
+			if s.options.ValidateUser != nil {
+				authed = RequireValidUser(
+					s.options.ValidateUser, s.options.Logger, "rest", authed,
+				)
+			}
+			s.auth.WrapWithLogger(authed, s.options.Logger, "rest").ServeHTTP(w, r)
 			return
 		}
 		next.ServeHTTP(w, r)

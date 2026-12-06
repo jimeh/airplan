@@ -1531,6 +1531,152 @@ func TestProblemDetailsAreSanitizedAtResponseBoundary(t *testing.T) {
 	if strings.Contains(recorder.Body.String(), sentinel) {
 		t.Fatalf("direct problem response leaked detail: %s", recorder.Body)
 	}
+
+	forbiddenErr := NewProblemError(http.StatusForbidden, "forbidden", "Forbidden", sentinel)
+	if forbiddenErr.Problem.Detail != safeProblemDetail("forbidden") ||
+		strings.Contains(forbiddenErr.Problem.Detail, sentinel) {
+		t.Fatalf("forbidden problem detail was not sanitized: %+v", forbiddenErr.Problem)
+	}
+	forbiddenRec := httptest.NewRecorder()
+	requestIDMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeProblem(w, r, Problem{
+			Status: http.StatusForbidden,
+			Code:   "forbidden",
+			Title:  "Forbidden",
+			Detail: sentinel,
+		})
+	})).ServeHTTP(forbiddenRec, request)
+	if forbiddenRec.Code != http.StatusForbidden {
+		t.Fatalf("forbidden status = %d, want 403", forbiddenRec.Code)
+	}
+	if strings.Contains(forbiddenRec.Body.String(), sentinel) {
+		t.Fatalf("forbidden problem response leaked detail: %s", forbiddenRec.Body)
+	}
+}
+
+func TestOptionsValidateUserRejectsBeforeReadingBody(t *testing.T) {
+	if _, err := NewServer(&stubOperations{}, Options{
+		Token:        testToken,
+		ValidateUser: func(string) error { return nil },
+	}); err == nil {
+		t.Fatal("NewServer accepted ValidateUser with BearerAuth")
+	}
+
+	auth, err := NewHeaderAuth("Remote-User")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const userSentinel = "untrusted-user-sentinel"
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+	}))
+	opCalls := 0
+	handler, err := NewHandler(&stubOperations{
+		capabilities: func(ctx context.Context) (Capabilities, error) {
+			opCalls++
+			user, ok := AuthenticatedUser(ctx)
+			if !ok || user != "alice" {
+				t.Errorf("AuthenticatedUser = (%q, %t), want alice", user, ok)
+			}
+			return Capabilities{
+				APIVersion:     "v1",
+				ServerVersion:  "test",
+				Operations:     []string{},
+				UploadFormats:  []CapabilitiesUploadFormats{},
+				Limits:         UploadLimits{},
+				MarkerVersions: []int{},
+			}, nil
+		},
+		uploadDocument: func(context.Context, DocumentUpload) (UploadResult, error) {
+			opCalls++
+			return UploadResult{}, nil
+		},
+	}, Options{
+		Auth:   auth,
+		Logger: logger,
+		ValidateUser: func(user string) error {
+			if user != "alice" {
+				return errors.New("rejected user: " + user)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Public endpoints stay accessible without or with invalid user headers.
+	for _, publicPath := range []string{"/healthz", "/openapi.yaml"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, publicPath, nil)
+		req.Header.Set("Remote-User", userSentinel)
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", publicPath, rec.Code)
+		}
+	}
+
+	// Rejected username stops before reading multipart or JSON bodies.
+	for _, tc := range []struct {
+		name        string
+		method      string
+		path        string
+		contentType string
+		body        string
+	}{
+		{"capabilities", http.MethodGet, "/api/v1/capabilities", "", ""},
+		{"multipart", http.MethodPost, "/api/v1/uploads/documents", "multipart/form-data; boundary=abc", "--abc--\r\n"},
+		{"json", http.MethodPost, "/api/v1/sync", "application/json", `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opCalls = 0
+			body := &recordingBody{Reader: strings.NewReader(tc.body)}
+			req := httptest.NewRequest(tc.method, tc.path, body)
+			req.Body = body
+			req.Header.Set("Remote-User", userSentinel)
+			if tc.contentType != "" {
+				req.Header.Set("Content-Type", tc.contentType)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403 (%s)", rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+			}
+			if body.reads != 0 || opCalls != 0 {
+				t.Fatalf("body.reads = %d, opCalls = %d, want 0", body.reads, opCalls)
+			}
+			problem := decodeProblem(t, rec)
+			if problem.Code != "forbidden" || problem.Detail != safeProblemDetail("forbidden") ||
+				problem.RequestID == "" {
+				t.Fatalf("unexpected problem: %+v", problem)
+			}
+			if strings.Contains(rec.Body.String(), userSentinel) {
+				t.Fatalf("response reflected rejected username: %s", rec.Body.String())
+			}
+		})
+	}
+
+	if strings.Contains(logs.String(), userSentinel) {
+		t.Fatalf("logs reflected rejected username: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "reason=invalid_user") {
+		t.Fatalf("logs missing invalid_user reason: %s", logs.String())
+	}
+
+	// Valid user succeeds.
+	opCalls = 0
+	okReq := httptest.NewRequest(http.MethodGet, "/api/v1/capabilities", nil)
+	okReq.Header.Set("Remote-User", "alice")
+	okRec := httptest.NewRecorder()
+	handler.ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusOK || opCalls != 1 {
+		t.Fatalf("valid user status=%d opCalls=%d", okRec.Code, opCalls)
+	}
 }
 
 type recordingBody struct {

@@ -1,6 +1,6 @@
 # airplan — Tool Specification
 
-**Spec version: 0.66.0**
+**Spec version: 0.67.0**
 
 Semantic versioning, applied to the spec itself: while below 1.0,
 **minor** covers observable behavior changes — including breaking
@@ -15,7 +15,7 @@ first implementation release does not by itself force spec 1.0.
 S3-compatible object storage, or to a local storage directory that
 `airplan serve` publishes, under randomized, unguessable URL paths and
 prints the resulting public URLs. It can access storage directly or use a
-single-user self-hosted Airplan HTTP server that owns the storage.
+self-hosted Airplan HTTP server that owns the storage.
 An agent can publish one readable page, a document bundle containing managed
 pages and supporting assets, or a peer-file collection with a generated
 overview, then link the result from chat, an issue, or a pull request.
@@ -27,7 +27,7 @@ language and remain fully compatible — same CLI, same config files,
 same URLs, same page features, same manifest format. How _our_
 implementation is built lives in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 
-Non-goals: no accounts, multi-user authorization, embedded manifest web UI,
+Non-goals: no built-in user accounts or role-based access control, embedded manifest web UI,
 background sync daemon, remotely coordinated database, horizontal server
 replicas, recursive directory upload, media transcoding, thumbnail generation,
 archive expansion, reference-based file-role inference, asset-content rewriting,
@@ -1693,11 +1693,11 @@ airplan purge [--remote] [--older-than 30d|2026-01-01] [--include-versioned]
 airplan sync [--config PATH] [--profile NAME] [--concurrency N]
              [--no-prune] [--dry-run] [--json]
 airplan serve [--listen ADDR] [--allow-non-loopback] [--auth-mode MODE]
-              [--trust-proxy-auth] [--auth-user-header HEADER]
-              [--token-file PATH] [--allowed-origin ORIGIN]
-              [--mcp-resource-url URL] [--mcp-auth-server-url URL]
-              [--mcp-oauth-scopes SCOPE] [--temp-dir PATH]
-              [--log-level LEVEL] [--max-files N]
+              [--trust-proxy-auth] [--multi-user-prefix]
+              [--auth-user-header HEADER] [--token-file PATH]
+              [--allowed-origin ORIGIN] [--mcp-resource-url URL]
+              [--mcp-auth-server-url URL] [--mcp-oauth-scopes SCOPE]
+              [--temp-dir PATH] [--log-level LEVEL] [--max-files N]
 airplan mcp
 ```
 
@@ -3217,8 +3217,9 @@ wrapper.
 
 ### Server process
 
-`airplan serve` runs one single-user HTTP server. An explicitly supplied flag
-wins over its server-specific environment fallback. Its options are:
+`airplan serve` runs an HTTP server (single-user by default, or isolated
+per authenticated user when `--multi-user-prefix` is enabled). An explicitly
+supplied flag wins over its server-specific environment fallback. Its options are:
 
 - `--listen`, which wins over both `AIRPLAN_SERVER_HOST` and
   `AIRPLAN_SERVER_PORT`. Without it, host and port resolve independently and
@@ -3231,6 +3232,9 @@ wins over its server-specific environment fallback. Its options are:
 - `--trust-proxy-auth`, with `AIRPLAN_SERVER_TRUST_PROXY_AUTH` as its fallback
   and `false` as the default. Required (`true`) when `--auth-mode=header`, and
   rejected when `--auth-mode=bearer`.
+- `--multi-user-prefix`, with `AIRPLAN_SERVER_MULTI_USER_PREFIX` as its fallback
+  and `false` as the default. Requires `--auth-mode=header` (and therefore
+  `--trust-proxy-auth`), and is rejected when `--auth-mode=bearer`.
 - `--auth-user-header`, with `AIRPLAN_SERVER_AUTH_USER_HEADER` as its fallback
   and `Remote-User` as the default. Must be a non-empty valid HTTP header field
   name (RFC 9110 token characters). Explicitly setting it in `bearer` mode is
@@ -3298,6 +3302,37 @@ authenticates callers, strips any client-supplied copies of the configured
 header, restricts direct access to the server listener, and serves uploaded
 pages on a separate origin from `/api` and `/mcp` when proxy sessions use browser
 cookies or ambient credentials.
+
+When `--multi-user-prefix` is enabled (requires `--auth-mode=header` and
+`--trust-proxy-auth`), the server isolates each proxy-authenticated caller into
+an independent key prefix and per-user manifest:
+
+- Authenticated usernames must match `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$` and
+  satisfy `key_prefix` segment rules (§7). For a `local` backend whose
+  combined base prefix (the trimmed `public_base_url` path and configured
+  `key_prefix`) has no preceding path segment, usernames matching a reserved
+  route segment (`.well-known`, `api`, `healthz`, `mcp`, `openapi.yaml`) are
+  also rejected so per-user capability URLs never collide with fixed server
+  routes; when `public_base_url` path or `key_prefix` provides a non-empty base
+  segment (or on `s3`), valid names such as `api` or `mcp` are permitted.
+- Invalid or reserved usernames are rejected with `403 Forbidden` (`forbidden`)
+  and `Cache-Control: no-store` before reading request bodies (including
+  multipart uploads), invoking MCP handlers, or initializing a per-user client
+  or manifest, without logging or reflecting untrusted username values. (Missing,
+  duplicate, or header-syntax-invalid identity values continue returning
+  `401 Unauthorized`.)
+- Each validated user is scoped to `<base_key_prefix>/<user>` (or `<user>` when
+  no base `key_prefix` is configured) and, unless manifest recording is
+  disabled, an isolated manifest at `<dir>/users/<user>/<base>` derived from the
+  resolved configured or default manifest path; users never share a manifest
+  file.
+- Every REST endpoint and hosted MCP tool executes strictly inside the
+  authenticated user's `key_prefix` and manifest. Cross-user capability URLs,
+  keys, marker keys, and upload IDs cannot read or mutate another user's
+  uploads. Public capability links remain anonymous bearer capabilities: for a
+  `local` profile, anonymous `GET` and `HEAD` object requests continue serving
+  every user's published objects at `/<base_prefix>/<user>/<id>/...` without
+  authentication.
 
 If any of `--mcp-resource-url`, `--mcp-auth-server-url`, or
 `--mcp-oauth-scopes` is set, both `--mcp-resource-url` and at least one

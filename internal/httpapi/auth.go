@@ -156,6 +156,50 @@ func (a *BearerAuth) failureReason(values []string) authFailureReason {
 	return ""
 }
 
+// RequireValidUser runs validate against the authenticated user on ctx before
+// downstream handlers inspect request bodies. Missing identity fails with 401;
+// rejected usernames fail with 403 ("forbidden"), Cache-Control: no-store, and
+// no username value logged or reflected.
+func RequireValidUser(
+	validate func(string) error,
+	logger *slog.Logger,
+	transport string,
+	next http.Handler,
+) http.Handler {
+	if validate == nil {
+		return next
+	}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		ensureCacheControlNoStore(w.Header())
+		user, ok := AuthenticatedUser(r.Context())
+		if !ok {
+			writeUnauthorized(w, r, AuthWrapOptions{
+				Logger:    logger,
+				Transport: transport,
+			}, authMissing, headerUnauthorizedDetail)
+			return
+		}
+		if err := validate(user); err != nil {
+			if logger != nil {
+				logger.DebugContext(r.Context(), "authenticated user rejected",
+					"transport", transport,
+					"reason", "invalid_user",
+					"request_id", serverlog.RequestID(r.Context()),
+				)
+			}
+			writeProblem(w, r, Problem{
+				Type:   problemBaseURL + "forbidden",
+				Title:  "Forbidden",
+				Status: http.StatusForbidden,
+				Detail: safeProblemDetail("forbidden"),
+				Code:   "forbidden",
+			})
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // HeaderAuth authenticates requests using a reverse-proxy-supplied user header.
 type HeaderAuth struct {
 	headerName string

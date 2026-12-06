@@ -784,7 +784,7 @@ func (c *Config) validateStorage() error {
 			return err
 		}
 	}
-	if err := validateKeyPrefix(c.KeyPrefix); err != nil {
+	if err := ValidateKeyPrefix(c.KeyPrefix); err != nil {
 		return err
 	}
 	if c.MermaidURL != "" {
@@ -1054,7 +1054,10 @@ func validateHTTPURL(name, raw string) error {
 	return nil
 }
 
-func validateKeyPrefix(prefix string) error {
+// ValidateKeyPrefix validates that prefix is valid UTF-8 and contains no empty,
+// dot, or dot-dot path segments after trimming leading and trailing slashes
+// (SPEC.md §7).
+func ValidateKeyPrefix(prefix string) error {
 	if !utf8.ValidString(prefix) {
 		return errors.New("airplan: key_prefix must be valid UTF-8")
 	}

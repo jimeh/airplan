@@ -60,6 +60,12 @@ func requestProblem(status int, code, title, detail string) Problem {
 	return NewProblemError(status, code, title, detail).Problem
 }
 
+// WriteError writes err as an RFC 9457 application/problem+json response
+// using response-boundary detail sanitization.
+func WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	writeError(w, r, err)
+}
+
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	writeProblem(w, r, problemFromError(err))
 }
@@ -93,6 +99,8 @@ func safeProblemDetail(code string) string {
 		return "A valid bearer token is required."
 	case "origin_forbidden":
 		return "The request origin is not allowed."
+	case "forbidden":
+		return "The authenticated user is not permitted."
 	case "invalid_request":
 		return "The request is invalid."
 	case "request_too_large":
