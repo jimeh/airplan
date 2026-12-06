@@ -386,6 +386,34 @@ func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	customChainRev1MetaRev1, customChainRev1MetaRev2 := makeCustomChain("Rev1 Meta Missing")
+	if err := customClient.st.deleteObject(ctx, customChainRev1MetaRev1.ID+"/"+VersionsFilename); err != nil {
+		t.Fatal(err)
+	}
+
+	newerChainRev1, err := client.Upload(ctx, Input{
+		Reader: strings.NewReader("# Newer Chain\n\nFirst.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newerChainRev2, err := client.UpdateDocument(ctx, UpdateDocumentInput{
+		Target: newerChainRev1.URL,
+		Input: Input{
+			Reader: strings.NewReader("# Newer Chain\n\nSecond.\n"),
+			Name:   "plan.md",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setRenderGeneration(newerChainRev1, RendererGeneration+1)
+	setRenderGeneration(&newerChainRev2.Result, RendererGeneration+1)
+	if err := client.st.deleteObject(ctx, newerChainRev1.ID+"/"+VersionsFilename); err != nil {
+		t.Fatal(err)
+	}
+
 	v3MissingSourceDir := strings.Repeat("v", 26)
 	v3Page := []byte("old")
 	v3Source := []byte("# Plan\n")
@@ -595,6 +623,10 @@ func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
 			customChainPrevRev2.URL,
 			customChainReplicaRev1.URL,
 			customChainReplicaRev2.URL,
+			customChainRev1MetaRev1.URL,
+			customChainRev1MetaRev2.URL,
+			newerChainRev1.URL,
+			newerChainRev2.URL,
 		} {
 			_, err := client.CreateDocumentRevision(ctx, newRev(target))
 			assertSentinel(t, "CreateDocumentRevision invalid "+target, err, ErrInvalidTarget, ErrNotFound)

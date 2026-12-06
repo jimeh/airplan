@@ -653,7 +653,7 @@ func (c *Client) prepareRevisionTarget(
 		}
 	}
 	if target.needsMetadata {
-		target, err = c.repairMissingRevisionMetadata(ctx, target, nil)
+		target, err = c.repairMissingRevisionMetadata(ctx, target, nil, true)
 		if err != nil {
 			return nil, nil, err
 		}
@@ -664,7 +664,7 @@ func (c *Client) prepareRevisionTarget(
 			return nil, nil, err
 		}
 	}
-	if err := c.repairFirstRevisionPromotionFromMember(ctx, target); err != nil {
+	if err := c.repairFirstRevisionPromotionFromMember(ctx, target, true); err != nil {
 		return nil, nil, err
 	}
 
@@ -694,7 +694,7 @@ func (c *Client) prepareRevisionTarget(
 		}
 		seen[latest.pageKey] = true
 		if latest.needsMetadata {
-			latest, err = c.repairMissingRevisionMetadata(ctx, latest, previous.versions)
+			latest, err = c.repairMissingRevisionMetadata(ctx, latest, previous.versions, true)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -723,6 +723,9 @@ func (c *Client) prepareRevisionTarget(
 			return nil, nil, errors.New(
 				"airplan: interrupted predecessor promotion cannot be reconciled",
 			)
+		}
+		if err := c.checkRevisionRenderRecipe(latest.marker.Render); err != nil {
+			return nil, nil, err
 		}
 		if err := c.promoteStandaloneRevision(
 			ctx, target, target.versions.ChainID, *target.versions,
@@ -861,7 +864,7 @@ func upgradeRefusalKindForState(state UpgradeState) updateRefusalKind {
 }
 
 func (c *Client) repairFirstRevisionPromotionFromMember(
-	ctx context.Context, member *revisionDocument,
+	ctx context.Context, member *revisionDocument, forUpdate bool,
 ) error {
 	if member == nil || member.marker.Revision == nil ||
 		member.marker.Revision.Number != 2 ||
@@ -886,9 +889,11 @@ func (c *Client) repairFirstRevisionPromotionFromMember(
 	}
 	predecessor, err := c.loadRevisionDocumentForUpdate(ctx, first.URL)
 	if err != nil {
-		return c.classifyLinkedRevisionLoadError(
-			ctx, first.URL, fmt.Errorf("airplan: load first revision predecessor: %w", err),
-		)
+		wrapped := fmt.Errorf("airplan: load first revision predecessor: %w", err)
+		if forUpdate {
+			return c.classifyLinkedRevisionLoadError(ctx, first.URL, wrapped)
+		}
+		return wrapped
 	}
 	if predecessor.marker.Revision != nil {
 		if predecessor.marker.Revision.ChainID != member.versions.ChainID ||
@@ -896,6 +901,11 @@ func (c *Client) repairFirstRevisionPromotionFromMember(
 			return errors.New("airplan: first revision predecessor marker conflicts with chain")
 		}
 		if predecessor.needsPageRepair {
+			if forUpdate && member.versions.LatestRevision == member.versions.CurrentRevision {
+				if err := c.checkRevisionRenderRecipe(member.marker.Render); err != nil {
+					return err
+				}
+			}
 			predecessor, err = c.repairRevisionPage(ctx, predecessor)
 			if err != nil {
 				return fmt.Errorf("airplan: repair first revision predecessor page: %w", err)
@@ -911,6 +921,11 @@ func (c *Client) repairFirstRevisionPromotionFromMember(
 	if !predecessor.needsPromotion || predecessor.versions == nil ||
 		predecessor.versions.ChainID != member.versions.ChainID {
 		return errors.New("airplan: first revision predecessor promotion cannot be reconciled")
+	}
+	if forUpdate && member.versions.LatestRevision == member.versions.CurrentRevision {
+		if err := c.checkRevisionRenderRecipe(member.marker.Render); err != nil {
+			return err
+		}
 	}
 	if err := c.promoteStandaloneRevision(
 		ctx, predecessor, member.versions.ChainID, *member.versions,
@@ -1145,7 +1160,7 @@ func incompleteRevisionObjectError(object MarkerObject, reason string) error {
 }
 
 func (c *Client) repairMissingRevisionMetadata(
-	ctx context.Context, doc *revisionDocument, hint *VersionsMetadata,
+	ctx context.Context, doc *revisionDocument, hint *VersionsMetadata, forUpdate bool,
 ) (*revisionDocument, error) {
 	if !doc.needsMetadata || doc.marker.Revision == nil {
 		return doc, nil
@@ -1156,10 +1171,13 @@ func (c *Client) repairMissingRevisionMetadata(
 		previous, err := c.loadRevisionDocument(ctx, doc.marker.Revision.PreviousURL)
 		if err != nil {
 			if !errors.Is(err, errOwnershipMarkerMissing) {
-				return nil, c.classifyLinkedRevisionLoadError(
-					ctx, doc.marker.Revision.PreviousURL,
-					fmt.Errorf("airplan: find revision metadata repair source: %w", err),
-				)
+				wrapped := fmt.Errorf("airplan: find revision metadata repair source: %w", err)
+				if forUpdate {
+					return nil, c.classifyLinkedRevisionLoadError(
+						ctx, doc.marker.Revision.PreviousURL, wrapped,
+					)
+				}
+				return nil, wrapped
 			}
 			metadata, err = c.loadDeletedRevisionMetadataReceipt(
 				ctx, doc.marker.Revision.PreviousURL,
@@ -1176,9 +1194,14 @@ func (c *Client) repairMissingRevisionMetadata(
 	}
 	if metadata == nil || metadata.ChainID != doc.marker.Revision.ChainID ||
 		liveVersionsRevision(metadata, doc.marker.Revision.Number) == nil {
+		if forUpdate {
+			if err := c.checkRevisionRenderRecipe(doc.marker.Render); err != nil {
+				return nil, err
+			}
+		}
 		return nil, errors.New("airplan: missing revision metadata cannot be reconciled")
 	}
-	if metadata.LatestRevision == doc.marker.Revision.Number {
+	if forUpdate && metadata.LatestRevision == doc.marker.Revision.Number {
 		if err := c.checkRevisionRenderRecipe(doc.marker.Render); err != nil {
 			return nil, err
 		}

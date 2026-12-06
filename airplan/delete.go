@@ -478,12 +478,12 @@ func (c *Client) repairAndTombstoneAnnouncedRevision(
 		return nil, fmt.Errorf("airplan: load announced revision for metadata repair: %w", err)
 	}
 	if doc.needsMetadata {
-		doc, err = c.repairMissingRevisionMetadata(ctx, doc, nil)
+		doc, err = c.repairMissingRevisionMetadata(ctx, doc, nil, false)
 		if err != nil {
 			return nil, fmt.Errorf("airplan: repair announced revision metadata before delete: %w", err)
 		}
 	}
-	if err := c.repairFirstRevisionPromotionFromMember(ctx, doc); err != nil {
+	if err := c.repairFirstRevisionPromotionFromMember(ctx, doc, false); err != nil {
 		return nil, fmt.Errorf("airplan: repair first revision promotion before delete: %w", err)
 	}
 	return c.tombstoneLinkedRevision(ctx, targetDirPrefix, marker)
