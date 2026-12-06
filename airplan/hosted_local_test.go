@@ -3,6 +3,7 @@ package airplan
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -454,7 +455,40 @@ func TestHostedMCPReportsLocalBucketWithoutStoragePath(t *testing.T) {
 	call("update_document", map[string]any{
 		"url_or_key": uploaded.URL, "content": "# Hosted, updated\n", "name": "hosted.md",
 	}, false)
-	call("list_uploads", map[string]any{}, false)
+	// requireLocal fails for each record of a decoded result whose bucket
+	// is not "local". Decoding into typed results turns an omitted bucket
+	// into "", so every record is checked, not only the first one found.
+	requireLocal := func(what string, buckets ...string) {
+		t.Helper()
+		for index, bucket := range buckets {
+			if bucket != hostedLocalBucket {
+				t.Errorf("%s[%d] bucket = %q, want %q", what, index, bucket, hostedLocalBucket)
+			}
+		}
+	}
+	recordBuckets := func(records []ManifestRecord) []string {
+		buckets := make([]string, len(records))
+		for index, record := range records {
+			buckets[index] = record.Bucket
+		}
+		return buckets
+	}
+	candidateBuckets := func(candidates []PurgeCandidate) []string {
+		buckets := make([]string, len(candidates))
+		for index, candidate := range candidates {
+			buckets[index] = candidate.Record.Bucket
+		}
+		return buckets
+	}
+
+	var listed mcpListOutput
+	if err := json.Unmarshal(call("list_uploads", map[string]any{}, false), &listed); err != nil {
+		t.Fatal(err)
+	}
+	if listed.Manifest == nil || len(listed.Manifest.Records) == 0 {
+		t.Fatalf("list_uploads = %+v, want manifest records", listed)
+	}
+	requireLocal("list_uploads records", recordBuckets(listed.Manifest.Records)...)
 	// Without apply the sync is a dry run, so it runs before the upgrades
 	// rewrite the record it would otherwise enrich.
 	var synced SyncManifestResult
@@ -465,6 +499,10 @@ func TestHostedMCPReportsLocalBucketWithoutStoragePath(t *testing.T) {
 		len(synced.Tombstoned) == 0 || len(synced.Protection) == 0 {
 		t.Fatalf("sync = %+v, want added, enriched, tombstoned, and protection records", synced)
 	}
+	requireLocal("sync added", recordBuckets(synced.Added)...)
+	requireLocal("sync enriched", recordBuckets(synced.Enriched)...)
+	requireLocal("sync tombstoned", recordBuckets(synced.Tombstoned)...)
+	requireLocal("sync protection", recordBuckets(synced.Protection)...)
 	call("upgrade_document", map[string]any{"url_or_key": fixture.seeded[0].URL}, false)
 	call("upgrade_document", map[string]any{
 		"url_or_key": fixture.seeded[0].URL, "apply": true,
@@ -483,6 +521,9 @@ func TestHostedMCPReportsLocalBucketWithoutStoragePath(t *testing.T) {
 	if len(upgradeable) == 0 {
 		t.Fatalf("bulk preview has no upgradeable item: %+v", preview)
 	}
+	for index, item := range preview.Items {
+		requireLocal(fmt.Sprintf("bulk preview item %d", index), item.Bucket)
+	}
 	var applied BulkUpgradeResult
 	if err := json.Unmarshal(call("upgrade_documents", map[string]any{
 		"apply": true, "items": upgradeable,
@@ -492,6 +533,12 @@ func TestHostedMCPReportsLocalBucketWithoutStoragePath(t *testing.T) {
 	if applied.Upgraded != len(upgradeable) || applied.Failed != 0 {
 		t.Fatalf("bulk apply = %+v, want %d upgraded", applied, len(upgradeable))
 	}
+	for index, item := range applied.Items {
+		requireLocal(fmt.Sprintf("bulk apply item %d plan", index), item.Plan.Bucket)
+		if item.Result != nil {
+			requireLocal(fmt.Sprintf("bulk apply item %d result", index), item.Result.Result.Bucket)
+		}
+	}
 	var purge PurgePlan
 	if err := json.Unmarshal(call("preview_purge", map[string]any{"all": true}, false), &purge); err != nil {
 		t.Fatal(err)
@@ -500,6 +547,9 @@ func TestHostedMCPReportsLocalBucketWithoutStoragePath(t *testing.T) {
 		len(purge.Versioned) == 0 {
 		t.Fatalf("purge preview = %+v, want candidates, protected, and versioned", purge)
 	}
+	requireLocal("purge candidates", candidateBuckets(purge.Candidates)...)
+	requireLocal("purge protected", candidateBuckets(purge.Protected)...)
+	requireLocal("purge versioned", candidateBuckets(purge.Versioned)...)
 
 	fixture.corrupt(t, fixture.seeded[1].MarkerKey)
 	call("inspect_upload", map[string]any{"url_or_key": fixture.seeded[1].URL}, true)

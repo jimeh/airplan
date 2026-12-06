@@ -655,6 +655,43 @@ func TestLocalStorageListingRefusesCaseVariantsOfTheLayout(t *testing.T) {
 	}
 }
 
+// A directory where an object file belongs is reported as corrupt by a
+// targeted read, so a listing refuses it too, naming it, rather than walking
+// into it and omitting the object. Delete decides purge protection from the
+// listing, so an omission there would skip the protection check.
+func TestLocalStorageListingRefusesDirectoryAtObjectPath(t *testing.T) {
+	ctx := context.Background()
+	shard, digest, _ := strings.Cut(
+		strings.TrimPrefix(localObjectPath("a/protected"), localObjectsDir+"/"), "/",
+	)
+	for _, test := range []struct{ name, digest string }{
+		{"exact", digest},
+		{"case variant", strings.ToUpper(digest)},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := newTestLocalStorage(t)
+			if err := store.putConditionalHeaders(
+				ctx, object{Key: "a/x.html", Body: []byte("plan")}, "", false,
+			); err != nil {
+				t.Fatal(err)
+			}
+			directory := filepath.Join(store.dir, localObjectsDir, shard, test.digest)
+			if err := os.MkdirAll(directory, 0o700); err != nil {
+				t.Fatal(err)
+			}
+			_, err := store.listKeys(ctx, "a/")
+			if err == nil || !strings.Contains(err.Error(), strconv.Quote(directory)) {
+				t.Fatalf("listKeys with a directory at an object path = %v, want an error naming %q", err, directory)
+			}
+			if test.digest == digest {
+				if _, _, err := store.objectMetadata(ctx, "a/protected"); !errors.Is(err, errObjectCorrupt) {
+					t.Fatalf("objectMetadata of a directory = %v, want errObjectCorrupt", err)
+				}
+			}
+		})
+	}
+}
+
 // An unconditional write replaces whatever file is at the object's path
 // without reading it, as an S3 PUT replaces any object: a corrupt file and a
 // file holding another key's trailer are both overwritten. A conditional

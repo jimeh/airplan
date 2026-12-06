@@ -1098,12 +1098,16 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 		partial   bool
 		// records counts the marker keys every redacted collection must keep.
 		records int
+		// buckets counts the bucket fields the result carries: one per
+		// record, plan, and upload result.
+		buckets int
 	}{
 		{
 			name:      "sync_manifest success",
 			transport: &mcpTestTransport{syncResult: syncResult()},
 			call:      &mcp.CallToolParams{Name: "sync_manifest", Arguments: map[string]any{}},
 			records:   4,
+			buckets:   4,
 		},
 		{
 			name: "sync_manifest partial",
@@ -1113,12 +1117,14 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 			call:    &mcp.CallToolParams{Name: "sync_manifest", Arguments: map[string]any{}},
 			partial: true,
 			records: 4,
+			buckets: 4,
 		},
 		{
 			name:      "upgrade_documents success",
 			transport: &mcpTestTransport{bulkResult: bulkResult()},
 			call:      bulkApply,
 			records:   1,
+			buckets:   2,
 		},
 		{
 			name: "upgrade_documents partial",
@@ -1128,6 +1134,7 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 			call:    bulkApply,
 			partial: true,
 			records: 1,
+			buckets: 2,
 		},
 		{
 			name: "upgrade_document apply",
@@ -1148,6 +1155,7 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 				"url_or_key": "aaaaaaaaaaaaaaaaaaaaaaaaaa", "apply": true,
 			}},
 			records: 1,
+			buckets: 1,
 		},
 		{
 			name: "preview_purge",
@@ -1158,6 +1166,7 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 			}},
 			call:    &mcp.CallToolParams{Name: "preview_purge", Arguments: map[string]any{"all": true}},
 			records: 6,
+			buckets: 3,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
@@ -1206,9 +1215,10 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 				strings.Contains(visible, privateStorage) {
 				t.Fatalf("server detail leaked: %s", visible)
 			}
-			if !strings.Contains(string(structured), `"bucket":"local"`) {
-				t.Fatalf("structured content does not report the local bucket: %s",
-					structured)
+			// An omitted bucket shows up as a count below the expected one.
+			if got := strings.Count(string(structured), `"bucket":"local"`); got != test.buckets {
+				t.Fatalf("structured content reports the local bucket %d times, want %d: %s",
+					got, test.buckets, structured)
 			}
 		})
 	}

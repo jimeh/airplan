@@ -782,6 +782,13 @@ func (s *localStorage) listKeys(
 			)
 		}
 		if entry.IsDir() {
+			// A targeted read of an object whose path holds a directory
+			// reports it as corrupt, so a listing must not walk past it.
+			if _, atObject := objectFileDigest(strings.ToLower(relative)); atObject {
+				return fmt.Errorf(
+					"%q is a directory where an object file belongs", path,
+				)
+			}
 			return nil
 		}
 		// Only a file at the path an object's key hashes to can be an

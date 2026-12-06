@@ -900,7 +900,9 @@ it. Every read of an object file, whether a targeted read, a metadata read,
 the conditional-write precondition, or a listing, opens it through one
 helper that opens without waiting (with `O_NONBLOCK` on Unix, so a FIFO
 cannot block while the store lock is held) and rejects anything that is not a
-regular file as a corrupt object naming its path.
+regular file as a corrupt object naming its path. A listing also refuses,
+naming its path, a directory that sits where an object file belongs, which a
+targeted read reports as corrupt.
 
 Every write and delete holds one exclusive cross-process lock on the storage
 directory, the same advisory file lock the manifest uses, which is what lets an

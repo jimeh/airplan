@@ -394,8 +394,8 @@ api_token = "..."
 A `local` profile stores uploads in a directory on your own machine instead
 of a bucket, with no credentials to configure. It takes every command an `s3`
 profile takes. `storage_dir` is created by the first upload or other write,
-and an upload checks that it is writable before reading any input; reads never
-create it. A relative path is relative to the working directory.
+and an upload checks that it is writable before it renders or uploads any
+input; reads never create it. A relative path is relative to the working directory.
 `public_base_url` is required, because Airplan has nothing else to build a
 link from:
 

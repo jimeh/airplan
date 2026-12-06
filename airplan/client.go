@@ -427,9 +427,11 @@ func validatePartialConfig(cfg *Config) error {
 	}
 	// public_base_url is optional for s3 but a connection setting for local
 	// (see connectionSettingsComplete), so a local profile without it can
-	// still do manifest-only work.
+	// still do manifest-only work. The placeholder has a path of its own:
+	// without the real base path, a key_prefix cannot be judged against the
+	// reserved serve routes, so that check waits for full validation.
 	if probe.PublicBaseURL == "" {
-		probe.PublicBaseURL = "https://manifest-only.invalid"
+		probe.PublicBaseURL = "https://manifest-only.invalid/manifest-only"
 	}
 	return probe.Validate()
 }

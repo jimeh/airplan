@@ -479,17 +479,28 @@ func TestPlanPurgeScopesPrefixWithoutStorageConfig(t *testing.T) {
 // without it still does manifest-only work, as an s3 profile without an
 // endpoint does (SPEC.md §7). Storage-dependent work still requires it.
 func TestPlanPurgeWorksForLocalProfileWithoutPublicBaseURL(t *testing.T) {
+	// A key_prefix that starts with a reserved serve route is valid beneath
+	// a base path, so without public_base_url it cannot be judged yet and
+	// must not block manifest-only work either.
+	for _, prefix := range []string{"", "api"} {
+		t.Run("key_prefix="+prefix, func(t *testing.T) {
+			testPlanPurgeForLocalProfileWithoutPublicBaseURL(t, prefix)
+		})
+	}
+}
+
+func testPlanPurgeForLocalProfileWithoutPublicBaseURL(t *testing.T, prefix string) {
 	ctx := context.Background()
 	manifestPath := filepath.Join(t.TempDir(), "manifest.jsonl")
 	storage := filepath.Join(t.TempDir(), "storage")
 	if err := appendManifestRecord(ctx, manifestPath, manifestUploadRecord(
-		time.Now().UTC().Truncate(time.Second), "work", storage, "", "a",
+		time.Now().UTC().Truncate(time.Second), "work", storage, prefix, "a",
 	)); err != nil {
 		t.Fatal(err)
 	}
 	client, err := New(ctx, &Config{
 		Backend: BackendLocal, StorageDir: storage, Profile: "work",
-		ManifestPath: manifestPath, Repository: "none",
+		KeyPrefix: prefix, ManifestPath: manifestPath, Repository: "none",
 	})
 	if err != nil {
 		t.Fatalf("New without public_base_url: %v", err)

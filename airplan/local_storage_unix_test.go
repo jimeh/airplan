@@ -62,17 +62,27 @@ func TestLocalStorageRefusesFIFOWithoutBlocking(t *testing.T) {
 			var err error
 			// The deadline only bounds a regression. A blocked open never
 			// returns by itself, and a blocked conditional write holds the
-			// store lock, so the FIFO's write end is opened to release it
-			// before the test fails.
+			// store lock, so the FIFO's write end is opened, repeatedly and
+			// for a bounded time, to release it before the test fails.
 			select {
 			case err = <-done:
 			case <-time.After(10 * time.Second):
-				writer, openErr := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
-				if openErr == nil {
-					_ = writer.Close()
+				release := time.After(5 * time.Second)
+				for {
+					writer, openErr := os.OpenFile(fifo, os.O_WRONLY|syscall.O_NONBLOCK, 0)
+					if openErr == nil {
+						_ = writer.Close()
+					}
+					select {
+					case released := <-done:
+						t.Fatalf("%s blocked on a FIFO at the object path (released: %v)",
+							test.name, released)
+					case <-release:
+						t.Fatalf("%s blocked on a FIFO at the object path and could not be released",
+							test.name)
+					case <-time.After(50 * time.Millisecond):
+					}
 				}
-				t.Fatalf("%s blocked on a FIFO at the object path (released: %v)",
-					test.name, <-done)
 			}
 			if test.name == "list" {
 				// The walk refuses the entry by its type before opening it.

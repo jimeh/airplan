@@ -1865,8 +1865,10 @@ and runs the same in-process operations as `s3` against a directory on the
 local filesystem. It needs no credentials. The directory is created by a
 readiness check that also confirms it is writable: `serve` performs it at
 startup, and every upload, document revision, and update performs it before
-reading any input, so an unusable `storage_dir` fails before input is
-consumed. Other writes create the directory when they first write. Read-only
+it renders or stores its input, so an unusable `storage_dir` fails before
+any upload work. Classifying named input files may read their first bytes
+earlier, and `serve` receives a request body before the operation runs.
+Other writes create the directory when they first write. Read-only
 operations (`get`, `list --remote`, `sync`, and metadata reads) never create
 it: a missing directory is read as an empty listing or a not-found object.
 `storage_dir` follows the path rule of `template`: a leading `~/` names the
@@ -2144,8 +2146,8 @@ Validation before an operation reports missing fields for the selected backend
 and resolved profile. Direct-storage (`s3` and `local`) services initialize
 storage lazily, so manifest-only listing and purge preview can work without
 storage credentials;
-every storage-dependent operation validates readiness before reading input or
-mutating state. `serve` validates storage before it starts listening.
+every storage-dependent operation validates readiness before rendering or
+uploading input or mutating state. `serve` validates storage before it starts listening.
 
 ### Resolved config inspection
 
