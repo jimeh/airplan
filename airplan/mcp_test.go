@@ -802,6 +802,10 @@ func TestMCPPartialResultsRetainStructuredContent(t *testing.T) {
 			{UploadID: "aaaaaaaaaaaaaaaaaaaaaaaaaa", Error: "delete failed"},
 		}},
 		purgeErr: errors.New("one purge failed"),
+		bulkResult: &BulkUpgradeResult{Failed: 1, Items: []BulkUpgradeItemResult{
+			{Error: "upgrade failed"},
+		}},
+		bulkErr: errors.New("one upgrade failed"),
 	}
 	client := &Client{cfg: &Config{}, remote: transport}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -821,18 +825,46 @@ func TestMCPPartialResultsRetainStructuredContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = session.Close() }()
-	for _, call := range []*mcp.CallToolParams{
-		{Name: "sync_manifest", Arguments: map[string]any{}},
-		{Name: "execute_purge", Arguments: map[string]any{
-			"upload_ids": []string{"aaaaaaaaaaaaaaaaaaaaaaaaaa"},
-		}},
+	for _, test := range []struct {
+		call *mcp.CallToolParams
+		want string
+	}{
+		{
+			call: &mcp.CallToolParams{Name: "sync_manifest", Arguments: map[string]any{}},
+			want: `"unchanged":2`,
+		},
+		{
+			call: &mcp.CallToolParams{Name: "execute_purge", Arguments: map[string]any{
+				"upload_ids": []string{"aaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			}},
+			want: `"error":"delete failed"`,
+		},
+		{
+			call: &mcp.CallToolParams{Name: "upgrade_documents", Arguments: map[string]any{
+				"apply": true,
+				"items": []map[string]any{{
+					"target": "aaaaaaaaaaaaaaaaaaaaaaaaaa", "state": "upgradeable",
+					"target_marker_version": 7, "target_producer_version": "test",
+					"target_renderer_generation": 1,
+				}},
+			}},
+			want: `"error":"upgrade failed"`,
+		},
 	} {
-		result, err := session.CallTool(ctx, call)
+		result, err := session.CallTool(ctx, test.call)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !result.IsError || result.StructuredContent == nil {
-			t.Fatalf("%s result = %+v", call.Name, result)
+			t.Fatalf("%s result = %+v", test.call.Name, result)
+		}
+		structured, err := json.Marshal(result.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(structured), test.want) {
+			t.Fatalf("%s structured content = %s, want %s",
+				test.call.Name, structured, test.want)
 		}
 	}
 }
@@ -1312,6 +1344,8 @@ type mcpTestTransport struct {
 	syncErr          error
 	purgeResult      *PurgeResult
 	purgeErr         error
+	bulkResult       *BulkUpgradeResult
+	bulkErr          error
 	planResult       *PurgePlan
 	planErr          error
 	listResult       *ManifestList
@@ -1468,6 +1502,12 @@ func (t *mcpTestTransport) DeleteUpload(
 
 func (t *mcpTestTransport) Upload(context.Context, Input) (*Result, error) {
 	return t.uploadResult, t.uploadErr
+}
+
+func (t *mcpTestTransport) ExecuteBulkUpgrade(
+	context.Context, BulkUpgradeRequest,
+) (*BulkUpgradeResult, error) {
+	return t.bulkResult, t.bulkErr
 }
 
 func (t *mcpTestTransport) SyncManifest(

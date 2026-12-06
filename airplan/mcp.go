@@ -629,7 +629,9 @@ func NewMCPServerWithOptions(
 				result.Items[index].Error = serverSafeItemError(result.Items[index].Error)
 			}
 		}
-		return partialToolResult(mcpOperationError(ctx, err, !localFiles, options.Logger)), *result, nil
+		return partialToolResult(
+			mcpOperationError(ctx, err, !localFiles, options.Logger), *result,
+		), *result, nil
 	})
 
 	mcp.AddTool(server, &mcp.Tool{
@@ -725,7 +727,7 @@ func NewMCPServerWithOptions(
 			}
 		}
 		return partialToolResult(
-			mcpOperationError(ctx, err, !localFiles, options.Logger),
+			mcpOperationError(ctx, err, !localFiles, options.Logger), *result,
 		), *result, nil
 	})
 
@@ -805,7 +807,7 @@ func NewMCPServerWithOptions(
 			}
 		}
 		return partialToolResult(
-			mcpOperationError(ctx, err, !localFiles, options.Logger),
+			mcpOperationError(ctx, err, !localFiles, options.Logger), *result,
 		), *result, nil
 	})
 
@@ -1042,13 +1044,18 @@ func uploadDocumentToolContent(result *DocumentResult) *mcp.CallToolResult {
 	}}
 }
 
-func partialToolResult(err error) *mcp.CallToolResult {
+// partialToolResult reports a partial failure while retaining the progress
+// result (SPEC.md §11). The SDK omits the typed output from error results, so
+// the structured content is attached here instead. A nil error returns nil and
+// lets the SDK populate a successful result from the typed output.
+func partialToolResult(err error, progress any) *mcp.CallToolResult {
 	if err == nil {
 		return nil
 	}
 	return &mcp.CallToolResult{
-		IsError: true,
-		Content: []mcp.Content{&mcp.TextContent{Text: err.Error()}},
+		IsError:           true,
+		Content:           []mcp.Content{&mcp.TextContent{Text: err.Error()}},
+		StructuredContent: progress,
 	}
 }
 
