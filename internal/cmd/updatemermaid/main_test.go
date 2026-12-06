@@ -63,14 +63,49 @@ func TestUpdateMinimumAge(t *testing.T) {
 	}
 }
 
-func TestUpdateFailsClosedOnMalformedTime(t *testing.T) {
+func TestUpdateFailsClosedOnIncompleteRegistry(t *testing.T) {
 	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
-	withManifest(t, `{"package":"mermaid","version":"11.15.0",`+
-		`"released_at":"2026-06-01T00:00:00Z"}`)
-	client := registryClient(`{"dist-tags":{"latest":"11.16.0"},` +
-		`"versions":{"11.16.0":{}},"time":{"11.16.0":"not-a-time"}}`)
-	if err := update(now, client, options{dryRun: true, major: majorFail}); err == nil {
-		t.Fatal("malformed registry time was accepted")
+	const currentTime = `"11.15.0":"2026-06-01T00:00:00Z"`
+	for _, tc := range []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{
+			name: "malformed latest time",
+			body: `{"dist-tags":{"latest":"11.16.0"},` +
+				`"versions":{"11.16.0":{}},"time":{"11.16.0":"not-a-time"}}`,
+			wantErr: "malformed registry time for latest release",
+		},
+		{
+			name: "malformed candidate time",
+			body: `{"dist-tags":{"latest":"11.15.0"},` +
+				`"versions":{"11.15.0":{},"11.16.0":{}},` +
+				`"time":{` + currentTime + `,"11.16.0":"not-a-time"}}`,
+			wantErr: "malformed registry time for 11.16.0",
+		},
+		{
+			name: "missing candidate time",
+			body: `{"dist-tags":{"latest":"11.15.0"},` +
+				`"versions":{"11.15.0":{},"11.16.0":{}},"time":{` + currentTime + `}}`,
+			wantErr: "npm registry time is missing for 11.16.0",
+		},
+		{
+			name: "empty versions",
+			body: `{"dist-tags":{"latest":"11.15.0"},` +
+				`"versions":{},"time":{` + currentTime + `}}`,
+			wantErr: "npm registry metadata is incomplete",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withManifest(t, `{"package":"mermaid","version":"11.15.0",`+
+				`"released_at":"2026-06-01T00:00:00Z"}`)
+			err := update(now, registryClient(tc.body),
+				options{dryRun: true, major: majorFail})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 
