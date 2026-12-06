@@ -292,6 +292,7 @@ func TestBulkUpgradeAllProfilesRoutesMixedS3AndLocalProfiles(t *testing.T) {
 	// environment, where the local profile would warn that they are inactive.
 	t.Setenv("AIRPLAN_ACCESS_KEY_ID", "")
 	t.Setenv("AIRPLAN_SECRET_ACCESS_KEY", "")
+	t.Setenv("AIRPLAN_MANIFEST", "")
 	// The local upload is upgradeable because it was produced by an older
 	// release than the one running the upgrade.
 	previousVersion := version

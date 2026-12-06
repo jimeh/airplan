@@ -20,7 +20,10 @@ persist until deleted. Filenames are visible in direct URLs and collection
 pages.
 
 The CLI transparently uses whichever `s3`, `local`, or `airplan` backend the
-user has configured. Run the same commands in either case. Never inspect, print, copy,
+user has configured. Run the same commands in either case. A `local` upload's
+link works only when an already configured server at its `public_base_url`
+serves the same storage directory; do not start or configure one to make it
+work. Never inspect, print, copy,
 or configure S3 credentials, Airplan API tokens, server settings, or manifest
 paths. If the harness already provides Airplan MCP tools, use their equivalent
 upload operation and return its URL; do not start another MCP or HTTP server.

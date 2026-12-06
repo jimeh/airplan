@@ -24,13 +24,19 @@ type storageContractBackend struct {
 // the filesystem store in plain unit tests and against MinIO in the
 // integration test, so a difference between the two shows up as a failure
 // here rather than in an upload. Every key it writes lives under one prefix,
-// which it removes when it finishes.
-func runStorageContract(t *testing.T, st *storage, backend storageContractBackend) {
+// which it removes when it finishes. Every storage call uses ctx, so a caller's
+// deadline bounds the suite; cleanup gets its own short deadline, because it
+// must still run when ctx has expired.
+func runStorageContract(
+	t *testing.T, ctx context.Context, st *storage, backend storageContractBackend,
+) {
 	t.Helper()
 
 	const prefix = "contract/"
 	t.Cleanup(func() {
-		objects, err := st.listKeys(context.Background(), prefix)
+		cleanupCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		objects, err := st.listKeys(cleanupCtx, prefix)
 		if err != nil {
 			t.Errorf("%s: list for cleanup: %v", backend.name, err)
 			return
@@ -39,12 +45,11 @@ func runStorageContract(t *testing.T, st *storage, backend storageContractBacken
 		for _, object := range objects {
 			keys = append(keys, object.Key)
 		}
-		if err := st.deleteKeys(context.Background(), keys); err != nil {
+		if err := st.deleteKeys(cleanupCtx, keys); err != nil {
 			t.Errorf("%s: cleanup: %v", backend.name, err)
 		}
 	})
 
-	ctx := context.Background()
 	probe := func(key string) object {
 		return object{
 			Key:         prefix + key,
@@ -97,6 +102,15 @@ func runStorageContract(t *testing.T, st *storage, backend storageContractBacken
 			_ = served.Close()
 			t.Fatalf("openObject = etag %q, type %q, size %d; want %q, %q, %d",
 				servedETag, servedType, servedSize, etag, obj.ContentType, len(obj.Body))
+		}
+		servedBody, err := io.ReadAll(served)
+		if err != nil {
+			_ = served.Close()
+			t.Fatalf("read opened object: %v", err)
+		}
+		if !bytes.Equal(servedBody, obj.Body) {
+			_ = served.Close()
+			t.Fatalf("openObject body = %q, want %q", servedBody, obj.Body)
 		}
 		if err := served.Close(); err != nil {
 			t.Fatalf("close opened object: %v", err)
@@ -186,7 +200,7 @@ func runStorageContract(t *testing.T, st *storage, backend storageContractBacken
 		if err := st.putConditional(ctx, changed, etag); err != nil {
 			t.Fatalf("putConditional with the current etag: %v", err)
 		}
-		body, err := st.getBytes(ctx, changed.Key, 0)
+		body, etag, _, err := st.getBytesWithETag(ctx, changed.Key, 0)
 		if err != nil || !bytes.Equal(body, changed.Body) {
 			t.Fatalf("body after conditional write = %q, %v", body, err)
 		}
@@ -198,9 +212,11 @@ func runStorageContract(t *testing.T, st *storage, backend storageContractBacken
 		if err := st.putStreamIfAbsent(ctx, streamed); !errors.Is(err, ErrConflict) {
 			t.Fatalf("putStreamIfAbsent on an existing key = %v, want ErrConflict", err)
 		}
-		_, etag, _, err = st.getBytesWithETag(ctx, changed.Key, 0)
-		if err != nil {
-			t.Fatal(err)
+		// A refused write publishes nothing.
+		body, refusedETag, _, err := st.getBytesWithETag(ctx, changed.Key, 0)
+		if err != nil || !bytes.Equal(body, changed.Body) || refusedETag != etag {
+			t.Fatalf("after a refused streamed write = %q, etag %q, %v; want %q, etag %q",
+				body, refusedETag, err, changed.Body, etag)
 		}
 		// A refused write may still have consumed the stream: S3 sends the
 		// body before it evaluates the precondition. Each attempt starts

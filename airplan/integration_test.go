@@ -133,7 +133,7 @@ func TestIntegrationRoundTrip(t *testing.T) {
 
 	// The same storage contract the filesystem store passes in unit tests,
 	// against a real S3-compatible server.
-	runStorageContract(t, st, storageContractBackend{
+	runStorageContract(t, ctx, st, storageContractBackend{
 		name: "minio",
 		metadata: func(t *testing.T, key string) (string, map[string]string) {
 			t.Helper()

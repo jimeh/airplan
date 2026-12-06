@@ -74,7 +74,7 @@ func readStoredTrailer(t *testing.T, store *localStorage, key string) objectTrai
 
 func TestLocalStorageContract(t *testing.T) {
 	store := newTestLocalStorage(t)
-	runStorageContract(t, &storage{store: store}, storageContractBackend{
+	runStorageContract(t, context.Background(), &storage{store: store}, storageContractBackend{
 		name: "filesystem",
 		metadata: func(t *testing.T, key string) (string, map[string]string) {
 			t.Helper()
@@ -493,9 +493,24 @@ func TestLocalStorageRejectsMalformedTrailer(t *testing.T) {
 			},
 		},
 		{
-			name:   "file shorter than the footer",
-			file:   func(t *testing.T) *os.File { return writeRawObjectFile(t, []byte("abcd"), nil, 0) },
-			reason: "the footer is written but the file holds only four body bytes",
+			name: "file shorter than the footer",
+			file: func(t *testing.T) *os.File {
+				// Written directly: writeRawObjectFile always appends a
+				// full footer, which would pass the short-file guard.
+				file, err := os.CreateTemp(t.TempDir(), "object")
+				if err != nil {
+					t.Fatal(err)
+				}
+				t.Cleanup(func() { _ = file.Close() })
+				if _, err := file.WriteString("abcd"); err != nil {
+					t.Fatal(err)
+				}
+				if _, err := file.Seek(0, io.SeekStart); err != nil {
+					t.Fatal(err)
+				}
+				return file
+			},
+			reason: "four bytes cannot hold the eight-byte footer",
 		},
 		{
 			name: "trailer body length does not match the file",
@@ -976,19 +991,39 @@ func TestLocalStorageListingHonoursCancellation(t *testing.T) {
 	}
 }
 
-// cancelWhenContext reports itself cancelled once cancelled returns true. It
-// lets a test cancel at an observable point inside an operation, such as
-// after its first deletion, without timing.
+// cancelWhenContext cancels itself once cancelled returns true, checked
+// whenever Err or Done is called. It lets a test cancel at an observable
+// point inside an operation, such as after its first deletion, without
+// timing, and Err and Done always agree because both read the same
+// cancellable context.
 type cancelWhenContext struct {
 	context.Context
+	cancel    context.CancelFunc
 	cancelled func() bool
 }
 
-func (c cancelWhenContext) Err() error {
+func newCancelWhenContext(t *testing.T, cancelled func() bool) cancelWhenContext {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	return cancelWhenContext{Context: ctx, cancel: cancel, cancelled: cancelled}
+}
+
+func (c cancelWhenContext) check() {
 	if c.cancelled() {
-		return context.Canceled
+		c.cancel()
 	}
-	return nil
+}
+
+func (c cancelWhenContext) Err() error {
+	c.check()
+	return c.Context.Err()
+}
+
+func (c cancelWhenContext) Done() <-chan struct{} {
+	c.check()
+	return c.Context.Done()
 }
 
 // A batch deletion cancelled after its first key stops there: the first
@@ -1004,13 +1039,10 @@ func TestLocalStorageCancelledBatchDeleteStopsBetweenKeys(t *testing.T) {
 		}
 	}
 	firstPath := filepath.Join(store.dir, filepath.FromSlash(localObjectPath(keys[0])))
-	ctx := cancelWhenContext{
-		Context: context.Background(),
-		cancelled: func() bool {
-			_, err := os.Stat(firstPath)
-			return errors.Is(err, os.ErrNotExist)
-		},
-	}
+	ctx := newCancelWhenContext(t, func() bool {
+		_, err := os.Stat(firstPath)
+		return errors.Is(err, os.ErrNotExist)
+	})
 	if err := store.deleteKeys(ctx, keys); !errors.Is(err, context.Canceled) {
 		t.Fatalf("interrupted deleteKeys = %v, want context.Canceled", err)
 	}

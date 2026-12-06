@@ -729,11 +729,23 @@ func (s *localStorage) deleteKeys(ctx context.Context, keys []string) error {
 // file whose name matches the layout except for the case of its letters fails
 // the listing too, because a case-insensitive filesystem lets a targeted read
 // reach it.
+//
+// The walk and every open go through one os.Root, so a storage_dir symbolic
+// link that is repointed during a listing cannot make the walk enumerate one
+// directory while the opens read another.
 func (s *localStorage) listKeys(
 	ctx context.Context, prefix string,
 ) ([]objectInfo, error) {
-	objectsPath := filepath.Join(s.dir, localObjectsDir)
-	objectsInfo, err := os.Lstat(objectsPath)
+	root, err := s.root()
+	if err != nil {
+		if errors.Is(err, fs.ErrNotExist) {
+			return nil, nil
+		}
+		return nil, fmt.Errorf("airplan: list objects %q: %w", prefix, err)
+	}
+	defer func() { _ = root.Close() }()
+
+	objectsInfo, err := root.Lstat(localObjectsDir)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
@@ -743,21 +755,19 @@ func (s *localStorage) listKeys(
 	if !objectsInfo.IsDir() {
 		return nil, fmt.Errorf(
 			"airplan: list objects %q: %q is not a directory",
-			prefix, objectsPath,
+			prefix, s.objectFilePath(localObjectsDir),
 		)
 	}
-	root, err := s.root()
-	if err != nil {
-		return nil, fmt.Errorf("airplan: list objects %q: %w", prefix, err)
-	}
-	defer func() { _ = root.Close() }()
 
 	var out []objectInfo
-	walkErr := filepath.WalkDir(objectsPath, func(
-		path string, entry fs.DirEntry, err error,
+	walkErr := fs.WalkDir(root.FS(), localObjectsDir, func(
+		name string, entry fs.DirEntry, err error,
 	) error {
+		// name is slash-separated and relative to the storage directory;
+		// path is the absolute form that error messages name.
+		path := s.objectFilePath(name)
 		if err != nil {
-			if errors.Is(err, fs.ErrNotExist) && path != objectsPath {
+			if errors.Is(err, fs.ErrNotExist) && name != localObjectsDir {
 				return nil
 			}
 			return err
@@ -770,11 +780,9 @@ func (s *localStorage) listKeys(
 				"%q is not a regular file or directory", path,
 			)
 		}
-		relative, err := filepath.Rel(objectsPath, path)
-		if err != nil {
-			return err
-		}
-		relative = filepath.ToSlash(relative)
+		relative := strings.TrimPrefix(
+			strings.TrimPrefix(name, localObjectsDir), "/",
+		)
 		if isObjectLayoutCaseVariant(relative, entry.IsDir()) {
 			return fmt.Errorf(
 				"%q differs only in case from the object layout, which "+
