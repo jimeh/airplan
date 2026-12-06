@@ -31,8 +31,11 @@ exposes:
 
 - the authenticated REST API under `/api/v1`;
 - authenticated MCP Streamable HTTP at `/mcp`;
-- unauthenticated liveness at `/healthz`; and
-- the authoritative OpenAPI 3.0.3 schema at `/openapi.yaml`.
+- unauthenticated liveness at `/healthz`;
+- the authoritative OpenAPI 3.0.3 schema at `/openapi.yaml`; and
+- optional unauthenticated RFC 9728 OAuth protected-resource metadata at
+  `/.well-known/oauth-protected-resource` (and
+  `/.well-known/oauth-protected-resource<resource-path>` when configured).
 
 With a `local` profile, `serve` additionally serves the stored objects for
 anonymous `GET` and `HEAD` requests, with no bearer token. Each object is
@@ -42,20 +45,24 @@ official image, set `AIRPLAN_STORAGE_DIR` to a location inside the state volume
 such as `/var/lib/airplan/storage`. Point the reverse proxy that serves your
 `public_base_url` at the server and forward the full request path unchanged;
 a proxy that strips the base path breaks every link. Paths that start with
-`api`, `healthz`, `mcp`, or `openapi.yaml` stay fixed routes, so every
+`.well-known`, `api`, `healthz`, `mcp`, or `openapi.yaml` stay fixed routes, so every
 operation on a `local` profile rejects a `key_prefix` or `public_base_url`
 path whose first segment is one of them. A `key_prefix` of `api` is fine
 beneath a base path such as `/plans`.
 
-Uploaded pages then share an origin with `/api` and `/mcp`. Both authenticate
-only with the bearer token, which a browser never attaches on its own, and
-hosted MCP rejects a request whose `Origin` header is not allowlisted, so never
-add the `public_base_url` origin to `--allowed-origin`. To serve the API from a
-separate hostname, have the public hostname answer `/api`, `/api/*`, `/mcp`,
-`/mcp/*`, and `/openapi.yaml` with a 404 and forward everything else, and have
-a second hostname forward only those routes plus `/healthz` to the same server.
-Set client `api_url` values to the second hostname. The README has a Caddyfile
-for both layouts.
+Uploaded pages then share an origin with `/api` and `/mcp`. In default `bearer`
+mode both authenticate only with the bearer token, which a browser never
+attaches on its own, and hosted MCP rejects a request whose `Origin` header is
+not allowlisted, so never add the `public_base_url` origin to `--allowed-origin`.
+(When using `--auth-mode=header` behind a browser-cookie or session gateway,
+serve uploaded objects from a separate hostname or sandboxed origin so
+script-bearing pages cannot act same-origin against `/api` or `/mcp`.) To serve
+the API from a separate hostname, have the public hostname answer
+`/.well-known`, `/.well-known/*`, `/api`, `/api/*`, `/mcp`, `/mcp/*`, and
+`/openapi.yaml` with a 404 and forward everything else, and have a second
+hostname forward only those routes plus `/healthz` to the same server. Set client
+`api_url` values to the second hostname. The README has a Caddyfile for both
+layouts.
 
 Terminate TLS at a trusted reverse proxy. HTTPS is required for non-loopback
 client URLs, and a non-loopback listen address requires
@@ -91,11 +98,104 @@ Clients negotiate document-bundle and revision-route support through
 `/api/v1/capabilities` before streaming an upload. They do not replay a
 partially sent body after probing an unsupported route.
 
+## Authentication modes and proxy trust
+
+By default (`--auth-mode=bearer`), `airplan serve` authenticates `/api/v1/*` and
+`/mcp` with one static bearer token.
+
+When deployed behind an authenticating reverse proxy (such as an ingress forward-auth
+gateway that validates OAuth bearer tokens, session cookies, or HTTP Basic
+credentials and injects an identity header), you can switch `serve` to header
+authentication:
+
+```sh
+airplan --profile storage serve \
+  --auth-mode=header \
+  --trust-proxy-auth \
+  --auth-user-header=Remote-User
+```
+
+Because header authentication trusts the incoming request header directly:
+
+- `--auth-mode=header` requires explicit `--trust-proxy-auth` acknowledgement
+  (`AIRPLAN_SERVER_TRUST_PROXY_AUTH=true`). `--trust-proxy-auth` is rejected in
+  `bearer` mode.
+- `--auth-user-header` (`AIRPLAN_SERVER_AUTH_USER_HEADER`) defaults to
+  `Remote-User` and must be a valid HTTP header field name (RFC 9110 token). It
+  is rejected if explicitly set in `bearer` mode.
+- `--token-file`, `AIRPLAN_SERVER_TOKEN_FILE`, and `AIRPLAN_SERVER_TOKEN` are
+  rejected when `--auth-mode=header` is selected.
+- The server rejects missing, duplicate, empty, whitespace-containing,
+  invalid-UTF-8, or Unicode control-character identity header values with
+  `401 Unauthorized` before reading request bodies, never logs header values,
+  and sets `Cache-Control: no-store` on all header-authenticated responses.
+- For REST endpoints in `header` mode, unsafe methods enforce a same-origin
+  browser check (`Sec-Fetch-Site` and `Origin` vs `Host`) before reading request
+  bodies and reject cross-origin writes with `403 Forbidden`.
+- **Reverse-proxy requirement**: ensure your reverse proxy strips any
+  client-supplied copies of the configured identity header on every forwarded
+  request, blocks direct network access to the `airplan serve` listener from
+  untrusted clients, and serves uploaded pages from a separate origin when
+  using browser sessions. When using browser MCP connectors or RFC 9728
+  discovery, also allow unauthenticated `OPTIONS` preflight requests on `/mcp`
+  and `/mcp/` to reach Airplan's Origin check, and either forward
+  unauthenticated `/mcp` requests (with the identity header stripped) so
+  Airplan emits `401` with `WWW-Authenticate` and allowlisted CORS headers or
+  return that configured challenge and applicable CORS headers from the gateway
+  itself (never a login redirect on `/mcp`).
+
 ## Connect MCP clients
 
-Remote MCP clients connect to `https://airplan.example.com/mcp` and send
-`Authorization: Bearer <token>`. Clients that cannot attach a custom
-Authorization header are not supported.
+Remote MCP clients connect to `https://airplan.example.com/mcp`. In default
+`bearer` mode they send `Authorization: Bearer <token>`.
+
+### Hosted MCP OAuth discovery (RFC 9728)
+
+To let hosted or browser MCP connectors discover an external OAuth authorization
+server (for example when paired with `--auth-mode=header` behind a proxy that
+validates OAuth bearer tokens), configure:
+
+- `--mcp-resource-url` (`AIRPLAN_SERVER_MCP_RESOURCE_URL`): canonical HTTPS URL
+  of the MCP endpoint (or `http://` for loopback testing), without userinfo,
+  query, or fragment.
+- `--mcp-auth-server-url` (`AIRPLAN_SERVER_MCP_AUTH_SERVER_URL`): one or more
+  authorization server URLs using the same URL rules.
+- `--mcp-oauth-scopes` (`AIRPLAN_SERVER_MCP_OAUTH_SCOPES`): optional list of
+  non-empty RFC 6749 `scope-token` strings (printable ASCII excluding `"`, `\`,
+  whitespace, and control characters).
+
+Both `--mcp-resource-url` and at least one `--mcp-auth-server-url` must be set
+together. When configured:
+
+- `serve` mounts an unauthenticated JSON metadata endpoint at
+  `/.well-known/oauth-protected-resource` and, when the resource URL has a
+  non-root path (normalized without trailing slashes, such as `/mcp`), also at
+  `/.well-known/oauth-protected-resource/mcp`. It answers `GET`, `HEAD` (empty
+  body), and `OPTIONS` (`204`), rejects other methods with `405`
+  (`Allow: GET, HEAD, OPTIONS`), and emits `Cache-Control: no-store` and
+  `Access-Control-Allow-Origin: *`.
+- Unauthenticated `/mcp` requests return `401 Unauthorized` with
+  `WWW-Authenticate: Bearer resource_metadata="<metadataURL>"`, while
+  `/api/v1/*` keeps plain `WWW-Authenticate: Bearer`.
+
+### MCP CORS and Origin policy
+
+Hosted MCP enforces `--allowed-origin` (`AIRPLAN_SERVER_ALLOWED_ORIGINS`) and
+CORS headers **before** authentication on `/mcp` and `/mcp/` so browser clients
+can complete unauthenticated `OPTIONS` preflight requests and inspect
+`WWW-Authenticate` on `401` responses:
+
+- Requests with duplicate `Origin` headers or an `Origin` not on the allowlist
+  are rejected with `403 Forbidden` and `Vary: Origin`, without reflecting the
+  origin or emitting `*`.
+- Allowlisted `Origin` requests receive `Access-Control-Allow-Origin: <origin>`,
+  `Vary: Origin`, and `Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate`
+  on both `401` and authenticated responses; `/mcp` never emits
+  `Access-Control-Allow-Origin: *`.
+- `OPTIONS` preflight requests (with an absent or allowlisted `Origin`) return
+  `204 No Content` before authentication with `Access-Control-Allow-Methods`,
+  `Access-Control-Allow-Headers`, `Access-Control-Max-Age: 86400`, and
+  `Vary: Origin`.
 
 The MCP server exposes upload, revision, list, inspect, delete, sync, two-phase
 purge, and preview-first document upgrade tools. Hosted MCP accepts inline UTF-8
@@ -266,14 +366,20 @@ utility, credentials, config, token, or in-image healthcheck.
 An explicit flag wins over its environment fallback, followed by the native
 default:
 
-| Concern                | Flag                   | Environment fallback                         |
-| ---------------------- | ---------------------- | -------------------------------------------- |
-| Listen address         | `--listen`             | `AIRPLAN_SERVER_HOST`, `AIRPLAN_SERVER_PORT` |
-| Non-loopback consent   | `--allow-non-loopback` | `AIRPLAN_SERVER_ALLOW_NON_LOOPBACK`          |
-| Token file             | `--token-file`         | `AIRPLAN_SERVER_TOKEN_FILE`                  |
-| Hosted MCP origins     | `--allowed-origin`     | `AIRPLAN_SERVER_ALLOWED_ORIGINS`             |
-| Upload spool directory | `--temp-dir`           | `AIRPLAN_SERVER_TEMP_DIR`                    |
-| Log level              | `--log-level`          | `AIRPLAN_SERVER_LOG_LEVEL`                   |
+| Concern                | Flag                    | Environment fallback                         |
+| ---------------------- | ----------------------- | -------------------------------------------- |
+| Listen address         | `--listen`              | `AIRPLAN_SERVER_HOST`, `AIRPLAN_SERVER_PORT` |
+| Non-loopback consent   | `--allow-non-loopback`  | `AIRPLAN_SERVER_ALLOW_NON_LOOPBACK`          |
+| Authentication mode    | `--auth-mode`           | `AIRPLAN_SERVER_AUTH_MODE`                   |
+| Proxy auth consent     | `--trust-proxy-auth`    | `AIRPLAN_SERVER_TRUST_PROXY_AUTH`            |
+| Auth user header       | `--auth-user-header`    | `AIRPLAN_SERVER_AUTH_USER_HEADER`            |
+| Token file             | `--token-file`          | `AIRPLAN_SERVER_TOKEN_FILE`                  |
+| Hosted MCP origins     | `--allowed-origin`      | `AIRPLAN_SERVER_ALLOWED_ORIGINS`             |
+| MCP resource URL       | `--mcp-resource-url`    | `AIRPLAN_SERVER_MCP_RESOURCE_URL`            |
+| MCP auth server URLs   | `--mcp-auth-server-url` | `AIRPLAN_SERVER_MCP_AUTH_SERVER_URL`         |
+| MCP OAuth scopes       | `--mcp-oauth-scopes`    | `AIRPLAN_SERVER_MCP_OAUTH_SCOPES`            |
+| Upload spool directory | `--temp-dir`            | `AIRPLAN_SERVER_TEMP_DIR`                    |
+| Log level              | `--log-level`           | `AIRPLAN_SERVER_LOG_LEVEL`                   |
 
 `AIRPLAN_SERVER_TOKEN` is the alternative token-value source. Do not set it
 together with a resolved token file. The origins environment value is a

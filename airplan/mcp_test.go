@@ -728,20 +728,185 @@ func TestMCPHTTPOriginGuard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(
-		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
-	))
-	request.Header.Set("Origin", originSentinel)
-	recorder := httptest.NewRecorder()
-	handler.ServeHTTP(recorder, request)
-	if recorder.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want 403", recorder.Code)
+
+	t.Run("disallowed origin POST", func(t *testing.T) {
+		logs.Reset()
+		request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`,
+		))
+		request.Header.Set("Origin", originSentinel)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", recorder.Code)
+		}
+		if got := recorder.Header().Get("Vary"); got != "Origin" {
+			t.Fatalf("Vary = %q, want Origin", got)
+		}
+		if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("Access-Control-Allow-Origin = %q, want empty", got)
+		}
+		if !strings.Contains(logs.String(), "reason=origin_not_allowed") {
+			t.Fatalf("origin rejection was not logged: %s", logs.String())
+		}
+		if strings.Contains(logs.String(), originSentinel) {
+			t.Fatalf("origin value leaked: %s", logs.String())
+		}
+	})
+
+	t.Run("disallowed origin OPTIONS", func(t *testing.T) {
+		logs.Reset()
+		request := httptest.NewRequest(http.MethodOptions, "/mcp", nil)
+		request.Header.Set("Origin", originSentinel)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", recorder.Code)
+		}
+		if got := recorder.Header().Get("Vary"); got != "Origin" {
+			t.Fatalf("Vary = %q, want Origin", got)
+		}
+		if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("Access-Control-Allow-Origin = %q, want empty", got)
+		}
+	})
+
+	t.Run("duplicate origin", func(t *testing.T) {
+		logs.Reset()
+		request := httptest.NewRequest(http.MethodOptions, "/mcp", nil)
+		request.Header.Add("Origin", "https://agent.example")
+		request.Header.Add("Origin", originSentinel)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusForbidden {
+			t.Fatalf("status = %d, want 403", recorder.Code)
+		}
+		if got := recorder.Header().Get("Vary"); got != "Origin" {
+			t.Fatalf("Vary = %q, want Origin", got)
+		}
+		if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("Access-Control-Allow-Origin = %q, want empty", got)
+		}
+		if !strings.Contains(logs.String(), "reason=origin_duplicate") {
+			t.Fatalf("duplicate origin was not logged: %s", logs.String())
+		}
+		if strings.Contains(logs.String(), originSentinel) {
+			t.Fatalf("origin value leaked: %s", logs.String())
+		}
+	})
+
+	t.Run("allowlisted origin OPTIONS preflight", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodOptions, "/mcp", nil)
+		request.Header.Set("Origin", "https://agent.example")
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204", recorder.Code)
+		}
+		assertMCPAllowlistedCORSHeaders(t, recorder.Header(), "https://agent.example", true)
+	})
+
+	t.Run("absent origin OPTIONS preflight", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodOptions, "/mcp", nil)
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusNoContent {
+			t.Fatalf("status = %d, want 204", recorder.Code)
+		}
+		if got := recorder.Header().Get("Access-Control-Allow-Origin"); got != "" {
+			t.Fatalf("Access-Control-Allow-Origin = %q, want empty", got)
+		}
+		assertMCPPreflightHeaders(t, recorder.Header())
+	})
+
+	t.Run("allowlisted origin POST", func(t *testing.T) {
+		request := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader(
+			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"test","version":"1.0"}}}`,
+		))
+		request.Header.Set("Origin", "https://agent.example")
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("Accept", "application/json, text/event-stream")
+		recorder := httptest.NewRecorder()
+		handler.ServeHTTP(recorder, request)
+		if recorder.Code != http.StatusOK {
+			t.Fatalf("status = %d (%s), want 200", recorder.Code, recorder.Body.String())
+		}
+		assertMCPAllowlistedCORSHeaders(t, recorder.Header(), "https://agent.example", false)
+	})
+
+	t.Run("middleware parity", func(t *testing.T) {
+		mw, err := NewMCPCORSMiddleware([]string{"https://agent.example"}, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		downstream := false
+		wrapped := mw(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			downstream = true
+			w.WriteHeader(http.StatusUnauthorized)
+		}))
+
+		// Allowlisted OPTIONS short-circuits before downstream.
+		req := httptest.NewRequest(http.MethodOptions, "/mcp", nil)
+		req.Header.Set("Origin", "https://agent.example")
+		rec := httptest.NewRecorder()
+		wrapped.ServeHTTP(rec, req)
+		if rec.Code != http.StatusNoContent || downstream {
+			t.Fatalf("OPTIONS status=%d downstream=%t", rec.Code, downstream)
+		}
+		assertMCPAllowlistedCORSHeaders(t, rec.Header(), "https://agent.example", true)
+
+		// Allowlisted POST forwards to downstream and keeps CORS headers on 401.
+		req = httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		req.Header.Set("Origin", "https://agent.example")
+		rec = httptest.NewRecorder()
+		wrapped.ServeHTTP(rec, req)
+		if rec.Code != http.StatusUnauthorized || !downstream {
+			t.Fatalf("POST status=%d downstream=%t", rec.Code, downstream)
+		}
+		assertMCPAllowlistedCORSHeaders(t, rec.Header(), "https://agent.example", false)
+	})
+
+	if _, err := NewMCPCORSMiddleware([]string{"https://agent.example/path"}, nil); err == nil {
+		t.Fatal("NewMCPCORSMiddleware accepted origin with path")
 	}
-	if !strings.Contains(logs.String(), "reason=origin_not_allowed") {
-		t.Fatalf("origin rejection was not logged: %s", logs.String())
+}
+
+func assertMCPAllowlistedCORSHeaders(
+	t *testing.T, header http.Header, wantOrigin string, preflight bool,
+) {
+	t.Helper()
+	if got := header.Get("Access-Control-Allow-Origin"); got != wantOrigin {
+		t.Fatalf("Access-Control-Allow-Origin = %q, want %q", got, wantOrigin)
 	}
-	if strings.Contains(logs.String(), originSentinel) {
-		t.Fatalf("origin value leaked: %s", logs.String())
+	if got := header.Get("Access-Control-Allow-Origin"); got == "*" {
+		t.Fatal("Access-Control-Allow-Origin must never be *")
+	}
+	if got := header.Values("Vary"); len(got) != 1 || got[0] != "Origin" {
+		t.Fatalf("Vary = %#v, want [Origin]", got)
+	}
+	wantExpose := "Mcp-Session-Id, WWW-Authenticate"
+	if got := header.Get("Access-Control-Expose-Headers"); got != wantExpose {
+		t.Fatalf("Access-Control-Expose-Headers = %q, want %q", got, wantExpose)
+	}
+	if preflight {
+		assertMCPPreflightHeaders(t, header)
+	}
+}
+
+func assertMCPPreflightHeaders(t *testing.T, header http.Header) {
+	t.Helper()
+	if got := header.Values("Vary"); len(got) != 1 || got[0] != "Origin" {
+		t.Fatalf("Vary = %#v, want [Origin]", got)
+	}
+	if got := header.Get("Access-Control-Allow-Methods"); got != "GET, POST, DELETE, OPTIONS" {
+		t.Fatalf("Access-Control-Allow-Methods = %q", got)
+	}
+	wantHeaders := "Accept, Authorization, Content-Type, Last-Event-ID, Mcp-Protocol-Version, Mcp-Session-Id"
+	if got := header.Get("Access-Control-Allow-Headers"); got != wantHeaders {
+		t.Fatalf("Access-Control-Allow-Headers = %q, want %q", got, wantHeaders)
+	}
+	if got := header.Get("Access-Control-Max-Age"); got != "86400" {
+		t.Fatalf("Access-Control-Max-Age = %q, want 86400", got)
 	}
 }
 

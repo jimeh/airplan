@@ -12,6 +12,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"reflect"
 
 	"github.com/getkin/kin-openapi/openapi3filter"
 	contract "github.com/jimeh/airplan/api"
@@ -35,6 +36,7 @@ const (
 // conservative defaults; callers cannot disable a server hard limit.
 type Options struct {
 	Token                      string
+	Auth                       Authenticator
 	Logger                     *slog.Logger
 	TempDir                    string
 	OpenAPI                    []byte
@@ -57,7 +59,7 @@ type Options struct {
 // shared Airplan operation service.
 type Server struct {
 	operations Operations
-	auth       *BearerAuth
+	auth       Authenticator
 	options    Options
 	openAPI    []byte
 }
@@ -69,12 +71,24 @@ func NewServer(operations Operations, options Options) (*Server, error) {
 	if operations == nil {
 		return nil, errors.New("airplan HTTP API operations are nil")
 	}
-	auth, err := NewBearerAuth(options.Token)
-	if err != nil {
-		return nil, err
+	if options.Auth != nil {
+		if isNilAuthenticator(options.Auth) {
+			return nil, errors.New("airplan HTTP API authenticator is nil")
+		}
+		if options.Token != "" {
+			return nil, errors.New("airplan HTTP API must configure either Token or Auth, not both")
+		}
+	}
+	auth := options.Auth
+	if auth == nil {
+		var err error
+		auth, err = NewBearerAuth(options.Token)
+		if err != nil {
+			return nil, err
+		}
 	}
 	applyOptionDefaults(&options)
-	if err = validateOptions(options); err != nil {
+	if err := validateOptions(options); err != nil {
 		return nil, err
 	}
 	if options.TempDir != "" {
@@ -105,6 +119,20 @@ func NewHandler(operations Operations, options Options) (http.Handler, error) {
 		return nil, err
 	}
 	return server.Handler()
+}
+
+func isNilAuthenticator(auth Authenticator) bool {
+	if auth == nil {
+		return true
+	}
+	v := reflect.ValueOf(auth)
+	switch v.Kind() {
+	case reflect.Pointer, reflect.Interface, reflect.Func,
+		reflect.Map, reflect.Slice, reflect.Chan:
+		return v.IsNil()
+	default:
+		return false
+	}
 }
 
 // Handler registers the generated strict server and schema request validator,
