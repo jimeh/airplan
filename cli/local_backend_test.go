@@ -119,8 +119,11 @@ func TestLocalBackendCommandsAreScopedToTheStorageDirectory(t *testing.T) {
 
 func TestLocalBackendReportsNoCredentials(t *testing.T) {
 	isolateEnv(t)
+	// A real temporary directory is absolute in the platform's own form, so
+	// the resolved value the command prints is the same string on Windows.
+	storage := filepath.Join(t.TempDir(), "plans")
 	t.Setenv("AIRPLAN_BACKEND", "local")
-	t.Setenv("AIRPLAN_STORAGE_DIR", "/plans")
+	t.Setenv("AIRPLAN_STORAGE_DIR", storage)
 	t.Setenv("AIRPLAN_PUBLIC_BASE_URL", "https://plans.example.com")
 
 	stdout, _, err := executeCommand(t, "", "", "config", "show")
@@ -131,8 +134,8 @@ func TestLocalBackendReportsNoCredentials(t *testing.T) {
 	// storage_dir, not read as an unset field.
 	for _, want := range [][]string{
 		{"backend", "local", "AIRPLAN_BACKEND"},
-		{"bucket", "/plans", "AIRPLAN_STORAGE_DIR"},
-		{"storage_dir", "/plans", "AIRPLAN_STORAGE_DIR"},
+		{"bucket", storage, "AIRPLAN_STORAGE_DIR"},
+		{"storage_dir", storage, "AIRPLAN_STORAGE_DIR"},
 	} {
 		row := regexp.MustCompile(`(?m)^` + want[0] + `\s+.*$`).FindString(stdout)
 		for _, column := range want[1:] {

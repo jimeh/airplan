@@ -394,6 +394,13 @@ func TestHTTPAPIManifestListScopesSharedManifest(t *testing.T) {
 		result.Records[1].Title != "e" {
 		t.Fatalf("records = %+v", result.Records)
 	}
+	// Only a local server's bucket is a server path; an S3 server reports its
+	// bucket name as it is.
+	for _, record := range result.Records {
+		if record.Bucket != "plans" {
+			t.Fatalf("S3 record bucket = %q, want plans", record.Bucket)
+		}
+	}
 }
 
 // TestHTTPAPIManifestListOrdersByRecordTime covers the REST manifest endpoint,

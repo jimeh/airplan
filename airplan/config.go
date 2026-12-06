@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -804,13 +805,89 @@ func (c *Config) validateStorage() error {
 // rather than optional: an S3 profile without it can still assemble a URL
 // from its endpoint and bucket, but a storage directory has nothing to build
 // a link from, so every upload would print an unusable URL.
+//
+// airplan serve answers each object at exactly the path its printed URL
+// names, so the path the URLs share must be one serve can answer (SPEC.md
+// §7): it must spell each segment one way, and must not begin beneath a
+// fixed route.
 func (c *Config) validateLocal() error {
 	if err := c.validateRequiredFields(
 		[]string{"storage_dir", "public_base_url"},
 	); err != nil {
 		return err
 	}
-	return c.validateStorage()
+	if err := c.validateStorage(); err != nil {
+		return err
+	}
+	return c.validateServedPrefix()
+}
+
+// validateServedPrefix checks the path every local object URL begins with:
+// the public_base_url path followed by key_prefix. The base path must not
+// have an empty, "." or ".." segment, because serve refuses every request path
+// that has one. The first segment of the combined prefix must not be a
+// reserved route, because serve answers those paths as fixed routes. An empty
+// combined prefix cannot collide: the first segment of every uploaded key is
+// the 26-character random upload directory.
+func (c *Config) validateServedPrefix() error {
+	basePath := localServedBasePath(c.PublicBaseURL)
+	if basePath != "" {
+		for _, segment := range strings.Split(basePath[1:], "/") {
+			if segment == "" || segment == "." || segment == ".." {
+				return fmt.Errorf(
+					"airplan: invalid public_base_url %q: the local backend "+
+						"cannot serve beneath a path with empty, dot, or "+
+						"dot-dot segments",
+					c.PublicBaseURL,
+				)
+			}
+		}
+		first, _, _ := strings.Cut(basePath[1:], "/")
+		if IsReservedServeSegment(first) {
+			return fmt.Errorf(
+				"airplan: public_base_url %q path starts with the reserved "+
+					"route segment %q, which airplan serve cannot serve "+
+					"objects from; choose a different first segment",
+				c.PublicBaseURL, first,
+			)
+		}
+		return nil
+	}
+	first, _, _ := strings.Cut(strings.Trim(c.KeyPrefix, "/"), "/")
+	if IsReservedServeSegment(first) {
+		return fmt.Errorf(
+			"airplan: key_prefix %q starts with the reserved route segment "+
+				"%q, which airplan serve cannot serve objects from; "+
+				"choose a different first segment",
+			c.KeyPrefix, first,
+		)
+	}
+	return nil
+}
+
+// reservedServeSegments are the first path segments that carry airplan
+// serve's fixed routes: the REST API and its health and schema endpoints, and
+// hosted MCP.
+var reservedServeSegments = []string{"api", "healthz", "mcp", "openapi.yaml"}
+
+// IsReservedServeSegment reports whether segment is the first path segment of
+// one of airplan serve's fixed routes (SPEC.md §11). A local server never
+// serves a stored object beneath one of them.
+func IsReservedServeSegment(segment string) bool {
+	return segment != "" && slices.Contains(reservedServeSegments, segment)
+}
+
+// localServedBasePath returns the decoded path of a local backend's
+// public_base_url without trailing slashes, which is how URL assembly joins
+// it to a key. Every local object URL begins with it, and airplan serve
+// strips it from a request path to find the key. It is "" when the URL has no
+// path or cannot be parsed; otherwise it begins with "/".
+func localServedBasePath(publicBaseURL string) string {
+	u, err := url.Parse(publicBaseURL)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimRight(u.Path, "/")
 }
 
 func (c *Config) validateAirplan() error {
@@ -1226,7 +1303,7 @@ func connectionSettingsComplete(cfg *Config) bool {
 	case BackendS3:
 		return cfg.Endpoint != "" && cfg.Bucket != ""
 	case BackendLocal:
-		return cfg.StorageDir != ""
+		return cfg.StorageDir != "" && cfg.PublicBaseURL != ""
 	case BackendAirplan:
 		return cfg.APIURL != "" && cfg.APIToken != ""
 	default:

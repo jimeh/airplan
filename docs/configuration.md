@@ -88,7 +88,11 @@ created on first write. A relative path is relative to the working directory,
 and a leading `~/` names the home directory. `public_base_url` is required
 because a storage directory gives Airplan nothing to build a link from. S3
 connection settings and API settings are inactive for a `local` profile, and
-`storage_dir` is inactive for the other backends.
+`storage_dir` is inactive for the other backends. Because `airplan serve`
+serves each file at exactly the path its URL names, a `local` profile rejects
+a `public_base_url` path with empty, `.`, or `..` segments, and rejects a
+served prefix (the `public_base_url` path followed by `key_prefix`) whose first
+segment is `api`, `healthz`, `mcp`, or `openapi.yaml`.
 
 Hosted rendering uses the server's theme configuration. Client-side
 `light_theme`, `dark_theme`, `theme`, `available_themes`, and custom `themes`
@@ -147,7 +151,7 @@ credentials file.
 | `AIRPLAN_SERVER_ALLOWED_ORIGINS`    | Set comma-separated hosted MCP origins        |
 | `AIRPLAN_SERVER_TEMP_DIR`           | Set the upload spool directory                |
 | `AIRPLAN_SERVER_LOG_LEVEL`          | Set `serve` logging from `error` to `trace`   |
-| `AIRPLAN_MANIFEST`                  | Select a local S3 or service manifest         |
+| `AIRPLAN_MANIFEST`                  | Select a direct-storage or service manifest   |
 | `AIRPLAN_ENDPOINT`                  | Set the S3-compatible API endpoint            |
 | `AIRPLAN_BUCKET`                    | Set the destination bucket                    |
 | `AIRPLAN_STORAGE_DIR`               | Set the `local` backend storage directory     |

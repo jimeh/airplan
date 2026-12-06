@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -25,10 +26,24 @@ const serveObjectsToken = "01234567890123456789012345678901"
 func newLocalServeServer(t *testing.T) (*httptest.Server, *serveLogBuffer, string) {
 	t.Helper()
 
+	server, logs, result := newLocalServeServerWith(
+		t, "https://plans.example.com", "",
+	)
+	return server, logs, result.Key
+}
+
+// newLocalServeServerWith is newLocalServeServer for a chosen public_base_url
+// and key_prefix. It returns the upload result, whose URL is the printed one.
+func newLocalServeServerWith(
+	t *testing.T, publicBaseURL, keyPrefix string,
+) (*httptest.Server, *serveLogBuffer, *airplan.Result) {
+	t.Helper()
+
 	client, err := airplan.New(context.Background(), &airplan.Config{
 		Backend:       airplan.BackendLocal,
 		StorageDir:    filepath.Join(t.TempDir(), "storage"),
-		PublicBaseURL: "https://plans.example.com",
+		PublicBaseURL: publicBaseURL,
+		KeyPrefix:     keyPrefix,
 		Repository:    "none",
 		ManifestPath:  filepath.Join(t.TempDir(), "manifest.jsonl"),
 	})
@@ -71,7 +86,7 @@ func newLocalServeServer(t *testing.T) (*httptest.Server, *serveLogBuffer, strin
 		rest, mcpHandler, auth, logger, objectHandler,
 	))
 	t.Cleanup(server.Close)
-	return server, &logs, result.Key
+	return server, &logs, result
 }
 
 // serveRequest sends one GET and returns the response without following
@@ -192,32 +207,63 @@ func TestServeLocalProfileDoesNotRedirectReservedRouteTraversal(
 	}
 }
 
-func TestValidateServedKeyPrefix(t *testing.T) {
-	for _, test := range []struct {
-		backend airplan.Backend
-		prefix  string
-		wantErr string
-	}{
-		{backend: airplan.BackendLocal, prefix: "", wantErr: ""},
-		{backend: airplan.BackendLocal, prefix: "team", wantErr: ""},
-		{backend: airplan.BackendLocal, prefix: "/team/plans/", wantErr: ""},
-		{backend: airplan.BackendLocal, prefix: "apix", wantErr: ""},
-		{backend: airplan.BackendLocal, prefix: "api/uploads", wantErr: `reserved route segment "api"`},
-		{backend: airplan.BackendLocal, prefix: "/mcp", wantErr: `reserved route segment "mcp"`},
-		{backend: airplan.BackendLocal, prefix: "healthz", wantErr: `reserved route segment "healthz"`},
-		{backend: airplan.BackendLocal, prefix: "openapi.yaml", wantErr: `reserved route segment "openapi.yaml"`},
-		{backend: airplan.BackendS3, prefix: "api", wantErr: ""},
+// A printed URL beneath a public_base_url path resolves through serve exactly
+// as printed. The base path's first segment decides the route, so a
+// key_prefix that is a reserved name is served beneath it, while reserved
+// routes at the root keep working.
+func TestServeLocalProfileServesPrintedURLsBeneathABasePath(t *testing.T) {
+	server, _, uploaded := newLocalServeServerWith(
+		t, "https://plans.example.com/team%20plans/", "api",
+	)
+	printed, err := url.Parse(uploaded.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	response := serveRequest(t, server, printed.EscapedPath())
+	body, _ := io.ReadAll(response.Body)
+	if response.StatusCode != http.StatusOK || !strings.Contains(string(body), "<!doctype html>") {
+		t.Fatalf("GET printed URL %q = %d %q", uploaded.URL, response.StatusCode, body)
+	}
+	if got := serveRequest(t, server, "/healthz").StatusCode; got != http.StatusOK {
+		t.Errorf("GET /healthz = %d, want 200", got)
+	}
+
+	withoutPrefix := strings.TrimPrefix(uploaded.Key, "api/")
+	for _, target := range []string{
+		"/" + withoutPrefix,
+		"/team%20plansx/" + uploaded.Key,
+		"/team%20plans/../team%20plans/" + uploaded.Key,
+		"/team%20plans//" + uploaded.Key,
+		"/team%20plans/./" + uploaded.Key,
 	} {
-		err := validateServedKeyPrefix(&airplan.Config{
-			Backend: test.backend, KeyPrefix: test.prefix,
-		})
-		switch {
-		case test.wantErr == "" && err != nil:
-			t.Errorf("prefix %q with %s = %v, want no error", test.prefix, test.backend, err)
-		case test.wantErr != "" && (err == nil || !strings.Contains(err.Error(), test.wantErr)):
-			t.Errorf("prefix %q with %s = %v, want it to contain %q",
-				test.prefix, test.backend, err, test.wantErr)
+		response := serveRequest(t, server, target)
+		if response.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %q = %d, want 404", target, response.StatusCode)
 		}
+		if location := response.Header.Get("Location"); location != "" {
+			t.Errorf("GET %q redirected to %q", target, location)
+		}
+	}
+	// The key alone, outside the base path, names a fixed route here and is
+	// never the object.
+	if response := serveRequest(t, server, "/"+uploaded.Key); response.StatusCode == http.StatusOK {
+		t.Errorf("GET the key outside the base path = 200, want no object")
+	}
+}
+
+// serve refuses a local profile whose uploads it could not serve before it
+// listens, through the same validation every local operation uses.
+func TestServeRefusesReservedLocalPrefix(t *testing.T) {
+	isolateEnv(t)
+	t.Setenv("AIRPLAN_SERVER_TOKEN", serveObjectsToken)
+	t.Setenv("AIRPLAN_BACKEND", "local")
+	t.Setenv("AIRPLAN_STORAGE_DIR", filepath.Join(t.TempDir(), "storage"))
+	t.Setenv("AIRPLAN_PUBLIC_BASE_URL", "https://plans.example.com")
+	t.Setenv("AIRPLAN_KEY_PREFIX", "mcp/plans")
+
+	_, _, err := executeCommand(t, "", "", "serve", "--listen", "127.0.0.1:0")
+	if err == nil || !strings.Contains(err.Error(), `reserved route segment "mcp"`) {
+		t.Fatalf("serve with a reserved key_prefix = %v, want a reserved-route error", err)
 	}
 }
 

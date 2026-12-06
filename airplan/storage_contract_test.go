@@ -202,6 +202,12 @@ func runStorageContract(t *testing.T, st *storage, backend storageContractBacken
 		if err != nil {
 			t.Fatal(err)
 		}
+		// A refused write may still have consumed the stream: S3 sends the
+		// body before it evaluates the precondition. Each attempt starts
+		// from the beginning, as a real caller's retry would.
+		if _, err := streamed.Body.Seek(0, io.SeekStart); err != nil {
+			t.Fatal(err)
+		}
 		if err := st.putStreamConditional(ctx, streamed, "not-the-current-etag"); !errors.Is(err, ErrConflict) {
 			t.Fatalf("putStreamConditional with a stale etag = %v, want ErrConflict", err)
 		}

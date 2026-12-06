@@ -1,6 +1,7 @@
 package airplan
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -2049,6 +2050,93 @@ func TestLocalBackendConfig(t *testing.T) {
 		}
 	})
 
+	t.Run("refuses a served prefix serve cannot answer", func(t *testing.T) {
+		for _, test := range []struct {
+			base, prefix, wantErr string
+		}{
+			{base: "https://plans.example.com", prefix: ""},
+			{base: "https://plans.example.com/", prefix: "team"},
+			{base: "https://plans.example.com", prefix: "/team/plans/"},
+			{base: "https://plans.example.com", prefix: "apix"},
+			// The reserved check applies to the first segment of the whole
+			// served prefix, so a key_prefix beneath a base path is free.
+			{base: "https://plans.example.com/plans", prefix: "api"},
+			{base: "https://plans.example.com/team%20plans/", prefix: "mcp"},
+			{base: "https://plans.example.com/apix", prefix: ""},
+			{
+				base: "https://plans.example.com", prefix: "api/uploads",
+				wantErr: `key_prefix "api/uploads" starts with the reserved route segment "api"`,
+			},
+			{
+				base: "https://plans.example.com/", prefix: "/mcp",
+				wantErr: `reserved route segment "mcp"`,
+			},
+			{
+				base: "https://plans.example.com", prefix: "healthz",
+				wantErr: `reserved route segment "healthz"`,
+			},
+			{
+				base: "https://plans.example.com", prefix: "openapi.yaml",
+				wantErr: `reserved route segment "openapi.yaml"`,
+			},
+			{
+				base: "https://plans.example.com/api", prefix: "",
+				wantErr: `public_base_url "https://plans.example.com/api" path starts with the reserved route segment "api"`,
+			},
+			{
+				base: "https://plans.example.com/mcp/plans/", prefix: "team",
+				wantErr: `reserved route segment "mcp"`,
+			},
+			{
+				base: "https://plans.example.com/a//b", prefix: "",
+				wantErr: "empty, dot, or dot-dot segments",
+			},
+			{
+				base: "https://plans.example.com/a/./b", prefix: "",
+				wantErr: "empty, dot, or dot-dot segments",
+			},
+			{
+				// The path is checked decoded, as serve sees it.
+				base: "https://plans.example.com/a/%2E%2E/b", prefix: "",
+				wantErr: "empty, dot, or dot-dot segments",
+			},
+		} {
+			cfg := &Config{
+				Backend: BackendLocal, StorageDir: "/plans",
+				PublicBaseURL: test.base, KeyPrefix: test.prefix,
+			}
+			err := cfg.Validate()
+			switch {
+			case test.wantErr == "" && err != nil:
+				t.Errorf("base %q prefix %q = %v, want no error",
+					test.base, test.prefix, err)
+			case test.wantErr != "" &&
+				(err == nil || !strings.Contains(err.Error(), test.wantErr)):
+				t.Errorf("base %q prefix %q = %v, want it to contain %q",
+					test.base, test.prefix, err, test.wantErr)
+			}
+		}
+
+		// An S3 profile is served by its storage provider, so neither rule
+		// applies to it.
+		s3 := &Config{
+			Endpoint: "https://s3.example.com", Bucket: "plans",
+			PublicBaseURL: "https://plans.example.com/api//x", KeyPrefix: "api",
+		}
+		if err := s3.Validate(); err != nil {
+			t.Fatalf("S3 Validate() = %v", err)
+		}
+
+		// Client construction validates, so every storage-backed operation
+		// refuses the prefix, not only serve.
+		_, err := New(context.Background(), &Config{
+			Backend: BackendLocal, StorageDir: t.TempDir(),
+			PublicBaseURL: "https://plans.example.com", KeyPrefix: "api",
+			Repository: "none",
+		})
+		assertErrorContains(t, err, `reserved route segment "api"`)
+	})
+
 	t.Run("resolves the storage directory and uses it as the bucket identity",
 		func(t *testing.T) {
 			working, err := os.Getwd()
@@ -2127,6 +2215,32 @@ bucket = "other"
 		assertEqual(t, cfg.Profile, "")
 		assertEqual(t, cfg.EffectiveBackend(), BackendLocal)
 	})
+
+	t.Run("root-level storage_dir alone does not complete resolution",
+		func(t *testing.T) {
+			// A storage directory without public_base_url cannot print a
+			// usable URL, so it must not stand in for a profile choice.
+			path := writeConfig(t, `
+backend = "local"
+storage_dir = "/plans"
+
+[profiles.other]
+backend = "s3"
+endpoint = "https://s3.example.com"
+bucket = "plans"
+
+[profiles.another]
+backend = "s3"
+endpoint = "https://s3.example.com"
+bucket = "other"
+`, 0o600)
+			_, err := LoadConfig(ConfigOptions{
+				Path: path, Getenv: envMap(nil),
+			})
+			assertErrorContains(t, err,
+				"no profile selected and root-level values are incomplete",
+				"available profiles: another, other")
+		})
 
 	t.Run("warns about the settings each backend leaves inactive",
 		func(t *testing.T) {

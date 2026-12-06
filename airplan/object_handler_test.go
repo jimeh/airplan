@@ -6,8 +6,11 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
 	"path/filepath"
 	"strconv"
+	"strings"
 	"testing"
 )
 
@@ -291,5 +294,139 @@ func TestStoredObjectHandlerRejectsRemoteClients(t *testing.T) {
 	}
 	if _, err := NewStoredObjectHandler(&Client{cfg: &Config{}}); err == nil {
 		t.Fatal("a client without a backend was accepted")
+	}
+}
+
+// An object is served at exactly the path its printed URL names, so a
+// public_base_url path is part of every object path. The base is matched
+// decoded and only at a segment boundary; a path outside it names nothing.
+func TestStoredObjectHandlerServesBeneathTheBasePath(t *testing.T) {
+	client, err := New(context.Background(), &Config{
+		Backend: BackendLocal, StorageDir: t.TempDir(),
+		// An encoded segment and a trailing slash, as an operator may write
+		// them. A key_prefix that would collide without a base path is free
+		// beneath one.
+		PublicBaseURL: "https://plans.example.com/team%20plans/",
+		KeyPrefix:     "api", Repository: "none",
+		ManifestPath: filepath.Join(t.TempDir(), "manifest.jsonl"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploaded, err := client.Upload(context.Background(), Input{
+		Reader: strings.NewReader("# Plan\n"), Name: "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Stripping the base without a segment boundary would read the lookalike
+	// path "/team plansx/<key>" as this key, so it must exist to prove the
+	// lookalike is refused rather than merely missing.
+	if err := client.st.put(context.Background(), object{
+		Key: "x/" + uploaded.Key, Body: []byte("lookalike"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := NewStoredObjectHandler(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	printed, err := url.Parse(uploaded.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(printed.EscapedPath(), "/team%20plans/api/") {
+		t.Fatalf("printed URL %q is not beneath the base path", uploaded.URL)
+	}
+	response := get(t, server, http.MethodGet, printed.EscapedPath())
+	body, _ := io.ReadAll(response.Body)
+	if response.StatusCode != http.StatusOK ||
+		!strings.Contains(string(body), "<!doctype html>") {
+		t.Fatalf("GET the printed URL = %d %q, want the page", response.StatusCode, body)
+	}
+
+	for _, target := range []string{
+		"/" + uploaded.Key,
+		"/team%20plansx/" + uploaded.Key,
+		"/team%20plans",
+		"/team%20plans/",
+		"/team%20plans/../team%20plans/" + uploaded.Key,
+		"/x/../team%20plans/" + uploaded.Key,
+		"/team%20plans//" + uploaded.Key,
+		"/team%20plans/./" + uploaded.Key,
+	} {
+		response := get(t, server, http.MethodGet, target)
+		if response.StatusCode != http.StatusNotFound {
+			t.Errorf("GET %q = %d, want 404", target, response.StatusCode)
+		}
+		if location := response.Header.Get("Location"); location != "" {
+			t.Errorf("GET %q redirected to %q", target, location)
+		}
+	}
+}
+
+// A file that is present but cannot be read as the requested object is a
+// storage failure, not an absent object: a corrupt file and a file holding
+// another key's trailer are both answered 500, and neither response names
+// the file.
+func TestStoredObjectHandlerFailsClosedOnUnreadableObjects(t *testing.T) {
+	dir := t.TempDir()
+	client, err := New(context.Background(), &Config{
+		Backend: BackendLocal, StorageDir: dir,
+		PublicBaseURL: "https://plans.example.com", Repository: "none",
+		ManifestPath: filepath.Join(t.TempDir(), "manifest.jsonl"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.StorageReady(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	const original = "abcdefghij0123456789/page.html"
+	if err := client.st.put(context.Background(), object{
+		Key: original, Body: []byte("<!doctype html>"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	objectFile := func(key string) string {
+		return filepath.Join(dir, filepath.FromSlash(localObjectPath(key)))
+	}
+	data, err := os.ReadFile(objectFile(original))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for key, body := range map[string][]byte{
+		"abcdefghij0123456789/corrupt.html": []byte("not an object file"),
+		"abcdefghij0123456789/copied.html":  data,
+	} {
+		if err := os.MkdirAll(filepath.Dir(objectFile(key)), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(objectFile(key), body, 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	handler, err := NewStoredObjectHandler(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	for _, target := range []string{
+		"/abcdefghij0123456789/corrupt.html",
+		"/abcdefghij0123456789/copied.html",
+	} {
+		response := get(t, server, http.MethodGet, target)
+		body, _ := io.ReadAll(response.Body)
+		if response.StatusCode != http.StatusInternalServerError {
+			t.Errorf("GET %q = %d, want 500", target, response.StatusCode)
+		}
+		if strings.Contains(string(body), dir) {
+			t.Errorf("GET %q named the storage directory: %q", target, body)
+		}
 	}
 }

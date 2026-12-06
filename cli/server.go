@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -100,9 +99,6 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 	if cfg.EffectiveBackend() != airplan.BackendS3 &&
 		cfg.EffectiveBackend() != airplan.BackendLocal {
 		return errors.New("airplan serve requires an s3 or local backend profile")
-	}
-	if err := validateServedKeyPrefix(cfg); err != nil {
-		return err
 	}
 	client, err := airplan.New(cmd.Context(), cfg)
 	if err != nil {
@@ -334,41 +330,14 @@ func newServeHandler(
 	return &localServeRoot{mux: mux, objects: objects}
 }
 
-// validateServedKeyPrefix refuses a key_prefix the local backend could not
-// serve. Objects are addressed by their full key, so an upload beneath a
-// prefix whose first segment is a reserved route name would live at a path
-// the server answers as a fixed route instead. An empty prefix cannot
-// collide: the first segment of every uploaded key is the 26-character
-// random upload directory.
-func validateServedKeyPrefix(cfg *airplan.Config) error {
-	if cfg.EffectiveBackend() != airplan.BackendLocal {
-		return nil
-	}
-	prefix := strings.Trim(cfg.KeyPrefix, "/")
-	first, _, _ := strings.Cut(prefix, "/")
-	if slices.Contains(serveReservedRoutes, first) {
-		return fmt.Errorf(
-			"airplan: key_prefix %q starts with the reserved route segment "+
-				"%q, which airplan serve cannot serve objects from; "+
-				"choose a different first segment",
-			cfg.KeyPrefix, first,
-		)
-	}
-	return nil
-}
-
-// serveReservedRoutes are the first path segments that carry fixed routes:
-// the REST API and its health and schema endpoints, and hosted MCP. A stored
-// object is never served beneath one of them, so a key_prefix that starts
-// with one of these is refused at startup for the local backend.
-var serveReservedRoutes = []string{"api", "healthz", "mcp", "openapi.yaml"}
-
 // reservedServeRoute reports whether path belongs to a fixed route rather than
 // a stored object. It is decided on the decoded path's first segment alone, so
 // a key that merely extends a reserved name, such as "apix", stays an object.
+// Local config validation refuses a served prefix that starts with a reserved
+// segment, using the same list (SPEC.md §7).
 func reservedServeRoute(path string) bool {
 	segment, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
-	return segment != "" && slices.Contains(serveReservedRoutes, segment)
+	return airplan.IsReservedServeSegment(segment)
 }
 
 // localServeRoot routes requests for a local profile: fixed routes go to the

@@ -18,6 +18,9 @@ import (
 // storage provider.
 type StoredObjectHandler struct {
 	client *Client
+	// basePath is the decoded path of public_base_url without trailing
+	// slashes. Every printed URL names its key beneath it.
+	basePath string
 }
 
 // NewStoredObjectHandler returns a handler that reads objects through
@@ -32,16 +35,22 @@ func NewStoredObjectHandler(client *Client) (*StoredObjectHandler, error) {
 			"airplan: stored objects can only be served from a local backend",
 		)
 	}
-	return &StoredObjectHandler{client: client}, nil
+	return &StoredObjectHandler{
+		client:   client,
+		basePath: localServedBasePath(client.cfg.PublicBaseURL),
+	}, nil
 }
 
-// ServeHTTP serves the object named by the request path.
+// ServeHTTP serves the object named by the request path. The object lives at
+// exactly the path its printed URL names, so the public_base_url path is part
+// of the request path, and a reverse proxy must forward the path unchanged.
 //
-// Every failure to name a readable object is the same 404. An empty key, a
-// missing key, and a path that merely looks like a directory are
-// indistinguishable to the client on purpose: the difference would tell a
-// probing client how the storage is laid out without helping a legitimate
-// reader, who always arrives with a key Airplan itself generated.
+// Every path that names no object is the same 404. An empty key, a missing
+// key, a path outside the base path, and a path that merely looks like a
+// directory are indistinguishable to the client on purpose: the difference
+// would tell a probing client how the storage is laid out without helping a
+// legitimate reader, who always arrives with a key Airplan itself generated.
+// An object file that is present but unreadable is a 500 (see respondError).
 func (h *StoredObjectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
@@ -51,7 +60,7 @@ func (h *StoredObjectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	body, size, contentType, err := h.client.openStoredObject(
-		r.Context(), r.URL.Path,
+		r.Context(), r.URL.Path, h.basePath,
 	)
 	if err != nil {
 		h.respondError(w, err)
@@ -76,7 +85,8 @@ func (h *StoredObjectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 }
 
 // servedObjectKey derives the object key from a decoded request path, and
-// reports whether the path can name a served object at all.
+// reports whether the path can name a served object at all. basePath is the
+// decoded public_base_url path without trailing slashes, or "".
 //
 // net/http percent-decodes the path into URL.Path exactly once, so "%2F" and
 // "%2E" have already become "/" and "." by the time it reaches this function.
@@ -86,17 +96,23 @@ func (h *StoredObjectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 // path there, but such a key is never served: every link Airplan prints has
 // plain segments, and refusing the others keeps one request path from naming
 // a key in more than one spelling.
-func servedObjectKey(path string) (string, bool) {
-	key := strings.TrimPrefix(path, "/")
-	for _, segment := range strings.Split(key, "/") {
+//
+// The whole path is checked before basePath is removed, and basePath is only
+// removed at a segment boundary: with a base of "/plans", "/plans/x" names
+// the key "x" and "/plansx/y" names nothing. A path outside basePath names no
+// object.
+func servedObjectKey(path, basePath string) (string, bool) {
+	for _, segment := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
 		if segment == "" || segment == "." || segment == ".." {
 			return "", false
 		}
 	}
-	return key, true
+	return strings.CutPrefix(path, basePath+"/")
 }
 
-// respondError maps a failed read to its response.
+// respondError maps a failed read to its response. Only an absent object is
+// a 404. Every other failure, including an object file that is corrupt or
+// whose trailer names another key, is a storage failure and a 500.
 func (h *StoredObjectHandler) respondError(w http.ResponseWriter, err error) {
 	if errors.Is(err, errObjectNotFound) {
 		respondObjectStatus(w, http.StatusNotFound, "404 page not found")
@@ -127,12 +143,12 @@ func (h *StoredObjectHandler) setObjectHeaders(
 // openStoredObject opens one stored object for serving and returns its body,
 // size, and content type from a single read.
 func (c *Client) openStoredObject(
-	ctx context.Context, path string,
+	ctx context.Context, path, basePath string,
 ) (io.ReadCloser, int64, string, error) {
 	// A path that cannot name a served object, and a key the store cannot
 	// hold, both name no object. Each is reported as not found, the same as
 	// a key that is simply absent.
-	key, served := servedObjectKey(path)
+	key, served := servedObjectKey(path, basePath)
 	if !served {
 		return nil, 0, "", errObjectNotFound
 	}

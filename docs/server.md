@@ -34,14 +34,28 @@ exposes:
 - unauthenticated liveness at `/healthz`; and
 - the authoritative OpenAPI 3.0.3 schema at `/openapi.yaml`.
 
-With a `local` profile, `serve` additionally serves the stored objects at
-`/<key>` for anonymous `GET` and `HEAD` requests, with no bearer token. In
-the official image, set `AIRPLAN_STORAGE_DIR` to a location inside the state
-volume such as `/var/lib/airplan/storage`. Point
-the reverse proxy that serves your `public_base_url` at the server. Object
-paths that start with `api`, `healthz`, `mcp`, or `openapi.yaml` stay fixed
-routes, so a `local` profile whose `key_prefix` starts with one of them is
-rejected at startup.
+With a `local` profile, `serve` additionally serves the stored objects for
+anonymous `GET` and `HEAD` requests, with no bearer token. Each object is
+served at exactly the path its printed URL names: `/<key>`, or
+`/plans/<key>` when `public_base_url` is `https://example.com/plans`. In the
+official image, set `AIRPLAN_STORAGE_DIR` to a location inside the state volume
+such as `/var/lib/airplan/storage`. Point the reverse proxy that serves your
+`public_base_url` at the server and forward the full request path unchanged;
+a proxy that strips the base path breaks every link. Paths that start with
+`api`, `healthz`, `mcp`, or `openapi.yaml` stay fixed routes, so every
+operation on a `local` profile rejects a `key_prefix` or `public_base_url`
+path whose first segment is one of them. A `key_prefix` of `api` is fine
+beneath a base path such as `/plans`.
+
+Uploaded pages then share an origin with `/api` and `/mcp`. Both authenticate
+only with the bearer token, which a browser never attaches on its own, and
+hosted MCP rejects a request whose `Origin` header is not allowlisted, so never
+add the `public_base_url` origin to `--allowed-origin`. To serve the API from a
+separate hostname, have the public hostname answer `/api`, `/api/*`, `/mcp`,
+`/mcp/*`, and `/openapi.yaml` with a 404 and forward everything else, and have
+a second hostname forward only those routes plus `/healthz` to the same server.
+Set client `api_url` values to the second hostname. The README has a Caddyfile
+for both layouts.
 
 Terminate TLS at a trusted reverse proxy. HTTPS is required for non-loopback
 client URLs, and a non-loopback listen address requires

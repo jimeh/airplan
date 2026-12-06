@@ -484,7 +484,7 @@ func (c *Client) StorageReady(ctx context.Context) error {
 		return err
 	}
 	if c.remote != nil {
-		return errors.New("airplan: storage readiness requires an s3 backend")
+		return errors.New("airplan: storage readiness requires an s3 or local backend")
 	}
 	if err := c.ensureStorage(ctx); err != nil {
 		return err

@@ -862,9 +862,25 @@ object or the new one, including a reader that already has the object open.
 That guarantee rests on the operating system allowing a file to be renamed
 over one that is open, which Linux, macOS, and Windows do. On a filesystem
 without that semantics the rename fails and the write fails with it; no
-reader is ever handed a mixture of two generations. Reads verify that the
-stored key equals the requested one and map a missing directory or file to
-the not-found sentinel.
+reader is ever handed a mixture of two generations. Reads map a missing
+directory or file to the not-found sentinel. A present file whose trailer
+cannot be read, or whose stored key differs from the requested one, is
+`errObjectCorrupt`, never not-found, matching what a listing does with the
+same file. Every trailer and corruption error, from targeted reads, the
+conditional-write precondition, and listings, names the object file's
+absolute path; hosted adapters replace such errors with generic failures.
+
+A write streams its source through a reader that fails once the context is
+cancelled, fsyncs the staged file, checks the context once more, and then
+renames. Every failure before the rename, including the copy, the fsync, the
+close, a cancellation, and the rename itself, removes the staged file through
+one cleanup path and publishes nothing. The rename is the publication point:
+once it succeeds the write has succeeded, so a cancellation that races past
+the final check publishes and reports success. After the rename the store
+fsyncs the shard directory and the parent of each directory the write
+created. Those directory syncs are best effort and their errors are ignored
+on every platform, which covers Windows and filesystems that cannot sync a
+directory. A batched delete checks the context between keys.
 
 Every write and delete holds one exclusive cross-process lock on the storage
 directory, the same advisory file lock the manifest uses, which is what lets an
@@ -872,13 +888,14 @@ if-match or if-absent write compare the current ETag and replace the object as
 a single step. Deleting an absent key succeeds, as it does on S3. Listing walks
 the whole object tree and reads every trailer, because a key cannot be read
 from a path and a prefix cannot narrow the walk; one listing costs one read
-per stored object, which is acceptable for a single-user store. A file that
-vanishes during the walk is skipped and one that cannot be read as an object
-fails the listing, as does a trailer whose key does not hash to the file's
-own name or whose ETag is not in the stored hexadecimal form. A listing
-considers only files at the path an object's key hashes to, which is a
-directory of two hexadecimal characters and a file named with the full
-64-character digest, so a readiness probe left behind by a crash is ignored.
+per stored object, which is acceptable for a single-user store. The walk
+checks the context between entries. A file that vanishes during the walk is
+skipped and one that cannot be read as an object fails the listing, as does a
+trailer whose key does not hash to the file's own name or whose ETag is not
+in the stored hexadecimal form. A listing considers only files whose path
+below `objects/` is exactly `<h[0:2]>/<h>`, a directory of two hexadecimal
+characters and a file named with the full 64-character digest, so a readiness
+probe left behind by a crash, or a file nested any deeper, is ignored.
 The readiness probe itself is staged like a write and renamed into the objects
 directory under a name outside that shape. Files are reached through an
 `os.Root`, and object and staging files are named only by hash or by random
@@ -887,25 +904,47 @@ created by the first write and by `StorageReady`, which also writes and
 removes a probe file on the path a real write uses; lazy initialization and
 every read leave a missing directory missing.
 
+Symbolic links follow one policy: a listing never follows one and never skips
+one. `objects/` is checked with `Lstat`; absent is an empty store, while a
+symbolic link or a non-directory there fails the listing. During the walk any
+symbolic link or other entry that is neither a regular file nor a directory
+fails the listing too. Each error names the path. Targeted reads go through
+`os.Root`, which resolves links that stay inside the storage directory, so a
+listing that silently skipped a link could miss an object a read still
+reaches. A symbolic link at or above the storage directory itself is not
+inspected and keeps working. Links under `tmp/` are not checked, because
+nothing lists or protects staged files.
+
 `backend = "local"` selects it. `Config.locateStorage` resolves `storage_dir`
 to an absolute path and stores it in `Config.Bucket`, which every manifest
 record, result, and scoping comparison already treats as the storage
-identity, so none of that code needs to learn a second identity.
+identity, so none of that code needs to learn a second identity. That path
+must not reach a hosted client, so the REST adapter and hosted MCP tools pass
+every outgoing `bucket` through `serverSafeBucket`, which reports `local` for
+a local server and leaves an S3 bucket unchanged. CLI output and stdio MCP
+keep the absolute path.
 
 `airplan serve` serves those objects on its own listener through
 `StoredObjectHandler` (`airplan/object_handler.go`), which exists only for
 the local backend and reads a key through the client's storage: one open
-yields the body, its size, and its content type, and every failure to name a
-readable object is the same 404. The CLI routes by first path segment:
-reserved segments (`serveReservedRoutes` in `cli/server.go`) go to the serve
-mux and everything else goes to the object handler. The split happens before
-the mux, and a path holding a `.` or `..` segment or a repeated separator
-always goes to the object handler, because the mux answers such a path with a
-redirect, which would turn an object request into a request for a different
-key. A single trailing slash is left to the mux, which registers routes with
-one such as `/mcp/`.
+yields the body, its size, and its content type. Every path that names no
+object is the same 404, and a corrupt or key-mismatched object file is a 500.
+The handler checks the whole decoded request path for empty, `.`, and `..`
+segments first, then removes the decoded `public_base_url` path only at a
+segment boundary to find the key, so an object is served at exactly the path
+its printed URL names. The CLI routes by first path segment: reserved
+segments go to the serve mux and everything else goes to the object handler.
+The split happens before the mux, and a path holding a `.` or `..` segment or
+a repeated separator always goes to the object handler, because the mux
+answers such a path with a redirect, which would turn an object request into a
+request for a different key. A single trailing slash is left to the mux, which
+registers routes with one such as `/mcp/`. `airplan.IsReservedServeSegment`
+holds the one reserved list, which `Config.validateLocal` also uses to reject
+a served prefix (the `public_base_url` path joined with `key_prefix`) whose
+first segment is reserved. Client construction runs that validation, so every
+storage-backed operation refuses such a prefix, not only `serve`.
 
-The service owns its manifest. A local S3 client and `serve` use the same
+The service owns its manifest. A direct-storage client and `serve` use the same
 platform default or global override and coordinate appends with the existing
 cross-platform file lock. HTTP clients do not write a second local manifest.
 Service-scope list and purge operations filter the shared file by resolved
@@ -915,8 +954,9 @@ Bulk upgrade follows the same service scope. CLI `--all-profiles` explicitly
 constructs one client per configured profile, merges plans by bucket and marker
 key, then routes each selected item back to its owning profile; it is never an
 implicit expansion performed by one client or by the server. Profile inventory
-is independent of the active selector/default, and mixed S3/hosted inventories
-are rejected before any remote mutation. Its planning timeout ends before
+is independent of the active selector/default. `s3` and `local` profiles mix
+freely, and an inventory containing an `airplan` profile is rejected before
+any remote mutation. Its planning timeout ends before
 confirmation and execution receives a fresh timeout context afterward.
 
 Upgrade planning compares reproducible v4+ template recipes without parsing or

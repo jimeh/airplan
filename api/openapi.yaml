@@ -415,7 +415,7 @@ paths:
       tags: [manifest]
       description: |
         Reads the server manifest without contacting storage. Results are
-        scoped to the server profile, bucket, and key prefix.
+        scoped to the server profile, storage location, and key prefix.
       responses:
         "200":
           description: Active and historical scoped manifest records.
@@ -638,7 +638,12 @@ components:
         - target_renderer_generation
       properties:
         target: {type: string}
-        bucket: {type: string}
+        bucket:
+          type: string
+          description: |
+            The storage location: an `s3` server's bucket name, or the fixed
+            string `local` for a server with a `local` storage directory, whose
+            path is never reported.
         state: {$ref: "#/components/schemas/UpgradeState"}
         reason: {type: string}
         url: {type: string}
@@ -928,6 +933,10 @@ components:
           type: string
         bucket:
           type: string
+          description: |
+            The storage location: an `s3` server's bucket name, or the fixed
+            string `local` for a server with a `local` storage directory, whose
+            path is never reported.
         bytes:
           type: integer
           format: int64
@@ -1048,7 +1057,12 @@ components:
         key: {type: string}
         source_url: {type: string, format: uri}
         source_key: {type: string}
-        bucket: {type: string}
+        bucket:
+          type: string
+          description: |
+            The storage location: an `s3` server's bucket name, or the fixed
+            string `local` for a server with a `local` storage directory, whose
+            path is never reported.
         bytes: {type: integer, format: int64, minimum: 0}
         content_type: {type: string}
         title: {type: string}
@@ -1348,6 +1362,10 @@ components:
           format: uri
         bucket:
           type: string
+          description: |
+            The storage location: an `s3` server's bucket name, or the fixed
+            string `local` for a server with a `local` storage directory, whose
+            path is never reported.
         format:
           type: string
         kind:

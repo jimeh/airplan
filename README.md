@@ -421,6 +421,45 @@ plans.example.com {
 }
 ```
 
+The server serves each file at exactly the path its printed URL names. If
+`public_base_url` has a path, such as `https://example.com/plans`, the proxy
+must forward the full request path unchanged. Caddy's `reverse_proxy` does;
+`handle_path` strips the prefix and breaks every link. A `local` profile
+rejects a `key_prefix` or `public_base_url` path whose first segment is one of
+the server's own routes (`api`, `healthz`, `mcp`, `openapi.yaml`), because the
+server could not serve files there.
+
+With this setup, uploaded pages share an origin with the API and MCP. That is
+safe because both authenticate only with the bearer token, which a browser
+never sends on its own, and hosted MCP refuses any request whose `Origin`
+header is not on the `--allowed-origin` list. Never add your
+`public_base_url` origin to that list. To keep the API on a separate origin
+anyway, give it a second hostname on the same server and set `api_url` to it:
+
+```caddyfile
+# Public pages: everything except the API, MCP, and schema routes.
+plans.example.com {
+    @api path /api /api/* /mcp /mcp/* /openapi.yaml
+    handle @api {
+        respond 404
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8080
+    }
+}
+
+# API clients: only the API, MCP, schema, and health routes.
+api.example.com {
+    @api path /api /api/* /mcp /mcp/* /openapi.yaml /healthz
+    handle @api {
+        reverse_proxy 127.0.0.1:8080
+    }
+    handle {
+        respond 404
+    }
+}
+```
+
 Select a profile with `--profile NAME`, `-p NAME`, or `AIRPLAN_PROFILE`.
 `airplan config profiles` lists configured profiles, `airplan config show`
 explains the resolved values, and `airplan config schema` prints the complete

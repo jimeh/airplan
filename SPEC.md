@@ -12,9 +12,10 @@ and **patch** covers clarifications and compatible corrections. The
 first implementation release does not by itself force spec 1.0.
 
 `airplan` uploads AI/LLM agent documents and file collections to
-S3-compatible object storage under randomized, unguessable URL paths and
+S3-compatible object storage, or to a local storage directory that
+`airplan serve` publishes, under randomized, unguessable URL paths and
 prints the resulting public URLs. It can access storage directly or use a
-single-user self-hosted Airplan HTTP server that owns the S3 credentials.
+single-user self-hosted Airplan HTTP server that owns the storage.
 An agent can publish one readable page, a document bundle containing managed
 pages and supporting assets, or a peer-file collection with a generated
 overview, then link the result from chat, an issue, or a pull request.
@@ -1146,7 +1147,7 @@ local inference rules in §2.
 | `--json`                  | off            | JSON object on stdout                  |
 | `--profile P`             | config default | named profile from config file         |
 | `--config PATH`           | XDG default    | alternate config file                  |
-| `--manifest PATH`         | state default  | local S3 operation manifest            |
+| `--manifest PATH`         | state default  | direct-storage operation manifest      |
 | `--open`                  | off            | open the entry or collection overview  |
 | `--version`               |                |                                        |
 
@@ -1321,14 +1322,15 @@ plans shown by that preview, with bounded `--concurrency` (default 4, range
 1-32) and stable result ordering. Apply prompts on an interactive terminal;
 non-interactive apply requires `--yes`. Independent failures do not cancel
 later items, but any required upgrade failure makes the command non-zero.
-Local S3 mode additionally accepts `--all-profiles`, which loads each named
-profile from current configuration without requiring an active or default
-profile and without letting `AIRPLAN_PROFILE` narrow that inventory. Every
-participating profile must use the S3 backend; a mixed-backend inventory is
-rejected before storage mutation. `--all-profiles` cannot be combined with an
-explicit `--profile`. Records fail closed when profile
-configuration is missing or has drifted. Hosted mode remains scoped to the
-server's one configured S3 profile. With `--json`, bulk dry-run emits a
+Direct storage mode additionally accepts `--all-profiles`, which loads each
+named profile from current configuration without requiring an active or
+default profile and without letting `AIRPLAN_PROFILE` narrow that inventory.
+Every participating profile must use the `s3` or `local` backend, in any mix;
+each upgradeable item is applied through the profile it was planned against.
+An inventory containing an `airplan` profile is rejected before storage
+mutation. `--all-profiles` cannot be combined with an explicit `--profile`.
+Records fail closed when profile configuration is missing or has drifted.
+Hosted mode remains scoped to the server's one configured storage profile. With `--json`, bulk dry-run emits a
 `BulkUpgradePlan`; apply always emits one `BulkUpgradeResult`, including when
 the plan is empty or contains only current documents. Failed apply items retain
 that parseable result on stdout and make the command non-zero.
@@ -1894,6 +1896,9 @@ inactive profile settings may produce a warning; inherited ones do not.
    precedence order — form a complete configuration, run on those.
    This keeps one-off `--endpoint`/`--bucket` invocations working
    against a config file that happens to define multiple profiles.
+   Complete means `endpoint` and `bucket` for `s3`, `storage_dir` and
+   `public_base_url` for `local`, and `api_url` and `api_token` for
+   `airplan`.
 5. Else, error — listing the available profile names.
 
 In every case the selected profile is merged over the root-level
@@ -1975,6 +1980,19 @@ falling back to ambient AWS credentials.
 For `local`, `public_base_url` is required: an `s3` profile without it can
 assemble a URL from its endpoint and bucket, but a storage directory gives
 nothing to build one from, so a link could not be printed.
+
+A `local` profile's objects are served by `airplan serve` at exactly the path
+their printed URLs name (§11), so `local` adds two rules about that path. The
+decoded `public_base_url` path, with trailing slashes removed, must not contain
+an empty, `.`, or `..` segment. The served prefix is that path followed by
+`key_prefix`; its first segment must not be a reserved route segment (`api`,
+`healthz`, `mcp`, or `openapi.yaml`). An empty served prefix cannot collide,
+because every uploaded key begins with its 26-character random upload
+directory. So `key_prefix = "api"` is rejected with no base path and accepted
+beneath a base path such as `/plans`, and a base path of `/api` is rejected
+whatever the `key_prefix`. Both rules are checked by every operation that
+uses `local` storage, including `serve` before it listens; plain history
+`list` and `config show` read no storage and do not check them.
 
 `endpoint` and `public_base_url` must be absolute HTTP(S) URLs with a
 host and without user information, query, or fragment components.
@@ -2121,8 +2139,9 @@ a warning is printed to stderr noting it may not be publicly
 reachable.
 
 Validation before an operation reports missing fields for the selected backend
-and resolved profile. Local S3 services initialize storage lazily, so
-manifest-only listing and purge preview can work without storage credentials;
+and resolved profile. Direct-storage (`s3` and `local`) services initialize
+storage lazily, so manifest-only listing and purge preview can work without
+storage credentials;
 every storage-dependent operation validates readiness before reading input or
 mutating state. `serve` validates storage before it starts listening.
 
@@ -2533,9 +2552,9 @@ machine) and must be safe:
   same parser selects purge deletions, ambiguous input is refused rather than
   guessed: a slash date that does not lead with a four-digit year, such as
   `03/04/2026`, is an error naming the year-first form.
-- Local S3 `list` defaults to the resolved active profile: an explicit
-  `--profile` or `AIRPLAN_PROFILE`, `default_profile`, single-profile
-  inference, or root-level configuration. It filters local history by that
+- Direct-storage (`s3` or `local`) `list` defaults to the resolved active
+  profile: an explicit `--profile` or `AIRPLAN_PROFILE`, `default_profile`,
+  single-profile inference, or root-level configuration. It filters local history by that
   recorded profile without requiring storage credentials. `--profile NAME`
   selects that exact profile, while `--profile=` selects root-level history.
   `-A`/`--all-profiles` instead lists every recorded profile and can read local
@@ -2544,8 +2563,8 @@ machine) and must be safe:
   selected profile's `key_prefix`. If configuration selects an `airplan`
   profile, `list` calls the server's manifest endpoint, which scopes records to
   the server's own identity; `--all-profiles` is rejected before client
-  construction because cross-profile scope exists only for local S3 manifest
-  history.
+  construction because cross-profile scope exists only for direct-storage
+  manifest history.
   `--config` is therefore valid
   for non-remote list because it can select the HTTP backend.
 - `airplan list --remote`: cheaply discovers marker directories made from any
@@ -2945,7 +2964,20 @@ machine) and must be safe:
 - Temporary source, generated-page, and multipart files use mode 0600 where the
   platform exposes POSIX permission bits. Airplan closes and removes them after
   success, cancellation, parsing failure, limit failure, or operation failure.
-  REST and hosted MCP responses never expose server-local paths.
+  REST and hosted MCP responses never expose server-local paths. A `local`
+  server's storage directory is reported as the bucket `local` (§11), and
+  storage failures, including a corrupt object file, surface as generic
+  errors.
+- With the `local` backend, `airplan serve` serves uploaded objects on the
+  same origin as `/api` and `/mcp`. Uploaded pages may run authored scripts,
+  and those scripts run with that origin. This is acceptable because the REST
+  API and hosted MCP authenticate only with a bearer token that the browser
+  never attaches on its own: no cookie or other ambient credential exists for
+  a page to borrow. Hosted MCP also rejects any request whose `Origin` header
+  is present and not on the `--allowed-origin` allowlist. Operators must
+  therefore never add the `public_base_url` origin to `--allowed-origin`.
+  Deployments that want the API on a separate origin can route it through a
+  second hostname at the reverse proxy; the process is the same.
 - Screenshots and recordings may reveal tokens, usernames, private messages,
   browser chrome, or unrelated desktop content. Review captures before upload.
   Filenames are also exposed in direct public URLs and the overview page.
@@ -2969,14 +3001,24 @@ Airplan has three product backends:
   With `local`, `airplan serve` also serves the stored objects from that
   directory; see Server process.
 - `airplan` transports the same operation API over HTTP to `airplan serve`.
-  The server owns rendering, S3 credentials, and its selected manifest.
+  The server owns rendering, its storage (an S3 bucket and its credentials,
+  or a storage directory), and its selected manifest.
 
 Manifest scoping uses the same fields for both in-process backends: profile,
 storage location, and key prefix. For `s3` the storage location is the
-bucket; for `local` it is the absolute `storage_dir`. The storage location
-is also reported as `bucket` in upload results and manifest records. Records
-from a storage directory and records from an S3 bucket therefore never fall
-into each other's scope when they share one manifest file.
+bucket; for `local` it is the absolute `storage_dir`. Records from a storage
+directory and records from an S3 bucket therefore never fall into each other's
+scope when they share one manifest file. CLI output and local stdio MCP
+results report the storage location as `bucket` in upload results, upgrade
+plans, and manifest records. Hosted responses never carry a server-local
+path, so a `local` server's REST and hosted MCP results report every such
+`bucket` as the fixed string `local` instead: upload, document revision, and
+collection results; single and bulk upgrade plans and results; manifest
+listings; every sync record array; and purge-preview records, including
+partial results. An `s3` server reports its bucket name unchanged. A bulk
+upgrade execution that sends back a previewed `bucket` of `local` is
+accepted, because execution replans each item from its target and object
+identities.
 
 Two listings read that file under different rules. The server's listing is
 scoped by all three fields, so a server shows only the uploads stored where
@@ -3217,7 +3259,8 @@ credentials, token metadata, or filesystem paths.
 
 For a `local` profile, the same listener also serves the stored objects
 anonymously, so that a reverse proxy can forward public links to it. A `GET`
-or `HEAD` for `/<key>` returns the stored object with its stored
+or `HEAD` for an object's path (`/<key>` beneath the `public_base_url` path,
+described below) returns the stored object with its stored
 `Content-Type` (or `binary/octet-stream` when none was stored),
 `Cache-Control: no-store`, and `Content-Length`; a `HEAD` carries no body.
 Ownership markers are served like any other object, as they are in a public
@@ -3229,11 +3272,22 @@ without distinguishing between them; there are no directory listings, no
 redirects to an index document, no range or conditional requests, and no
 `ETag` or `Last-Modified` headers. Paths beginning with a reserved first
 segment (`api`, `healthz`, `openapi.yaml`, `mcp`) always go to the fixed
-routes with their existing authentication, so startup rejects a `local`
-profile whose `key_prefix` first segment is one of them; an empty
-`key_prefix` cannot collide because every uploaded key begins with its
-26-character random upload directory. Stored-object requests are logged by
-route class only (`object`) with method, status, and duration.
+routes with their existing authentication, which is why §7 rejects a `local`
+served prefix whose first segment is one of them.
+
+Each object is served at exactly the path its printed URL names: the decoded
+`public_base_url` path, without trailing slashes, followed by `/<key>`. With
+`public_base_url = "https://plans.example.com/plans"`, the object `<key>` is
+served at `/plans/<key>`, and `/<key>` without the base path is a `404`. A
+reverse proxy must therefore forward the full request path unchanged rather
+than strip the base path. The request path is first checked whole, decoded:
+an empty, `.`, or `..` segment anywhere is a `404`. The base path is then
+removed only at a segment boundary, so with base `/plans` the path
+`/plansx/<key>` is a `404`; a path outside the base path is a `404`, never a
+redirect. A stored object file that is present but corrupt, or that holds a
+different key than the one its path names, is a `500` rather than a `404`.
+Stored-object requests are logged by route class only (`object`) with method,
+status, and duration.
 
 `serve` validates its storage readiness before listening, uses bounded HTTP header
 and idle timeouts, and shuts down gracefully on SIGINT or SIGTERM. It is a
@@ -3355,8 +3409,9 @@ assemble large assets in memory and do not retry an ambiguous partially sent
 body.
 
 Inspect, get, delete, protect, and unprotect take `url_or_key` in a JSON
-request body. The server resolves it against its complete S3 configuration and
-permits only objects declared by exactly one valid Airplan ownership marker.
+request body. The server resolves it against its complete storage
+configuration, `s3` or `local`, and permits only objects declared by exactly
+one valid Airplan ownership marker.
 Get streams its
 response with the stored object's content type. Get accepts the same optional
 `source`, `diff`, `page`, and `asset` selectors and fail-closed mutual

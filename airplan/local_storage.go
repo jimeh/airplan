@@ -93,9 +93,9 @@ func localObjectPath(key string) string {
 // validateLocalKey rejects the two keys this store cannot round-trip: an
 // empty key, and one that is not valid UTF-8. The key is stored inside the
 // file's trailer as JSON, which cannot reproduce invalid UTF-8, and an object
-// whose trailer names another key reads as absent (see readObjectTrailer), so
-// such a key is refused when it is written rather than stored and never found
-// again. Every other key is stored exactly as given, because it is never used
+// whose trailer names another key reads as corrupt (see checkStoredKey), so
+// such a key is refused when it is written rather than stored and never read
+// back. Every other key is stored exactly as given, because it is never used
 // as a path.
 func validateLocalKey(key string) error {
 	if key == "" || !utf8.ValidString(key) {
@@ -222,6 +222,19 @@ func localReadError(operation, key string, err error) error {
 // present and cannot be read as an object.
 var errObjectCorrupt = errors.New("object file is not a complete object")
 
+// objectFileError names the object file a trailer or corruption error came
+// from, so an operator can find it. path is the file's absolute path. Hosted
+// responses never carry this text (SPEC.md §11).
+func objectFileError(path string, err error) error {
+	return fmt.Errorf("object file %q: %w", path, err)
+}
+
+// objectFilePath returns the absolute path of the file root-relative name
+// names, for error messages.
+func (s *localStorage) objectFilePath(name string) string {
+	return filepath.Join(s.dir, filepath.FromSlash(name))
+}
+
 // readObjectTrailer reads the trailer of an opened object file. The file
 // offset is left at zero, so the object bytes can be read from the start.
 func readObjectTrailer(file *os.File) (objectTrailer, error) {
@@ -294,34 +307,36 @@ type objectBody struct {
 func (b *objectBody) Read(p []byte) (int, error) { return b.reader.Read(p) }
 func (b *objectBody) Close() error               { return b.file.Close() }
 
-// openObject opens key's file and returns its trailer and a reader over the
+// openObjectFile opens key's file and returns its trailer and a reader over the
 // object bytes. The size in the trailer is that of the bytes in this very
 // file, so it can never describe another generation of the object.
-func openObject(root *os.Root, key string) (objectTrailer, *objectBody, error) {
-	file, err := root.Open(localObjectPath(key))
+func (s *localStorage) openObjectFile(
+	root *os.Root, key string,
+) (objectTrailer, *objectBody, error) {
+	name := localObjectPath(key)
+	file, err := root.Open(name)
 	if err != nil {
 		return objectTrailer{}, nil, err
 	}
 	trailer, err := readObjectTrailer(file)
+	if err == nil {
+		err = checkStoredKey(trailer, key)
+	}
 	if err != nil {
 		_ = file.Close()
-		return objectTrailer{}, nil, err
-	}
-	if err := checkStoredKey(trailer, key); err != nil {
-		_ = file.Close()
-		return objectTrailer{}, nil, err
+		return objectTrailer{}, nil, objectFileError(s.objectFilePath(name), err)
 	}
 	return trailer, &objectBody{
 		reader: io.LimitReader(file, trailer.Size), file: file,
 	}, nil
 }
 
-// checkWritePrecondition applies an if-match-ETag or if-absent condition
+// checkLocalWritePrecondition applies an if-match-ETag or if-absent condition
 // against the trailer that is current under the lock.
-func checkLocalWritePrecondition(
+func (s *localStorage) checkLocalWritePrecondition(
 	root *os.Root, key, ifMatch string, ifNoneMatch bool,
 ) error {
-	current, err := readCurrentTrailer(root, key)
+	current, err := s.readCurrentTrailer(root, key)
 	switch {
 	case errors.Is(err, errObjectNotFound):
 		// Nothing can match an ETag for an object that does not exist.
@@ -340,8 +355,11 @@ func checkLocalWritePrecondition(
 
 // readCurrentTrailer returns the trailer of key's file, or errObjectNotFound
 // when key has no object.
-func readCurrentTrailer(root *os.Root, key string) (objectTrailer, error) {
-	file, err := root.Open(localObjectPath(key))
+func (s *localStorage) readCurrentTrailer(
+	root *os.Root, key string,
+) (objectTrailer, error) {
+	name := localObjectPath(key)
+	file, err := root.Open(name)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return objectTrailer{}, errObjectNotFound
@@ -350,20 +368,25 @@ func readCurrentTrailer(root *os.Root, key string) (objectTrailer, error) {
 	}
 	defer func() { _ = file.Close() }()
 	trailer, err := readObjectTrailer(file)
-	if err != nil {
-		return objectTrailer{}, err
+	if err == nil {
+		err = checkStoredKey(trailer, key)
 	}
-	return trailer, checkStoredKey(trailer, key)
+	if err != nil {
+		return objectTrailer{}, objectFileError(s.objectFilePath(name), err)
+	}
+	return trailer, nil
 }
 
-// checkStoredKey reports an object as absent when its trailer names a key
-// other than the one requested. The path is derived from the requested key, so
-// this can only happen in the event of a hash collision, which is not a
-// practical concern. The comparison is kept because it costs nothing and turns
-// that case into an absent object instead of a wrong one.
+// checkStoredKey reports an object file as corrupt when its trailer names a
+// key other than the one requested. The path is derived from the requested
+// key, so an honest store reaches this only through a hash collision, which is
+// not a practical concern; a file copied or renamed to another object's path
+// reaches it too. Either way the file is not the requested object, and a
+// listing refuses the same file, so a targeted read fails closed instead of
+// reporting the object absent.
 func checkStoredKey(trailer objectTrailer, key string) error {
 	if trailer.Key != key {
-		return errObjectNotFound
+		return errObjectCorrupt
 	}
 	return nil
 }
@@ -375,15 +398,14 @@ func (s *localStorage) putConditionalHeaders(
 		return err
 	}
 	return s.withLock(ctx, func(root *os.Root) error {
-		if err := checkLocalWritePrecondition(
+		if err := s.checkLocalWritePrecondition(
 			root, obj.Key, ifMatch, ifNoneMatch,
 		); err != nil {
 			return err
 		}
 		return commitLocalObject(
-			root, obj.Key, obj.ContentType, obj.Metadata,
-			func() io.Reader { return newBytesReader(obj.Body) },
-			int64(len(obj.Body)),
+			ctx, root, obj.Key, obj.ContentType, obj.Metadata,
+			newBytesReader(obj.Body), int64(len(obj.Body)),
 		)
 	})
 }
@@ -398,14 +420,14 @@ func (s *localStorage) putStreamConditionalHeaders(
 		return err
 	}
 	return s.withLock(ctx, func(root *os.Root) error {
-		if err := checkLocalWritePrecondition(
+		if err := s.checkLocalWritePrecondition(
 			root, obj.Key, ifMatch, ifNoneMatch,
 		); err != nil {
 			return err
 		}
 		return commitLocalObject(
-			root, obj.Key, obj.ContentType, obj.Metadata,
-			func() io.Reader { return obj.Body }, obj.Size,
+			ctx, root, obj.Key, obj.ContentType, obj.Metadata,
+			obj.Body, obj.Size,
 		)
 	})
 }
@@ -415,18 +437,29 @@ func (s *localStorage) putStreamConditionalHeaders(
 // The source is streamed exactly once, into a staging file, while its hash is
 // computed. The ETag written into the trailer is therefore the hash of the
 // bytes that were published, and a source that cannot be rewound can still be
-// stored. The staged file is then renamed over the target, which is the only
-// step that makes the new object visible, so a reader sees either the previous
-// object or the new one. The caller holds the lock.
+// stored. The staged file is flushed to stable storage and then renamed over
+// the target, which is the only step that makes the new object visible, so a
+// reader sees either the previous object or the new one. The caller holds the
+// lock.
+//
+// Every failure before the rename, including a context cancelled during the
+// copy or observed just before the rename, removes the staged file and
+// publishes nothing. The rename is the publication point: once it succeeds
+// the write has succeeded, even if the context is cancelled in the moment
+// between the final check and the rename. The directory syncs that follow
+// make the new entries durable where the platform and filesystem support
+// it; they are best effort and never fail a published write.
 func commitLocalObject(
-	root *os.Root, key, contentType string, metadata map[string]string,
-	source func() io.Reader, size int64,
+	ctx context.Context, root *os.Root, key, contentType string,
+	metadata map[string]string, source io.Reader, size int64,
 ) error {
 	target := localObjectPath(key)
-	for _, dir := range []string{parentDir(target), localTempDir} {
-		if err := root.MkdirAll(dir, 0o700); err != nil {
-			return fmt.Errorf("airplan: put object %q: %w", key, err)
-		}
+	created, err := makeLocalDirs(root, parentDir(target))
+	if err == nil {
+		err = root.MkdirAll(localTempDir, 0o700)
+	}
+	if err != nil {
+		return fmt.Errorf("airplan: put object %q: %w", key, err)
 	}
 
 	name, err := RandomDirName()
@@ -441,22 +474,84 @@ func commitLocalObject(
 	if err != nil {
 		return fmt.Errorf("airplan: put object %q: %w", key, err)
 	}
-	_, err = writeObjectFile(file, key, contentType, metadata, source(), size)
+	_, err = writeObjectFile(
+		file, key, contentType, metadata, contextReader{ctx, source}, size,
+	)
+	if err == nil {
+		err = file.Sync()
+	}
 	if err == nil {
 		err = file.Close()
 	} else {
 		_ = file.Close()
+	}
+	if err == nil {
+		err = ctx.Err()
+	}
+	if err == nil {
+		err = root.Rename(staged, target)
 	}
 	if err != nil {
 		_ = root.Remove(staged)
 		return fmt.Errorf("airplan: put object %q: %w", key, err)
 	}
 
-	if err := root.Rename(staged, target); err != nil {
-		_ = root.Remove(staged)
-		return fmt.Errorf("airplan: put object %q: %w", key, err)
+	syncLocalDir(root, parentDir(target))
+	for _, dir := range created {
+		syncLocalDir(root, dir)
 	}
 	return nil
+}
+
+// makeLocalDirs creates each missing directory along the root-relative,
+// slash-separated path dir. It returns the parent of every directory it
+// created, because a new directory's own entry is only durable once its
+// parent is synced.
+func makeLocalDirs(root *os.Root, dir string) ([]string, error) {
+	var parents []string
+	parts := strings.Split(dir, "/")
+	for index := range parts {
+		err := root.Mkdir(strings.Join(parts[:index+1], "/"), 0o700)
+		switch {
+		case err == nil:
+			parent := "."
+			if index > 0 {
+				parent = strings.Join(parts[:index], "/")
+			}
+			parents = append(parents, parent)
+		case !errors.Is(err, fs.ErrExist):
+			return nil, err
+		}
+	}
+	return parents, nil
+}
+
+// syncLocalDir flushes a directory's entries to stable storage. It is best
+// effort: some platforms, Windows among them, and some filesystems cannot
+// sync a directory, and the object it follows is already published, so every
+// error is ignored.
+func syncLocalDir(root *os.Root, dir string) {
+	file, err := root.Open(dir)
+	if err != nil {
+		return
+	}
+	_ = file.Sync()
+	_ = file.Close()
+}
+
+// contextReader fails a read once its context is done, so a copy from a
+// source that keeps producing bytes stops at the next read after a
+// cancellation.
+type contextReader struct {
+	ctx    context.Context
+	source io.Reader
+}
+
+func (r contextReader) Read(p []byte) (int, error) {
+	if err := r.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return r.source.Read(p)
 }
 
 // writeObjectFile writes size bytes of source and then the trailer to the
@@ -523,7 +618,7 @@ func (s *localStorage) openWithETag(
 	}
 	defer func() { _ = root.Close() }()
 
-	trailer, body, err := openObject(root, key)
+	trailer, body, err := s.openObjectFile(root, key)
 	if err != nil {
 		return nil, "", "", 0, localReadError("get", key, err)
 	}
@@ -542,7 +637,7 @@ func (s *localStorage) objectMetadata(
 	}
 	defer func() { _ = root.Close() }()
 
-	trailer, err := readCurrentTrailer(root, key)
+	trailer, err := s.readCurrentTrailer(root, key)
 	if err != nil {
 		return "", 0, localReadError("inspect", key, err)
 	}
@@ -575,6 +670,11 @@ func (s *localStorage) deleteKeys(ctx context.Context, keys []string) error {
 	}
 	return s.withLock(ctx, func(root *os.Root) error {
 		for _, key := range keys {
+			// A cancelled batch stops between keys: every key before this
+			// one is deleted and none after it is touched.
+			if err := ctx.Err(); err != nil {
+				return fmt.Errorf("airplan: delete %q: %w", key, err)
+			}
 			if err := removeLocalObject(root, key); err != nil {
 				return fmt.Errorf("airplan: delete %q: %w", key, err)
 			}
@@ -598,15 +698,30 @@ func (s *localStorage) deleteKeys(ctx context.Context, keys []string) error {
 // removal is not a failure of the listing. A file that is present but cannot
 // be read as an object fails the listing, because skipping it would hand back
 // a listing that silently lacks an entry.
+//
+// For the same reason the walk follows no symbolic link. A targeted read
+// resolves a link to reach an object, so a listing that skipped one could
+// miss an object that reads succeed on. An objects directory that is itself
+// a symbolic link or not a directory, and a symbolic link or any other entry
+// that is neither a regular file nor a directory beneath it, fail the listing
+// and name the offending path. A symbolic link at or above the storage
+// directory is not inspected and keeps working.
 func (s *localStorage) listKeys(
 	ctx context.Context, prefix string,
 ) ([]objectInfo, error) {
 	objectsPath := filepath.Join(s.dir, localObjectsDir)
-	if _, err := os.Stat(objectsPath); err != nil {
+	objectsInfo, err := os.Lstat(objectsPath)
+	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return nil, nil
 		}
 		return nil, fmt.Errorf("airplan: list objects %q: %w", prefix, err)
+	}
+	if !objectsInfo.IsDir() {
+		return nil, fmt.Errorf(
+			"airplan: list objects %q: %q is not a directory",
+			prefix, objectsPath,
+		)
 	}
 	root, err := s.root()
 	if err != nil {
@@ -624,23 +739,35 @@ func (s *localStorage) listKeys(
 			}
 			return err
 		}
-		if !entry.Type().IsRegular() {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if entry.IsDir() {
 			return nil
+		}
+		if !entry.Type().IsRegular() {
+			return fmt.Errorf(
+				"%q is not a regular file or directory", path,
+			)
+		}
+		relative, err := filepath.Rel(objectsPath, path)
+		if err != nil {
+			return err
 		}
 		// Only a file at the path an object's key hashes to can be an
 		// object. Anything else in the tree, such as a probe file or a
 		// file left by an older layout, is not listed and is not an error.
-		digest, isObject := objectFileDigest(filepath.Base(filepath.Dir(path)), entry.Name())
+		digest, isObject := objectFileDigest(filepath.ToSlash(relative))
 		if !isObject {
 			return nil
 		}
-		info, err := listObjectInfo(root, objectsPath, path, digest)
+		info, err := listObjectInfo(root, digest)
 		if err != nil {
 			// The file was deleted between the walk and the open.
 			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
-			return err
+			return objectFileError(path, err)
 		}
 		if strings.HasPrefix(info.Key, prefix) {
 			out = append(out, info)
@@ -662,12 +789,15 @@ func (s *localStorage) listKeys(
 	return out, nil
 }
 
-// objectFileDigest reports whether an object file is where its key's hash
-// puts it: a directory of two hexadecimal characters and a file named with
-// the full 64-character digest, which begins with those two. It returns the
-// digest the file name encodes.
-func objectFileDigest(directory, name string) (string, bool) {
-	if !isLowerHex(directory, 2) || !isLowerHex(name, sha256.Size*2) ||
+// objectFileDigest reports whether a file is where an object's key hash puts
+// it. relative is the file's slash-separated path below the objects
+// directory, and must be exactly a directory of two hexadecimal characters
+// and a file named with the full 64-character digest, which begins with
+// those two. It returns the digest the file name encodes.
+func objectFileDigest(relative string) (string, bool) {
+	directory, name, found := strings.Cut(relative, "/")
+	if !found || !isLowerHex(directory, 2) ||
+		!isLowerHex(name, sha256.Size*2) ||
 		!strings.HasPrefix(name, directory) {
 		return "", false
 	}
@@ -675,17 +805,12 @@ func objectFileDigest(directory, name string) (string, bool) {
 }
 
 // listObjectInfo reads one object file's key and size from its trailer and
-// its modification time from the same open file. objectsPath is the absolute
-// directory being walked, path the file's absolute path, and digest the
-// hexadecimal hash its name encodes.
-func listObjectInfo(
-	root *os.Root, objectsPath, path, digest string,
-) (objectInfo, error) {
-	relative, err := filepath.Rel(objectsPath, path)
-	if err != nil {
-		return objectInfo{}, err
-	}
-	file, err := root.Open(localObjectsDir + "/" + filepath.ToSlash(relative))
+// its modification time from the same open file. digest is the hexadecimal
+// hash the file's name encodes.
+func listObjectInfo(root *os.Root, digest string) (objectInfo, error) {
+	file, err := root.Open(
+		localObjectsDir + "/" + digest[:2] + "/" + digest,
+	)
 	if err != nil {
 		return objectInfo{}, err
 	}

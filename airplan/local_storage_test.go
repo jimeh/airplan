@@ -473,6 +473,9 @@ func TestLocalStorageListingIgnoresFilesThatAreNotObjects(t *testing.T) {
 		filepath.Join(objects, "zz", "0123"),
 		filepath.Join(objects, "not-hex", strings.Repeat("a", 64)),
 		filepath.Join(objects, "ab", strings.Repeat("c", 64)),
+		// Only the exact two-level layout holds objects. A file whose own
+		// directory looks like a shard but sits one level deeper is not one.
+		filepath.Join(objects, "nested", "ab", "ab"+strings.Repeat("c", 62)),
 	} {
 		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
 			t.Fatal(err)
@@ -494,8 +497,13 @@ func TestLocalStorageListingIgnoresFilesThatAreNotObjects(t *testing.T) {
 	if err := os.WriteFile(broken, []byte("not an object file"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := store.listKeys(ctx, ""); err == nil {
-		t.Fatal("listKeys accepted an unreadable file at an object path")
+	_, err = store.listKeys(ctx, "")
+	if !errors.Is(err, errObjectCorrupt) {
+		t.Fatalf("listKeys with an unreadable object file = %v, want errObjectCorrupt", err)
+	}
+	// The error names the file, so an operator can find it.
+	if !strings.Contains(err.Error(), broken) {
+		t.Fatalf("listKeys error %q does not name %q", err, broken)
 	}
 }
 
@@ -523,13 +531,256 @@ func TestLocalStorageListingRejectsTrailerAtAnotherKeysPath(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// Reading through the copied name finds nothing, because the stored key
-	// does not match it, and a listing refuses to guess which key it is.
-	if _, err := st(store).getBytes(ctx, "copied.html", 0); !errors.Is(err, errObjectNotFound) {
-		t.Errorf("getBytes of a copied object = %v, want errObjectNotFound", err)
+	// Every read through the copied name fails closed, as a listing does: the
+	// stored key does not match the name, so the file is not that object,
+	// and reporting the key absent would hide the damage. Each error names
+	// the file.
+	assertCorrupt := func(operation string, err error) {
+		t.Helper()
+
+		if !errors.Is(err, errObjectCorrupt) || errors.Is(err, errObjectNotFound) {
+			t.Errorf("%s of a copied object = %v, want errObjectCorrupt", operation, err)
+			return
+		}
+		if !strings.Contains(err.Error(), copied) {
+			t.Errorf("%s error %q does not name %q", operation, err, copied)
+		}
 	}
-	if _, err := store.listKeys(ctx, ""); !errors.Is(err, errObjectCorrupt) {
-		t.Errorf("listKeys with a misplaced object = %v, want errObjectCorrupt", err)
+	_, err = st(store).getBytes(ctx, "copied.html", 0)
+	assertCorrupt("getBytes", err)
+	_, _, err = store.objectMetadata(ctx, "copied.html")
+	assertCorrupt("objectMetadata", err)
+	// A conditional write reads the current trailer under the lock first.
+	assertCorrupt("conditional put", store.putConditionalHeaders(ctx, object{
+		Key: "copied.html", Body: []byte("replacement"),
+	}, strings.Repeat("0", 64), false))
+	_, err = store.listKeys(ctx, "")
+	assertCorrupt("listKeys", err)
+}
+
+// A listing must reach every object a targeted read can reach. Reads resolve
+// symbolic links, so the walk refuses one rather than skip it, and names the
+// path. A symbolic link to the storage directory itself keeps working.
+func TestLocalStorageListingRefusesSymbolicLinks(t *testing.T) {
+	ctx := context.Background()
+	symlink := func(t *testing.T, target, link string) {
+		t.Helper()
+
+		if err := os.Symlink(target, link); err != nil {
+			t.Skipf("symbolic links are unavailable: %v", err)
+		}
+	}
+	put := func(t *testing.T, store *localStorage, key string) {
+		t.Helper()
+
+		if err := store.putConditionalHeaders(
+			ctx, object{Key: key, Body: []byte(key)}, "", false,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	t.Run("storage directory", func(t *testing.T) {
+		store := newTestLocalStorage(t)
+		put(t, store, "plan.html")
+		link := filepath.Join(t.TempDir(), "linked-storage")
+		symlink(t, store.dir, link)
+		linked, err := newLocalStorage(link)
+		if err != nil {
+			t.Fatal(err)
+		}
+		listed, err := linked.listKeys(ctx, "")
+		if err != nil || len(listed) != 1 || listed[0].Key != "plan.html" {
+			t.Fatalf("listKeys through a linked storage directory = %+v, %v", listed, err)
+		}
+	})
+
+	for _, test := range []struct {
+		name string
+		// link replaces part of a store holding plan.html with a symbolic
+		// link and returns the link's path.
+		link func(t *testing.T, store *localStorage) string
+	}{
+		{
+			name: "objects directory",
+			link: func(t *testing.T, store *localStorage) string {
+				objects := filepath.Join(store.dir, localObjectsDir)
+				moved := filepath.Join(t.TempDir(), "objects")
+				if err := os.Rename(objects, moved); err != nil {
+					t.Fatal(err)
+				}
+				symlink(t, moved, objects)
+				return objects
+			},
+		},
+		{
+			name: "shard directory",
+			link: func(t *testing.T, store *localStorage) string {
+				shard := filepath.Join(store.dir, filepath.FromSlash(
+					parentDir(localObjectPath("plan.html")),
+				))
+				moved := filepath.Join(t.TempDir(), "shard")
+				if err := os.Rename(shard, moved); err != nil {
+					t.Fatal(err)
+				}
+				symlink(t, moved, shard)
+				return shard
+			},
+		},
+		{
+			name: "object file",
+			link: func(t *testing.T, store *localStorage) string {
+				file := filepath.Join(store.dir, filepath.FromSlash(
+					localObjectPath("plan.html"),
+				))
+				moved := filepath.Join(t.TempDir(), "object")
+				if err := os.Rename(file, moved); err != nil {
+					t.Fatal(err)
+				}
+				symlink(t, moved, file)
+				return file
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := newTestLocalStorage(t)
+			put(t, store, "plan.html")
+			link := test.link(t, store)
+			_, err := store.listKeys(ctx, "")
+			if err == nil || !strings.Contains(err.Error(), link) {
+				t.Fatalf("listKeys with %s linked = %v, want an error naming %q",
+					test.name, err, link)
+			}
+		})
+	}
+}
+
+// blockingSource yields its first chunk, then blocks until its context is
+// cancelled, then keeps yielding bytes, as a slow network body would.
+type blockingSource struct {
+	ctx     context.Context
+	first   []byte
+	blocked chan struct{}
+	reads   int
+}
+
+func (s *blockingSource) Read(p []byte) (int, error) {
+	s.reads++
+	if s.reads == 1 {
+		return copy(p, s.first), nil
+	}
+	if s.reads == 2 {
+		close(s.blocked)
+		<-s.ctx.Done()
+	}
+	return copy(p, "more"), nil
+}
+
+// Seek satisfies streamObject's body type. The store reads a stream once from
+// its current position and never seeks it.
+func (s *blockingSource) Seek(int64, int) (int64, error) {
+	return 0, errors.New("blockingSource does not seek")
+}
+
+// A write cancelled while its copy is blocked publishes nothing: the previous
+// object stays readable and the staged file is removed.
+func TestLocalStorageCancelledWriteNeverPublishes(t *testing.T) {
+	store := newTestLocalStorage(t)
+	const key = "plan.html"
+	if err := store.putConditionalHeaders(context.Background(), object{
+		Key: key, Body: []byte("previous"),
+	}, "", false); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	source := &blockingSource{
+		ctx: ctx, first: []byte("partial"), blocked: make(chan struct{}),
+	}
+	go func() {
+		<-source.blocked
+		cancel()
+	}()
+	err := store.putStreamConditionalHeaders(ctx, streamObject{
+		Key: key, Body: source, Size: 1 << 20,
+	}, "", false)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("cancelled write = %v, want context.Canceled", err)
+	}
+
+	got, err := st(store).getBytes(context.Background(), key, 0)
+	if err != nil || string(got) != "previous" {
+		t.Fatalf("object after a cancelled write = %q, %v; want the previous body", got, err)
+	}
+	staged, err := os.ReadDir(filepath.Join(store.dir, localTempDir))
+	if err != nil || len(staged) != 0 {
+		t.Fatalf("staging directory after a cancelled write = %v, %v; want it empty", staged, err)
+	}
+}
+
+func TestLocalStorageListingHonoursCancellation(t *testing.T) {
+	store := newTestLocalStorage(t)
+	if err := store.putConditionalHeaders(context.Background(), object{
+		Key: "plan.html", Body: []byte("plan"),
+	}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := store.listKeys(ctx, ""); !errors.Is(err, context.Canceled) {
+		t.Fatalf("listKeys with a cancelled context = %v, want context.Canceled", err)
+	}
+}
+
+// cancelWhenContext reports itself cancelled once cancelled returns true. It
+// lets a test cancel at an observable point inside an operation, such as
+// after its first deletion, without timing.
+type cancelWhenContext struct {
+	context.Context
+	cancelled func() bool
+}
+
+func (c cancelWhenContext) Err() error {
+	if c.cancelled() {
+		return context.Canceled
+	}
+	return nil
+}
+
+// A batch deletion cancelled after its first key stops there: the first
+// object is gone and every later one is untouched.
+func TestLocalStorageCancelledBatchDeleteStopsBetweenKeys(t *testing.T) {
+	store := newTestLocalStorage(t)
+	keys := []string{"first.html", "second.html", "third.html"}
+	for _, key := range keys {
+		if err := store.putConditionalHeaders(context.Background(), object{
+			Key: key, Body: []byte(key),
+		}, "", false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	firstPath := filepath.Join(store.dir, filepath.FromSlash(localObjectPath(keys[0])))
+	ctx := cancelWhenContext{
+		Context: context.Background(),
+		cancelled: func() bool {
+			_, err := os.Stat(firstPath)
+			return errors.Is(err, os.ErrNotExist)
+		},
+	}
+	if err := store.deleteKeys(ctx, keys); !errors.Is(err, context.Canceled) {
+		t.Fatalf("interrupted deleteKeys = %v, want context.Canceled", err)
+	}
+	listed, err := store.listKeys(context.Background(), "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var remaining []string
+	for _, info := range listed {
+		remaining = append(remaining, info.Key)
+	}
+	if !slices.Equal(remaining, keys[1:]) {
+		t.Fatalf("objects after an interrupted batch = %v, want %v", remaining, keys[1:])
 	}
 }
 

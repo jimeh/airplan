@@ -115,7 +115,7 @@ func (c *Client) openUpload(
 	}
 	if c.remote != nil {
 		return "", nil, "", errors.New(
-			"airplan: streaming object access requires an s3 backend",
+			"airplan: streaming object access requires an s3 or local backend",
 		)
 	}
 	if err := c.ensureStorage(ctx); err != nil {

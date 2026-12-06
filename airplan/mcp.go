@@ -309,6 +309,7 @@ func NewMCPServerWithOptions(
 		}
 		if !localFiles {
 			result.Warnings = serverSafeWarnings(result.Warnings)
+			result.Bucket = serverSafeBucket(client.cfg, result.Bucket)
 		}
 		return uploadDocumentToolContent(result), *result, nil
 	})
@@ -336,6 +337,7 @@ func NewMCPServerWithOptions(
 		}
 		if !localFiles {
 			result.Warnings = serverSafeWarnings(result.Warnings)
+			result.Bucket = serverSafeBucket(client.cfg, result.Bucket)
 		}
 		return uploadDocumentToolContent(&result.DocumentResult), *result, nil
 	}
@@ -519,7 +521,7 @@ func NewMCPServerWithOptions(
 			}
 			if !localFiles {
 				listed.Warnings = serverSafeWarnings(listed.Warnings)
-				listed.Records = serverSafeManifestRecords(listed.Records)
+				listed.Records = serverSafeManifestRecords(client.cfg, listed.Records)
 			}
 			listed.Records = filter.FilterManifestRecords(listed.Records)
 			output.Manifest = listed
@@ -580,7 +582,7 @@ func NewMCPServerWithOptions(
 		}
 		if !input.Apply || plan.State != UpgradeStateUpgradeable {
 			if !localFiles {
-				plan.Profile = ""
+				serverSafeUpgradePlan(client.cfg, plan)
 			}
 			return nil, *plan, nil
 		}
@@ -590,6 +592,7 @@ func NewMCPServerWithOptions(
 		}
 		if !localFiles {
 			result.Result.Warnings = serverSafeWarnings(result.Result.Warnings)
+			result.Result.Bucket = serverSafeBucket(client.cfg, result.Result.Bucket)
 		}
 		return uploadToolContent(&result.Result), *result, nil
 	})
@@ -612,7 +615,7 @@ func NewMCPServerWithOptions(
 			if !localFiles {
 				result.Warnings = serverSafeWarnings(result.Warnings)
 				for index := range result.Items {
-					result.Items[index].Profile = ""
+					serverSafeUpgradePlan(client.cfg, &result.Items[index])
 				}
 			}
 			return nil, *result, nil
@@ -628,10 +631,13 @@ func NewMCPServerWithOptions(
 		}
 		if !localFiles {
 			for index := range result.Items {
-				result.Items[index].Plan.Profile = ""
+				serverSafeUpgradePlan(client.cfg, &result.Items[index].Plan)
 				result.Items[index].Error = serverSafeItemError(result.Items[index].Error)
 				if upgraded := result.Items[index].Result; upgraded != nil {
 					upgraded.Result.Warnings = serverSafeWarnings(upgraded.Result.Warnings)
+					upgraded.Result.Bucket = serverSafeBucket(
+						client.cfg, upgraded.Result.Bucket,
+					)
 				}
 			}
 		}
@@ -726,10 +732,10 @@ func NewMCPServerWithOptions(
 		}
 		if !localFiles {
 			result.Warnings = serverSafeWarnings(result.Warnings)
-			result.Added = serverSafeManifestRecords(result.Added)
-			result.Enriched = serverSafeManifestRecords(result.Enriched)
-			result.Tombstoned = serverSafeManifestRecords(result.Tombstoned)
-			result.Protection = serverSafeManifestRecords(result.Protection)
+			result.Added = serverSafeManifestRecords(client.cfg, result.Added)
+			result.Enriched = serverSafeManifestRecords(client.cfg, result.Enriched)
+			result.Tombstoned = serverSafeManifestRecords(client.cfg, result.Tombstoned)
+			result.Protection = serverSafeManifestRecords(client.cfg, result.Protection)
 			for index := range result.Failures {
 				result.Failures[index].Error = serverSafeItemError(
 					result.Failures[index].Error,
@@ -770,9 +776,9 @@ func NewMCPServerWithOptions(
 		}
 		if !localFiles {
 			result.Warnings = serverSafeWarnings(result.Warnings)
-			serverSafePurgeCandidates(result.Candidates)
-			serverSafePurgeCandidates(result.Protected)
-			serverSafePurgeCandidates(result.Versioned)
+			serverSafePurgeCandidates(client.cfg, result.Candidates)
+			serverSafePurgeCandidates(client.cfg, result.Protected)
+			serverSafePurgeCandidates(client.cfg, result.Versioned)
 		}
 		return nil, *result, nil
 	})
@@ -813,8 +819,11 @@ func NewMCPServerWithOptions(
 }
 
 // serverSafeManifestRecords returns a copy of records without the server's
-// profile name. A nil input stays nil so the JSON shape is unchanged.
-func serverSafeManifestRecords(records []ManifestRecord) []ManifestRecord {
+// profile name or storage location. A nil input stays nil so the JSON shape
+// is unchanged.
+func serverSafeManifestRecords(
+	cfg *Config, records []ManifestRecord,
+) []ManifestRecord {
 	if records == nil {
 		return nil
 	}
@@ -822,16 +831,18 @@ func serverSafeManifestRecords(records []ManifestRecord) []ManifestRecord {
 	copy(safe, records)
 	for index := range safe {
 		safe[index].Profile = ""
+		safe[index].Bucket = serverSafeBucket(cfg, safe[index].Bucket)
 	}
 	return safe
 }
 
 // serverSafePurgeCandidates redacts hosted purge candidates in place, matching
 // the REST purge preview (SPEC.md §11).
-func serverSafePurgeCandidates(candidates []PurgeCandidate) {
+func serverSafePurgeCandidates(cfg *Config, candidates []PurgeCandidate) {
 	for index := range candidates {
 		candidate := &candidates[index]
 		candidate.Record.Profile = ""
+		candidate.Record.Bucket = serverSafeBucket(cfg, candidate.Record.Bucket)
 		candidate.Warnings = serverSafeWarnings(candidate.Warnings)
 		if candidate.Inspection != nil {
 			inspection := *candidate.Inspection

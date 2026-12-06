@@ -1037,20 +1037,23 @@ func TestHostedMCPHidesProtectedPurgeWarnings(t *testing.T) {
 	}
 }
 
-// TestHostedMCPRedactsNestedProgress covers hosted results whose profile names
-// and warnings sit below the top level (SPEC.md §11). Partial results reach
-// the caller through StructuredContent rather than the SDK's typed output, so
-// each tool is exercised on both paths where they differ.
+// TestHostedMCPRedactsNestedProgress covers hosted results whose profile names,
+// storage locations, and warnings sit below the top level (SPEC.md §11).
+// Partial results reach the caller through StructuredContent rather than the
+// SDK's typed output, so each tool is exercised on both paths where they
+// differ. The server uses a local backend, whose bucket is a storage path.
 func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 	const (
 		privateProfile = "private-profile"
 		privatePath    = "/private/airplan/manifest.jsonl"
+		privateStorage = "/private/airplan/storage"
 		markerKey      = "aaaaaaaaaaaaaaaaaaaaaaaaaa/.airplan.json"
 	)
 	privateWarning := "manifest not recorded: open " + privatePath + ": denied"
 	record := func() ManifestRecord {
 		return ManifestRecord{
 			Type: "upload", MarkerKey: markerKey, Profile: privateProfile,
+			Bucket: privateStorage,
 		}
 	}
 	syncResult := func() *SyncManifestResult {
@@ -1062,10 +1065,12 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 	}
 	bulkResult := func() *BulkUpgradeResult {
 		return &BulkUpgradeResult{Upgraded: 1, Items: []BulkUpgradeItemResult{{
+			Plan: UpgradeDocumentPlan{Bucket: privateStorage},
 			Result: &UpgradeDocumentResult{
 				Upgraded: true,
 				Result: Result{
 					MarkerKey: markerKey, Warnings: []string{privateWarning},
+					Bucket: privateStorage,
 				},
 			},
 		}}}
@@ -1129,11 +1134,13 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 			transport: &mcpTestTransport{
 				upgradePlan: &UpgradeDocumentPlan{
 					Target: "aaaaaaaaaaaaaaaaaaaaaaaaaa", State: UpgradeStateUpgradeable,
+					Bucket: privateStorage,
 				},
 				upgradeResult: &UpgradeDocumentResult{
 					Upgraded: true,
 					Result: Result{
 						MarkerKey: markerKey, Warnings: []string{privateWarning},
+						Bucket: privateStorage,
 					},
 				},
 			},
@@ -1154,7 +1161,9 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			client := &Client{cfg: &Config{}, remote: test.transport}
+			client := &Client{
+				cfg: &Config{Backend: BackendLocal}, remote: test.transport,
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			server := NewMCPServer(client, "test", false)
@@ -1193,8 +1202,13 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 					got, test.records, structured)
 			}
 			if strings.Contains(visible, privateProfile) ||
-				strings.Contains(visible, privatePath) {
+				strings.Contains(visible, privatePath) ||
+				strings.Contains(visible, privateStorage) {
 				t.Fatalf("server detail leaked: %s", visible)
+			}
+			if !strings.Contains(string(structured), `"bucket":"local"`) {
+				t.Fatalf("structured content does not report the local bucket: %s",
+					structured)
 			}
 		})
 	}
