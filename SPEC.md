@@ -318,14 +318,15 @@ described below.
   loads Mermaid only when such a block exists and external assets are allowed,
   using an exact pinned ECMAScript module URL, strict security, explicit
   rendering, Mermaid's classic look, and `theme: "base"` with explicit
-  variables derived from the resolved Airplan theme. Layout follows the pinned
-  release's default for each diagram type. Diagram configuration may override
-  the look and layout but not Mermaid's secure keys. At startup it serially renders and caches only the
-  themes assigned to the two mode slots plus a fixed GitHub Light print result;
-  newly selected themes are rendered lazily and stale asynchronous results are
-  ignored. A failed theme retains the last valid SVG, or readable source when
-  none has succeeded, without poisoning other themes, and leaves no Mermaid
-  error graphic elsewhere on the page. After a diagram renders
+  variables derived from the resolved Airplan theme. Layout follows the loaded
+  Mermaid release's default for each diagram type; a custom `mermaid_url` may
+  load another release. Diagram configuration may override the look and layout
+  but not Mermaid's secure keys. At startup it serially renders and caches only
+  the themes assigned to the two mode slots plus a fixed GitHub Light print
+  result; newly selected themes are rendered lazily and stale asynchronous
+  results are ignored. A failed theme retains the last valid SVG, or readable
+  source when none has succeeded, without poisoning other themes, and leaves no
+  Mermaid error graphic elsewhere on the page. After a diagram renders
   successfully, the built-in page adds an
   explicit control that opens its currently displayed SVG in one reused native
   dialog. Inline diagrams remain passive. The viewer initially fits the

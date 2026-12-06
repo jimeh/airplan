@@ -34,7 +34,10 @@ type manifest struct {
 
 type registryDocument struct {
 	DistTags map[string]string `json:"dist-tags"`
-	Time     map[string]string `json:"time"`
+	// Versions lists published releases. Time can retain entries for
+	// withdrawn releases, so only Versions decides which releases exist.
+	Versions map[string]struct{} `json:"versions"`
+	Time     map[string]string   `json:"time"`
 }
 
 type version struct{ major, minor, patch int }
@@ -71,7 +74,7 @@ func (p *majorPolicy) Set(raw string) error {
 }
 
 // newerMajorError reports an eligible newer major after any same-major
-// update has completed.
+// update attempt.
 type newerMajorError struct{ version string }
 
 func (e *newerMajorError) Error() string {
@@ -81,9 +84,16 @@ func (e *newerMajorError) Error() string {
 	)
 }
 
+// applyFunc writes an eligible update; tests replace it to observe writes.
+type applyFunc func(
+	originals map[string][]byte, currentRaw string, next release,
+) error
+
 type options struct {
 	dryRun bool
 	major  majorPolicy
+	// apply defaults to the transactional apply when nil.
+	apply applyFunc
 }
 
 func main() {
@@ -97,8 +107,8 @@ func main() {
 	flag.Var(
 		&opts.major,
 		"major",
-		"newer major handling: fail updates within the current major and "+
-			"then fails, warn only reports the newer major, allow crosses to it",
+		"newer major release policy: fail (update within the current major, "+
+			"then exit non-zero), warn (only report it), allow (cross to it)",
 	)
 	flag.Parse()
 	client := &http.Client{Timeout: 15 * time.Second}
@@ -156,10 +166,14 @@ func update(now time.Time, client *http.Client, opts options) error {
 	}
 
 	var eligible []release
-	for raw, publishedRaw := range registry.Time {
+	for raw := range registry.Versions {
 		v, parseErr := parseVersion(raw)
 		if parseErr != nil || compareVersion(v, currentVersion) <= 0 {
 			continue
+		}
+		publishedRaw, ok := registry.Time[raw]
+		if !ok {
+			return fmt.Errorf("npm registry time is missing for %s", raw)
 		}
 		published, parseErr := time.Parse(time.RFC3339Nano, publishedRaw)
 		if parseErr != nil {
@@ -184,32 +198,49 @@ func update(now time.Time, client *http.Client, opts options) error {
 		next = c
 		break
 	}
+	write := opts.apply
+	if write == nil {
+		write = apply
+	}
+	// A same-major update is written before a newer major is reported, so
+	// scheduled automation can still propose it. A failed update still
+	// reports the newer major alongside its own error.
+	var updateErr error
 	if next == nil {
 		fmt.Println("Mermaid is current; no eligible update")
 	} else {
 		url := "https://cdn.jsdelivr.net/npm/mermaid@" + next.raw +
 			"/dist/mermaid.esm.min.mjs"
 		if err := probe(client, url); err != nil {
-			return err
-		}
-		if opts.dryRun {
+			updateErr = err
+		} else if opts.dryRun {
 			fmt.Printf("would update Mermaid %s -> %s\n", current.Version, next.raw)
-		} else if err := apply(originals, current.Version, *next); err != nil {
-			return err
+		} else {
+			updateErr = write(originals, current.Version, *next)
 		}
 	}
-	// A same-major update is written before a newer major is reported, so
-	// scheduled automation can still propose it.
+	return reportNewerMajor(updateErr, newerMajor, opts.major)
+}
+
+// reportNewerMajor combines the same-major update result with the policy for
+// an eligible newer major.
+func reportNewerMajor(
+	updateErr error, newerMajor *release, policy majorPolicy,
+) error {
 	if newerMajor == nil {
-		return nil
+		return updateErr
 	}
-	if opts.major == majorWarn {
+	if policy == majorWarn {
 		fmt.Fprintf(os.Stderr,
 			"new Mermaid major available: %s (rerun with -major=%s)\n",
 			newerMajor.raw, majorAllow)
-		return nil
+		return updateErr
 	}
-	return &newerMajorError{version: newerMajor.raw}
+	majorErr := &newerMajorError{version: newerMajor.raw}
+	if updateErr == nil {
+		return majorErr
+	}
+	return errors.Join(updateErr, majorErr)
 }
 
 // apply writes next as one transaction, restoring originals on failure.
@@ -372,7 +403,7 @@ func fetchRegistry(client *http.Client) (registryDocument, error) {
 	if err := dec.Decode(&doc); err != nil {
 		return doc, err
 	}
-	if len(doc.DistTags) == 0 || len(doc.Time) == 0 {
+	if len(doc.DistTags) == 0 || len(doc.Versions) == 0 || len(doc.Time) == 0 {
 		return doc, errors.New("npm registry metadata is incomplete")
 	}
 	return doc, nil

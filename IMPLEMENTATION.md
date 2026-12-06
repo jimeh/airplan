@@ -252,12 +252,13 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   continuous zoom curve, while the shared pointer path combines one-finger pan
   with midpoint-anchored two-finger pinch zoom. Pointer-opened viewers suppress
   Safari's keyboard-only canvas focus ring until keyboard input resumes. It keeps
-  an open clone synchronized with theme swaps while retaining its view. The pin manifest
-  under `internal/deps` generates exported
-  constants; a networked updater observes a 72-hour minimum age, stays within
-  the current major, verifies jsDelivr, and refreshes generated/rendered
-  artifacts. An eligible newer major fails the updater after any same-major
-  update is written, unless a maintainer opts in to crossing it. Dependency-only updates do not alter this document or SPEC.md.
+  an open clone synchronized with theme swaps while retaining its view. The pin
+  manifest under `internal/deps` generates exported constants; a networked
+  updater observes a 72-hour minimum age, stays within the current major unless
+  run with `-major=allow`, verifies jsDelivr, and refreshes generated/rendered
+  artifacts. By default an eligible newer major fails the run after any
+  same-major update is written; dry runs write nothing. Dependency-only updates
+  do not alter this document or SPEC.md.
 - Built-in document and collection templates share authored TypeScript and CSS
   for base styling, early theme selection, runtime theme behavior, and
   theme-control markup. `web/build.ts` uses explicit Bun browser targets and
