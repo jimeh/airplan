@@ -404,6 +404,7 @@ func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
 
 		for _, target := range []string{
 			"",
+			"   ",
 			"not-an-airplan-key",
 			mdDoc.ID + "/undeclared.txt",
 			htmlDoc.URL,
@@ -415,12 +416,26 @@ func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
 			_, err = client.UpdateDocument(ctx, newLegacy(target))
 			assertSentinel(t, "UpdateDocument invalid "+target, err, ErrInvalidTarget, ErrNotFound)
 		}
+
+		mismatchRev := newRev(mdDoc.URL)
+		mismatchRev.Document.Entry.Path = "other.md"
+		_, err = client.CreateDocumentRevision(ctx, mismatchRev)
+		assertSentinel(t, "CreateDocumentRevision filename mismatch", err, ErrInvalidTarget, ErrNotFound)
+
+		mismatchLegacy := newLegacy(mdDoc.URL)
+		mismatchLegacy.Input.Name = "other.md"
+		_, err = client.UpdateDocument(ctx, mismatchLegacy)
+		assertSentinel(t, "UpdateDocument filename mismatch", err, ErrInvalidTarget, ErrNotFound)
 	})
 
 	t.Run("PlanUpgradeDocument and UpgradeDocument", func(t *testing.T) {
-		for _, target := range []string{"", "not-an-airplan-key"} {
+		for _, target := range []string{"", "   ", "not-an-airplan-key"} {
 			_, err := client.PlanUpgradeDocument(ctx, target, UpgradeDocumentOptions{})
 			assertSentinel(t, "PlanUpgradeDocument invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+		for _, force := range []bool{false, true} {
+			_, err := client.PlanUpgradeDocument(ctx, mdDoc.ID+"/typo.html", UpgradeDocumentOptions{Force: force})
+			assertSentinel(t, "PlanUpgradeDocument undeclared child", err, ErrInvalidTarget, ErrNotFound)
 		}
 
 		missingPlan, err := client.PlanUpgradeDocument(ctx, missingDir, UpgradeDocumentOptions{})

@@ -3218,7 +3218,9 @@ object does not exist (`InspectUpload`, `GetUpload`, `GetUploadTo`,
 `DeleteUpload`, `DeleteUploadWithOptions`, `ProtectUpload`, `UnprotectUpload`,
 `CreateDocumentRevision`, `UpdateDocument`, and `UpgradeDocument`, as well as
 `PlanUpgradeDocument` when a required source object is missing under an existing
-marker). `ErrInvalidTarget` reports a malformed target URL or key, a target
+marker; when `DisableManifest` is enabled, missing-marker deletion also maps
+to `ErrNotFound` / HTTP `404 upload_not_found`). `ErrInvalidTarget` reports a
+malformed or blank target URL or key, a target
 outside the configured connection or `key_prefix`, an undeclared child or
 invalid `GetOptions` selector, or an upload ineligible for revision creation or
 upgrade (`KeyFromURLOrKey` and management, revision, and upgrade operations).

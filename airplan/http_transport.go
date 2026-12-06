@@ -1190,6 +1190,21 @@ func (t *httpTransport) Purge(
 	return core, nil
 }
 
+type transportSentinelError struct {
+	sentinel error
+	err      error
+}
+
+func (e *transportSentinelError) Error() string {
+	return fmt.Sprintf("airplan: server: %v", e.err)
+}
+
+func (e *transportSentinelError) Unwrap() error { return e.err }
+
+func (e *transportSentinelError) Is(target error) bool {
+	return target == e.sentinel
+}
+
 func transportError(err error) error {
 	if err == nil || errors.Is(err, context.Canceled) ||
 		errors.Is(err, context.DeadlineExceeded) {
@@ -1208,9 +1223,9 @@ func transportError(err error) error {
 		case "revision_history_full":
 			return fmt.Errorf("%w: %w", ErrRevisionHistoryFull, err)
 		case "upload_not_found":
-			return fmt.Errorf("%w: %w", ErrNotFound, err)
+			return &transportSentinelError{sentinel: ErrNotFound, err: err}
 		case "invalid_target":
-			return fmt.Errorf("%w: %w", ErrInvalidTarget, err)
+			return &transportSentinelError{sentinel: ErrInvalidTarget, err: err}
 		}
 	}
 	return fmt.Errorf("airplan: server: %w", err)

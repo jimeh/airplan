@@ -1097,6 +1097,46 @@ func TestHostedDeleteClassifiesMissingMarkerReconciliation(t *testing.T) {
 	}
 }
 
+func TestHTTPOperationsDisableManifestMissingDeleteReturns404(t *testing.T) {
+	const token = "01234567890123456789012345678901"
+	client, err := New(context.Background(), &Config{
+		Backend:         BackendLocal,
+		StorageDir:      t.TempDir(),
+		PublicBaseURL:   "https://plans.example",
+		Repository:      "none",
+		DisableManifest: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := httpapi.NewHandler(
+		&HTTPOperations{Client: client, ServerVersion: "test"},
+		httpapi.Options{Token: token},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/uploads/delete",
+		strings.NewReader(`{"url_or_key":"zzzzzzzzzzzzzzzzzzzzzzzzzz"}`),
+	)
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 (%s)", recorder.Code, recorder.Body.String())
+	}
+	var problem httpapi.Problem
+	if err := json.NewDecoder(recorder.Body).Decode(&problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem.Code != "upload_not_found" {
+		t.Fatalf("problem = %+v, want upload_not_found", problem)
+	}
+}
+
 func manifestUploadRecord(
 	when time.Time, profile, bucket, prefix, title string,
 ) ManifestRecord {

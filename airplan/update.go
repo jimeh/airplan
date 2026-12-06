@@ -126,7 +126,7 @@ func (c *Client) CreateDocumentRevision(
 	if err := c.validate(ctx); err != nil {
 		return nil, err
 	}
-	if input.Target == "" {
+	if strings.TrimSpace(input.Target) == "" {
 		return nil, invalidTargetf("airplan: document revision target is required")
 	}
 	if input.Document.Entry.Reader == nil {
@@ -602,7 +602,7 @@ func (c *Client) reconcileRevisionAppendCommit(
 }
 
 func validateUpdateDocumentInput(input UpdateDocumentInput) error {
-	if input.Target == "" {
+	if strings.TrimSpace(input.Target) == "" {
 		return invalidTargetf("airplan: update target is required")
 	}
 	if input.Input.Reader == nil {

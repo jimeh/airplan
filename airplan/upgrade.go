@@ -163,6 +163,9 @@ func (c *Client) PlanUpgradeDocument(
 		}
 		return nil, err
 	}
+	if err := validateManagedTarget("upgrade", key, dirPrefix, marker); err != nil {
+		return nil, err
+	}
 	plan.MarkerKey = resolved.Key
 	plan.MarkerETag = markerETag
 	plan.CurrentMarkerVersion = marker.Version

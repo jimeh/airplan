@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jimeh/airplan/internal/lazyio"
@@ -19,7 +20,7 @@ func (c *Client) createBundleRevision(
 	if err := c.validate(ctx); err != nil {
 		return nil, err
 	}
-	if input.Target == "" {
+	if strings.TrimSpace(input.Target) == "" {
 		return nil, invalidTargetf("airplan: document revision target is required")
 	}
 	if input.Document.Entry.Reader == nil {
@@ -61,14 +62,23 @@ func (c *Client) createBundleRevision(
 		return nil, err
 	}
 	if latest.marker.Format != "md" || len(latest.marker.Pages) == 0 {
-		return nil, errors.New("airplan: document revisions require a source-backed Markdown entry")
+		return nil, &updateRefusalError{
+			kind: updateRefusalInvalidTarget,
+			err:  errors.New("airplan: document revisions require a source-backed Markdown entry"),
+		}
 	}
 	if input.Document.Slug != "" && SanitizeSlug(input.Document.Slug) != latest.marker.Slug {
-		return nil, errors.New("airplan: document revision cannot change the slug")
+		return nil, &updateRefusalError{
+			kind: updateRefusalInvalidTarget,
+			err:  errors.New("airplan: document revision cannot change the slug"),
+		}
 	}
 	if input.Document.Entry.Path != "" &&
 		SanitizeSlug(filenameStem(input.Document.Entry.Path)) != latest.marker.Slug {
-		return nil, errors.New("airplan: document revision entry name must match the existing document slug")
+		return nil, &updateRefusalError{
+			kind: updateRefusalInvalidTarget,
+			err:  errors.New("airplan: document revision entry name must match the existing document slug"),
+		}
 	}
 	input.Document.Slug = latest.marker.Slug
 	input.Document.RepositoryURL = latest.marker.Repo

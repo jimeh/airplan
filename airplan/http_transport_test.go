@@ -464,7 +464,8 @@ func TestTransportPreservesNotFoundAndInvalidTargetProblemErrors(t *testing.T) {
 			problem.Problem.RequestID = "request-123"
 			err := transportError(problem)
 			var got *httpapi.ProblemError
-			if !errors.Is(err, test.sentinel) || errors.Is(err, test.avoid) ||
+			if !strings.HasPrefix(err.Error(), "airplan: server: ") ||
+				!errors.Is(err, test.sentinel) || errors.Is(err, test.avoid) ||
 				!errors.As(err, &got) ||
 				got.Problem.Code != test.code ||
 				got.Problem.Status != test.status ||
@@ -472,6 +473,14 @@ func TestTransportPreservesNotFoundAndInvalidTargetProblemErrors(t *testing.T) {
 				t.Fatalf("error = %v, problem = %+v", err, got)
 			}
 		})
+	}
+
+	// Generic 400 invalid_request stays unclassified.
+	generic := transportError(httpapi.NewProblemError(
+		http.StatusBadRequest, "invalid_request", "Invalid request", "bad body",
+	))
+	if errors.Is(generic, ErrNotFound) || errors.Is(generic, ErrInvalidTarget) {
+		t.Fatalf("generic invalid_request unexpectedly matched sentinel: %v", generic)
 	}
 }
 
@@ -616,7 +625,7 @@ func TestAirplanBackendPreservesNotFoundAndInvalidTargetErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("CreateDocumentRevision", func(t *testing.T) {
+	t.Run("CreateDocumentRevision and UpdateDocument", func(t *testing.T) {
 		newRev := func(target string) CreateDocumentRevisionInput {
 			return CreateDocumentRevisionInput{
 				Target: target,
@@ -628,25 +637,53 @@ func TestAirplanBackendPreservesNotFoundAndInvalidTargetErrors(t *testing.T) {
 				},
 			}
 		}
+		newLegacy := func(target string) UpdateDocumentInput {
+			return UpdateDocumentInput{
+				Target: target,
+				Input: Input{
+					Reader: strings.NewReader("# Plan\n\nRevised.\n"),
+					Name:   "plan.md",
+				},
+			}
+		}
 
 		_, err := remote.CreateDocumentRevision(ctx, newRev(missingURL))
 		assertRemoteSentinel(t, "missing", err, ErrNotFound, ErrInvalidTarget)
+		_, err = remote.UpdateDocument(ctx, newLegacy(missingURL))
+		assertRemoteSentinel(t, "UpdateDocument missing", err, ErrNotFound, ErrInvalidTarget)
 
 		for _, target := range []string{
 			"",
+			"   ",
 			"not-a-key",
 			mdDoc.ID + "/other.html",
 			htmlDoc.URL,
 		} {
 			_, err := remote.CreateDocumentRevision(ctx, newRev(target))
 			assertRemoteSentinel(t, "invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+			_, err = remote.UpdateDocument(ctx, newLegacy(target))
+			assertRemoteSentinel(t, "UpdateDocument invalid "+target, err, ErrInvalidTarget, ErrNotFound)
 		}
+
+		mismatchRev := newRev(mdDoc.URL)
+		mismatchRev.Document.Entry.Path = "other.md"
+		_, err = remote.CreateDocumentRevision(ctx, mismatchRev)
+		assertRemoteSentinel(t, "CreateDocumentRevision filename mismatch", err, ErrInvalidTarget, ErrNotFound)
+
+		mismatchLegacy := newLegacy(mdDoc.URL)
+		mismatchLegacy.Input.Name = "other.md"
+		_, err = remote.UpdateDocument(ctx, mismatchLegacy)
+		assertRemoteSentinel(t, "UpdateDocument filename mismatch", err, ErrInvalidTarget, ErrNotFound)
 	})
 
 	t.Run("PlanUpgradeDocument and UpgradeDocument", func(t *testing.T) {
-		for _, target := range []string{"", "not-a-key"} {
+		for _, target := range []string{"", "   ", "not-a-key"} {
 			_, err := remote.PlanUpgradeDocument(ctx, target, UpgradeDocumentOptions{})
 			assertRemoteSentinel(t, "PlanUpgradeDocument invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+		for _, force := range []bool{false, true} {
+			_, err := remote.PlanUpgradeDocument(ctx, mdDoc.ID+"/typo.html", UpgradeDocumentOptions{Force: force})
+			assertRemoteSentinel(t, "PlanUpgradeDocument undeclared child", err, ErrInvalidTarget, ErrNotFound)
 		}
 
 		_, err := remote.PlanUpgradeDocument(ctx, missingSourceDoc.ID, UpgradeDocumentOptions{})
