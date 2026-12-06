@@ -563,6 +563,9 @@ try {
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: "strict",
+          // Without this, a failed render leaves Mermaid's error graphic in
+          // a temporary container appended to body.
+          suppressErrorRendering: true,
           // Mermaid merges this list with its own secure keys.
           secure: ["theme", "themeVariables", "themeCSS", "darkMode"],
           theme: "base",

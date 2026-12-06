@@ -324,7 +324,8 @@ described below.
   themes assigned to the two mode slots plus a fixed GitHub Light print result;
   newly selected themes are rendered lazily and stale asynchronous results are
   ignored. A failed theme retains the last valid SVG, or readable source when
-  none has succeeded, without poisoning other themes. After a diagram renders
+  none has succeeded, without poisoning other themes, and leaves no Mermaid
+  error graphic elsewhere on the page. After a diagram renders
   successfully, the built-in page adds an
   explicit control that opens its currently displayed SVG in one reused native
   dialog. Inline diagrams remain passive. The viewer initially fits the

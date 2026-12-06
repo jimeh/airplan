@@ -16,6 +16,7 @@ const execFileAsync = promisify(execFile);
 const here = dirname(fileURLToPath(import.meta.url));
 const fixturePath = join(here, "testdata", "real-mermaid.md");
 const shortFixturePath = join(here, "testdata", "scroll-overflow.md");
+const brokenFixturePath = join(here, "testdata", "real-mermaid-broken.md");
 const manifestPath = join(repoRoot, "internal", "deps", "mermaid.json");
 const packageJSONPath = join(repoRoot, "package.json");
 
@@ -48,6 +49,7 @@ test.beforeAll(async () => {
   tempRoot = await mkdtemp(join(tmpdir(), "airplan-real-mermaid-"));
   const outputPath = join(tempRoot, "index.html");
   const shortOutputPath = join(tempRoot, "short.html");
+  const brokenOutputPath = join(tempRoot, "broken.html");
   await execFileAsync(
     binaryPath,
     ["preview", "--repo", "none", "--output", outputPath, fixturePath],
@@ -58,12 +60,19 @@ test.beforeAll(async () => {
     ["preview", "--repo", "none", "--output", shortOutputPath, shortFixturePath],
     { cwd: repoRoot, env: cleanEnv() },
   );
+  await execFileAsync(
+    binaryPath,
+    ["preview", "--repo", "none", "--output", brokenOutputPath, brokenFixturePath],
+    { cwd: repoRoot, env: cleanEnv() },
+  );
   const html = await readFile(outputPath);
   const shortHTML = await readFile(shortOutputPath);
+  const brokenHTML = await readFile(brokenOutputPath);
   expect(html.toString()).toContain(`${mermaidDistURL}mermaid.esm.min.mjs`);
 
   server = createServer((request, response) => {
-    const body = request.url === "/" ? html : request.url === "/short" ? shortHTML : null;
+    const pages: Record<string, Buffer> = { "/": html, "/short": shortHTML, "/broken": brokenHTML };
+    const body = request.url ? (pages[request.url] ?? null) : null;
     if (body === null) {
       response.writeHead(404).end();
       return;
@@ -191,4 +200,25 @@ test("short documents do not overflow after the real Mermaid runtime loads", asy
     scrollHeight: document.documentElement.scrollHeight,
   }));
   expect(viewportGeometry.scrollHeight).toBe(viewportGeometry.clientHeight);
+});
+
+test("failed diagrams leave no Mermaid error graphic behind", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers the real runtime");
+
+  await routeMermaidRuntime(page);
+  await page.goto(`${baseURL}/broken`);
+
+  const diagrams = page.locator("pre.mermaid");
+  await expect(diagrams.first().locator(":scope > svg")).toContainText("Rendered");
+  await expect(diagrams.nth(1)).toHaveClass(/mermaid-failed/);
+  await expect(diagrams.nth(1)).toContainText("this is not valid ][");
+  // The dark variant is shown only after every diagram's dark render,
+  // including the failed one, has finished.
+  await page.getByRole("button", { name: "Appearance" }).click();
+  await page.getByRole("button", { name: "Dark", exact: true }).click();
+  await expect(diagrams.first().locator(":scope > svg#airplan-mermaid-github-dark-0")).toHaveCount(
+    1,
+  );
+  await expect(page.locator("body > [id^='dairplan-mermaid-']")).toHaveCount(0);
+  await expect(page.getByText("Syntax error in text")).toHaveCount(0);
 });
