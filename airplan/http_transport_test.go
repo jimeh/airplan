@@ -9,9 +9,12 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/jimeh/airplan/internal/httpapi"
 )
@@ -438,6 +441,721 @@ func TestTransportPreservesStableCapacityErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTransportPreservesNotFoundAndInvalidTargetProblemErrors(t *testing.T) {
+	for _, test := range []struct {
+		code     string
+		status   int
+		sentinel error
+		avoid    error
+	}{
+		{
+			code: "upload_not_found", status: http.StatusNotFound,
+			sentinel: ErrNotFound, avoid: ErrInvalidTarget,
+		},
+		{
+			code: "invalid_target", status: http.StatusUnprocessableEntity,
+			sentinel: ErrInvalidTarget, avoid: ErrNotFound,
+		},
+	} {
+		t.Run(test.code, func(t *testing.T) {
+			problem := httpapi.NewProblemError(
+				test.status, test.code, "Refusal", "detail",
+			)
+			problem.Problem.RequestID = "request-123"
+			err := transportError(problem)
+			var got *httpapi.ProblemError
+			if !strings.HasPrefix(err.Error(), "airplan: server: ") ||
+				!errors.Is(err, test.sentinel) || errors.Is(err, test.avoid) ||
+				!errors.As(err, &got) ||
+				got.Problem.Code != test.code ||
+				got.Problem.Status != test.status ||
+				got.Problem.RequestID != "request-123" {
+				t.Fatalf("error = %v, problem = %+v", err, got)
+			}
+		})
+	}
+
+	// Generic 400 invalid_request stays unclassified.
+	generic := transportError(httpapi.NewProblemError(
+		http.StatusBadRequest, "invalid_request", "Invalid request", "bad body",
+	))
+	if errors.Is(generic, ErrNotFound) || errors.Is(generic, ErrInvalidTarget) {
+		t.Fatalf("generic invalid_request unexpectedly matched sentinel: %v", generic)
+	}
+}
+
+func TestAirplanBackendPreservesNotFoundAndInvalidTargetErrors(t *testing.T) {
+	ctx := context.Background()
+	const token = "01234567890123456789012345678901"
+	storageDir := t.TempDir()
+	manifestPath := filepath.Join(t.TempDir(), "manifest.jsonl")
+
+	serverClient, err := New(ctx, &Config{
+		Backend:       BackendLocal,
+		StorageDir:    storageDir,
+		PublicBaseURL: "https://plans.example.com",
+		ManifestPath:  manifestPath,
+		Repository:    "none",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mdDoc, err := serverClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Plan\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlDoc, err := serverClient.Upload(ctx, Input{
+		Reader: strings.NewReader("<!doctype html><title>HTML</title>"),
+		Name:   "page.html",
+		Format: "html",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	collection, err := serverClient.UploadFiles(ctx, FilesInput{
+		Files: []FileInput{{
+			Name:   "notes.txt",
+			Reader: strings.NewReader("notes\n"),
+			Size:   6,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	customTemplatePath := filepath.Join(t.TempDir(), "custom.html")
+	if err := os.WriteFile(
+		customTemplatePath,
+		[]byte(`<!doctype html><title>{{.Title}}</title>{{.RenderedHTML}}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	customClient, err := New(ctx, &Config{
+		Backend:       BackendLocal,
+		StorageDir:    storageDir,
+		PublicBaseURL: "https://plans.example.com",
+		ManifestPath:  manifestPath,
+		Template:      customTemplatePath,
+		Repository:    "none",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	customDoc, err := customClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Custom\n\nInitial.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setRenderGeneration := func(doc *Result, generation int) {
+		t.Helper()
+		raw, _, _, err := customClient.st.getBytesWithETag(ctx, doc.MarkerKey, MaxMarkerSize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		marker, err := DecodeUploadMarker(raw, doc.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		marker.Render.Generation = generation
+		encoded, err := EncodeUploadMarker(*marker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := customClient.st.put(ctx, object{
+			Key:         doc.MarkerKey,
+			Body:        encoded,
+			ContentType: markerContentType,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	olderCustomDoc, err := customClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Older custom\n\nInitial.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setRenderGeneration(olderCustomDoc, RendererGeneration-1)
+	damagedOlderCustomDoc, err := customClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Damaged older custom\n\nInitial.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setRenderGeneration(damagedOlderCustomDoc, RendererGeneration-1)
+	if err := customClient.st.put(ctx, object{
+		Key:         damagedOlderCustomDoc.Key,
+		Body:        []byte("<html>damaged</html>"),
+		ContentType: pageContentType,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	missingPageCustomDoc, err := customClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Missing page custom\n\nInitial.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := customClient.st.deleteObject(ctx, missingPageCustomDoc.Key); err != nil {
+		t.Fatal(err)
+	}
+	newerBuiltinDoc, err := serverClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Newer builtin\n\nInitial.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setRenderGeneration(newerBuiltinDoc, RendererGeneration+1)
+	makeCustomChain := func(seed string) (*Result, *UpdateDocumentResult) {
+		t.Helper()
+		rev1, err := customClient.Upload(ctx, Input{
+			Reader: strings.NewReader("# " + seed + "\n\nFirst.\n"),
+			Name:   "plan.md",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev2, err := customClient.UpdateDocument(ctx, UpdateDocumentInput{
+			Target: rev1.URL,
+			Input: Input{
+				Reader: strings.NewReader("# " + seed + "\n\nSecond.\n"),
+				Name:   "plan.md",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rev1, rev2
+	}
+	customChainLatestRev1, customChainLatestRev2 := makeCustomChain("Latest Missing")
+	if err := customClient.st.deleteObject(ctx, customChainLatestRev2.Key); err != nil {
+		t.Fatal(err)
+	}
+	customChainPrevRev1, customChainPrevRev2 := makeCustomChain("Prev Missing")
+	if err := customClient.st.deleteObject(ctx, customChainPrevRev1.Key); err != nil {
+		t.Fatal(err)
+	}
+	customChainReplicaRev1, customChainReplicaRev2 := makeCustomChain("Prev Replica Missing")
+	if err := customClient.st.deleteObject(ctx, customChainReplicaRev1.Key); err != nil {
+		t.Fatal(err)
+	}
+	if err := customClient.st.deleteObject(ctx, customChainReplicaRev2.ID+"/"+VersionsFilename); err != nil {
+		t.Fatal(err)
+	}
+	customChainRev1MetaRev1, customChainRev1MetaRev2 := makeCustomChain("Rev1 Meta Missing")
+	if err := customClient.st.deleteObject(ctx, customChainRev1MetaRev1.ID+"/"+VersionsFilename); err != nil {
+		t.Fatal(err)
+	}
+	newerChainRev1, err := serverClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Newer Chain\n\nFirst.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newerChainRev2, err := serverClient.UpdateDocument(ctx, UpdateDocumentInput{
+		Target: newerChainRev1.URL,
+		Input: Input{
+			Reader: strings.NewReader("# Newer Chain\n\nSecond.\n"),
+			Name:   "plan.md",
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setRenderGeneration(newerChainRev1, RendererGeneration+1)
+	setRenderGeneration(&newerChainRev2.Result, RendererGeneration+1)
+	if err := serverClient.st.deleteObject(ctx, newerChainRev1.ID+"/"+VersionsFilename); err != nil {
+		t.Fatal(err)
+	}
+	v3MissingSourceDir := strings.Repeat("v", 26)
+	v3Page := []byte("old")
+	v3Source := []byte("# Plan\n")
+	v3MarkerBody, err := EncodeUploadMarker(UploadMarker{
+		Schema: MarkerSchema, Version: 3, Directory: v3MissingSourceDir,
+		CreatedAt: time.Now().UTC().Truncate(time.Second), Kind: UploadKindDocument,
+		Slug: "plan", Format: "md", Objects: []MarkerObject{
+			{Name: "plan.html", Role: MarkerRolePage, Bytes: int64(len(v3Page)), ContentType: pageContentType},
+			{Name: "plan.md", Role: MarkerRoleSource, Bytes: int64(len(v3Source)), ContentType: sourceContentType},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := serverClient.st.put(ctx, object{
+		Key:         v3MissingSourceDir + "/" + MarkerFilename,
+		Body:        v3MarkerBody,
+		ContentType: markerContentType,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := serverClient.st.put(ctx, object{
+		Key:         v3MissingSourceDir + "/plan.html",
+		Body:        v3Page,
+		ContentType: pageContentType,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v3MissingSourceURL := "https://plans.example.com/" + v3MissingSourceDir + "/plan.html"
+	missingPayloadDoc, err := serverClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Missing payload\n"),
+		Name:   "missing-payload.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := serverClient.st.deleteObject(ctx, missingPayloadDoc.Key); err != nil {
+		t.Fatal(err)
+	}
+	missingSourceDoc, err := serverClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Missing source\n"),
+		Name:   "missing-source.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := serverClient.st.deleteObject(ctx, missingSourceDoc.SourceKey); err != nil {
+		t.Fatal(err)
+	}
+
+	handler, err := httpapi.NewHandler(
+		&HTTPOperations{Client: serverClient, ServerVersion: "test"},
+		httpapi.Options{Token: token},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	remote, err := New(ctx, &Config{
+		Backend:    BackendAirplan,
+		APIURL:     server.URL,
+		APIToken:   token,
+		Repository: "none",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	missingDir := strings.Repeat("z", 26)
+	missingURL := "https://plans.example.com/" + missingDir + "/plan.html"
+
+	assertRemoteSentinel := func(t *testing.T, name string, err, want, avoid error) {
+		t.Helper()
+		if !errors.Is(err, want) {
+			t.Fatalf("%s: error = %v, want %v", name, err, want)
+		}
+		if avoid != nil && errors.Is(err, avoid) {
+			t.Fatalf("%s: error = %v unexpectedly matched %v", name, err, avoid)
+		}
+	}
+
+	t.Run("InspectUpload", func(t *testing.T) {
+		_, err := remote.InspectUpload(ctx, missingDir)
+		assertRemoteSentinel(t, "missing", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, target := range []string{"", "not-a-key", mdDoc.ID + "/nested/file"} {
+			_, err := remote.InspectUpload(ctx, target)
+			assertRemoteSentinel(t, "invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("GetUpload", func(t *testing.T) {
+		_, err := remote.GetUpload(ctx, missingDir, GetOptions{})
+		assertRemoteSentinel(t, "missing marker", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = remote.GetUpload(ctx, missingPayloadDoc.ID, GetOptions{})
+		assertRemoteSentinel(t, "missing payload", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, target := range []string{"", "not-a-key", mdDoc.ID + "/other.html"} {
+			_, err := remote.GetUpload(ctx, target, GetOptions{})
+			assertRemoteSentinel(t, "invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("DeleteUpload and DeleteUploadWithOptions", func(t *testing.T) {
+		_, err := remote.DeleteUpload(ctx, missingDir)
+		assertRemoteSentinel(t, "DeleteUpload missing", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = remote.DeleteUploadWithOptions(ctx, missingURL, DeleteOptions{Force: true})
+		assertRemoteSentinel(t, "DeleteUploadWithOptions missing", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, target := range []string{"", "not-a-key", mdDoc.ID + "/other.html"} {
+			_, err := remote.DeleteUpload(ctx, target)
+			assertRemoteSentinel(t, "DeleteUpload invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+
+			_, err = remote.DeleteUploadWithOptions(ctx, target, DeleteOptions{Force: true})
+			assertRemoteSentinel(t, "DeleteUploadWithOptions invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("ProtectUpload and UnprotectUpload", func(t *testing.T) {
+		_, err := remote.ProtectUpload(ctx, missingDir, "")
+		assertRemoteSentinel(t, "ProtectUpload missing", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = remote.UnprotectUpload(ctx, missingURL)
+		assertRemoteSentinel(t, "UnprotectUpload missing", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, target := range []string{"", "not-a-key", mdDoc.ID + "/other.html"} {
+			_, err := remote.ProtectUpload(ctx, target, "")
+			assertRemoteSentinel(t, "ProtectUpload invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+
+			_, err = remote.UnprotectUpload(ctx, target)
+			assertRemoteSentinel(t, "UnprotectUpload invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("CreateDocumentRevision and UpdateDocument", func(t *testing.T) {
+		newRev := func(target string) CreateDocumentRevisionInput {
+			return CreateDocumentRevisionInput{
+				Target: target,
+				Document: DocumentInput{
+					Entry: PageInput{
+						Reader: strings.NewReader("# Plan\n\nRevised.\n"),
+						Path:   "plan.md",
+					},
+				},
+			}
+		}
+		newLegacy := func(target string) UpdateDocumentInput {
+			return UpdateDocumentInput{
+				Target: target,
+				Input: Input{
+					Reader: strings.NewReader("# Plan\n\nRevised.\n"),
+					Name:   "plan.md",
+				},
+			}
+		}
+
+		_, err := remote.CreateDocumentRevision(ctx, newRev(missingURL))
+		assertRemoteSentinel(t, "missing", err, ErrNotFound, ErrInvalidTarget)
+		_, err = remote.UpdateDocument(ctx, newLegacy(missingURL))
+		assertRemoteSentinel(t, "UpdateDocument missing", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, target := range []string{
+			"",
+			"   ",
+			"not-a-key",
+			mdDoc.ID + "/other.html",
+			htmlDoc.URL,
+		} {
+			_, err := remote.CreateDocumentRevision(ctx, newRev(target))
+			assertRemoteSentinel(t, "invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+			_, err = remote.UpdateDocument(ctx, newLegacy(target))
+			assertRemoteSentinel(t, "UpdateDocument invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+
+		assertRemoteProblem := func(
+			t *testing.T, name string, err, want, avoid error, status int, code string,
+		) {
+			t.Helper()
+			assertRemoteSentinel(t, name, err, want, avoid)
+			var problem *httpapi.ProblemError
+			if !errors.As(err, &problem) ||
+				problem.Problem.Status != status ||
+				problem.Problem.Code != code {
+				t.Fatalf("%s: problem = %+v, err = %v, want %d %s", name, problem, err, status, code)
+			}
+		}
+
+		for _, tc := range []struct {
+			name   string
+			revIn  CreateDocumentRevisionInput
+			legacy UpdateDocumentInput
+			want   error
+			avoid  error
+			status int
+			code   string
+		}{
+			{
+				name:   "v3 missing source",
+				revIn:  newRev(v3MissingSourceURL),
+				legacy: newLegacy(v3MissingSourceURL),
+				want:   ErrNotFound,
+				avoid:  ErrInvalidTarget,
+				status: http.StatusNotFound,
+				code:   "upload_not_found",
+			},
+			{
+				name:   "undeclared html child",
+				revIn:  newRev(htmlDoc.ID + "/typo.html"),
+				legacy: newLegacy(htmlDoc.ID + "/typo.html"),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "undeclared collection child",
+				revIn:  newRev(collection.ID + "/typo.html"),
+				legacy: newLegacy(collection.ID + "/typo.html"),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "collection url",
+				revIn:  newRev(collection.URL),
+				legacy: newLegacy(collection.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom template mismatch",
+				revIn:  newRev(customDoc.URL),
+				legacy: newLegacy(customDoc.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "older renderer ineligible custom template",
+				revIn:  newRev(olderCustomDoc.URL),
+				legacy: newLegacy(olderCustomDoc.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "damaged older renderer custom template",
+				revIn:  newRev(damagedOlderCustomDoc.URL),
+				legacy: newLegacy(damagedOlderCustomDoc.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "missing page custom template",
+				revIn:  newRev(missingPageCustomDoc.URL),
+				legacy: newLegacy(missingPageCustomDoc.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "newer renderer generation builtin",
+				revIn:  newRev(newerBuiltinDoc.URL),
+				legacy: newLegacy(newerBuiltinDoc.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain latest missing page from rev 1",
+				revIn:  newRev(customChainLatestRev1.URL),
+				legacy: newLegacy(customChainLatestRev1.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain latest missing page from rev 2",
+				revIn:  newRev(customChainLatestRev2.URL),
+				legacy: newLegacy(customChainLatestRev2.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain predecessor missing page from rev 1",
+				revIn:  newRev(customChainPrevRev1.URL),
+				legacy: newLegacy(customChainPrevRev1.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain predecessor missing page from rev 2",
+				revIn:  newRev(customChainPrevRev2.URL),
+				legacy: newLegacy(customChainPrevRev2.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain predecessor missing page and rev 2 replica from rev 1",
+				revIn:  newRev(customChainReplicaRev1.URL),
+				legacy: newLegacy(customChainReplicaRev1.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain predecessor missing page and rev 2 replica from rev 2",
+				revIn:  newRev(customChainReplicaRev2.URL),
+				legacy: newLegacy(customChainReplicaRev2.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain missing rev 1 replica from rev 1",
+				revIn:  newRev(customChainRev1MetaRev1.URL),
+				legacy: newLegacy(customChainRev1MetaRev1.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain missing rev 1 replica from rev 2",
+				revIn:  newRev(customChainRev1MetaRev2.URL),
+				legacy: newLegacy(customChainRev1MetaRev2.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "newer generation chain missing rev 1 replica from rev 1",
+				revIn:  newRev(newerChainRev1.URL),
+				legacy: newLegacy(newerChainRev1.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "newer generation chain missing rev 1 replica from rev 2",
+				revIn:  newRev(newerChainRev2.URL),
+				legacy: newLegacy(newerChainRev2.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name: "identical custom template mismatch",
+				revIn: CreateDocumentRevisionInput{
+					Target: customDoc.URL,
+					Document: DocumentInput{
+						Entry: PageInput{
+							Reader: strings.NewReader("# Custom\n\nInitial.\n"),
+							Path:   "plan.md",
+						},
+					},
+				},
+				legacy: UpdateDocumentInput{
+					Target: customDoc.URL,
+					Input: Input{
+						Reader: strings.NewReader("# Custom\n\nInitial.\n"),
+						Name:   "plan.md",
+					},
+				},
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+		} {
+			_, err := remote.CreateDocumentRevision(ctx, tc.revIn)
+			assertRemoteProblem(t, "CreateDocumentRevision "+tc.name, err, tc.want, tc.avoid, tc.status, tc.code)
+			_, err = remote.UpdateDocument(ctx, tc.legacy)
+			assertRemoteProblem(t, "UpdateDocument "+tc.name, err, tc.want, tc.avoid, tc.status, tc.code)
+		}
+
+		mismatchRev := newRev(mdDoc.URL)
+		mismatchRev.Document.Entry.Path = "other.md"
+		_, err = remote.CreateDocumentRevision(ctx, mismatchRev)
+		assertRemoteSentinel(t, "CreateDocumentRevision filename mismatch", err, ErrInvalidTarget, ErrNotFound)
+
+		mismatchLegacy := newLegacy(mdDoc.URL)
+		mismatchLegacy.Input.Name = "other.md"
+		_, err = remote.UpdateDocument(ctx, mismatchLegacy)
+		assertRemoteSentinel(t, "UpdateDocument filename mismatch", err, ErrInvalidTarget, ErrNotFound)
+	})
+
+	t.Run("PlanUpgradeDocument and UpgradeDocument", func(t *testing.T) {
+		for _, target := range []string{"", "   ", "not-a-key"} {
+			_, err := remote.PlanUpgradeDocument(ctx, target, UpgradeDocumentOptions{})
+			assertRemoteSentinel(t, "PlanUpgradeDocument invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+		for _, force := range []bool{false, true} {
+			_, err := remote.PlanUpgradeDocument(ctx, mdDoc.ID+"/typo.html", UpgradeDocumentOptions{Force: force})
+			assertRemoteSentinel(t, "PlanUpgradeDocument undeclared child", err, ErrInvalidTarget, ErrNotFound)
+		}
+
+		_, err := remote.PlanUpgradeDocument(ctx, missingSourceDoc.ID, UpgradeDocumentOptions{})
+		assertRemoteSentinel(t, "PlanUpgradeDocument missing source", err, ErrNotFound, ErrInvalidTarget)
+
+		missingPlan, err := remote.PlanUpgradeDocument(ctx, missingDir, UpgradeDocumentOptions{})
+		if err != nil || missingPlan.State != UpgradeStateMissing {
+			t.Fatalf("plan = %+v, error = %v", missingPlan, err)
+		}
+
+		_, err = remote.UpgradeDocument(ctx, *missingPlan)
+		assertRemoteSentinel(t, "UpgradeDocument missing", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = remote.UpgradeDocument(ctx, UpgradeDocumentPlan{
+			Target:                   missingDir,
+			State:                    UpgradeStateCurrent,
+			TargetMarkerVersion:      MarkerVersion,
+			TargetProducerVersion:    "0.8.0",
+			TargetRendererGeneration: RendererGeneration,
+		})
+		assertRemoteSentinel(t, "UpgradeDocument stale missing", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, plan := range []UpgradeDocumentPlan{
+			{
+				Target:                   "",
+				State:                    UpgradeStateCurrent,
+				TargetMarkerVersion:      MarkerVersion,
+				TargetProducerVersion:    "0.8.0",
+				TargetRendererGeneration: RendererGeneration,
+			},
+			{
+				Target:                   "not-a-key",
+				State:                    UpgradeStateCurrent,
+				TargetMarkerVersion:      MarkerVersion,
+				TargetProducerVersion:    "0.8.0",
+				TargetRendererGeneration: RendererGeneration,
+			},
+			{
+				Target:                   htmlDoc.URL,
+				State:                    UpgradeStateIneligible,
+				TargetMarkerVersion:      MarkerVersion,
+				TargetProducerVersion:    "0.8.0",
+				TargetRendererGeneration: RendererGeneration,
+			},
+			{
+				Target:                   htmlDoc.URL,
+				State:                    UpgradeStateCurrent,
+				TargetMarkerVersion:      MarkerVersion,
+				TargetProducerVersion:    "0.8.0",
+				TargetRendererGeneration: RendererGeneration,
+			},
+		} {
+			_, err := remote.UpgradeDocument(ctx, plan)
+			assertRemoteSentinel(t, "UpgradeDocument invalid "+plan.Target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
 }
 
 func TestAirplanBackendPreflightsAdvertisedPageLimit(t *testing.T) {

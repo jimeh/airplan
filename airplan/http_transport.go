@@ -636,6 +636,9 @@ func (t *httpTransport) CreateDocumentRevision(
 func (t *httpTransport) PlanUpgradeDocument(
 	ctx context.Context, target string, opts UpgradeDocumentOptions,
 ) (*UpgradeDocumentPlan, error) {
+	if target == "" {
+		return nil, invalidTargetf("airplan: upload target is required")
+	}
 	result, err := t.client.PlanDocumentUpgrade(ctx, httpapi.UpgradePlanRequest{Target: target, Force: opts.Force})
 	if err != nil {
 		return nil, transportError(err)
@@ -813,6 +816,9 @@ func (t *httpTransport) ListRemote(
 func (t *httpTransport) InspectUpload(
 	ctx context.Context, target string,
 ) (*UploadInspection, error) {
+	if target == "" {
+		return nil, invalidTargetf("airplan: upload target is required")
+	}
 	result, err := t.client.InspectUpload(ctx, httpapi.TargetRequest{
 		URLOrKey: target,
 	})
@@ -949,6 +955,9 @@ func (t *httpTransport) InspectRemoteUploads(
 func (t *httpTransport) GetUploadTo(
 	ctx context.Context, target string, opts GetOptions, dst io.Writer,
 ) (string, error) {
+	if target == "" {
+		return "", invalidTargetf("airplan: upload target is required")
+	}
 	download, err := t.client.GetUpload(ctx, httpapi.GetUploadRequest{
 		URLOrKey: target, Source: opts.Source, Diff: opts.Diff,
 		Page: opts.Page, Asset: opts.Asset,
@@ -977,6 +986,9 @@ func (t *httpTransport) GetUpload(
 func (t *httpTransport) DeleteUpload(
 	ctx context.Context, target string, opts DeleteOptions,
 ) (*DeleteResult, error) {
+	if target == "" {
+		return nil, invalidTargetf("airplan: upload target is required")
+	}
 	result, err := t.client.DeleteUpload(ctx, httpapi.DeleteRequest{
 		URLOrKey: target, Force: opts.Force,
 	})
@@ -1006,6 +1018,9 @@ func (t *httpTransport) DeleteUpload(
 func (t *httpTransport) ProtectUpload(
 	ctx context.Context, target, reason string,
 ) (*ProtectionResult, error) {
+	if target == "" {
+		return nil, invalidTargetf("airplan: upload target is required")
+	}
 	result, err := t.client.ProtectUpload(ctx, httpapi.ProtectRequest{
 		URLOrKey: target, Reason: reason,
 	})
@@ -1018,6 +1033,9 @@ func (t *httpTransport) ProtectUpload(
 func (t *httpTransport) UnprotectUpload(
 	ctx context.Context, target string,
 ) (*ProtectionResult, error) {
+	if target == "" {
+		return nil, invalidTargetf("airplan: upload target is required")
+	}
 	result, err := t.client.UnprotectUpload(ctx, httpapi.TargetRequest{
 		URLOrKey: target,
 	})
@@ -1172,6 +1190,21 @@ func (t *httpTransport) Purge(
 	return core, nil
 }
 
+type transportSentinelError struct {
+	sentinel error
+	err      error
+}
+
+func (e *transportSentinelError) Error() string {
+	return fmt.Sprintf("airplan: server: %v", e.err)
+}
+
+func (e *transportSentinelError) Unwrap() error { return e.err }
+
+func (e *transportSentinelError) Is(target error) bool {
+	return target == e.sentinel
+}
+
 func transportError(err error) error {
 	if err == nil || errors.Is(err, context.Canceled) ||
 		errors.Is(err, context.DeadlineExceeded) {
@@ -1189,6 +1222,10 @@ func transportError(err error) error {
 			return fmt.Errorf("%w: %w", ErrInputTooLarge, err)
 		case "revision_history_full":
 			return fmt.Errorf("%w: %w", ErrRevisionHistoryFull, err)
+		case "upload_not_found":
+			return &transportSentinelError{sentinel: ErrNotFound, err: err}
+		case "invalid_target":
+			return &transportSentinelError{sentinel: ErrInvalidTarget, err: err}
 		}
 	}
 	return fmt.Errorf("airplan: server: %w", err)

@@ -35,6 +35,17 @@ func (e *upgradeRefusalError) Error() string {
 	return fmt.Sprintf("airplan: document is %s: %s", e.state, e.reason)
 }
 
+func (e *upgradeRefusalError) Is(target error) bool {
+	switch e.state {
+	case UpgradeStateMissing:
+		return target == ErrNotFound
+	case UpgradeStateIneligible:
+		return target == ErrInvalidTarget
+	default:
+		return false
+	}
+}
+
 func refuseUpgrade(plan UpgradeDocumentPlan) error {
 	return &upgradeRefusalError{state: plan.State, reason: plan.Reason}
 }
@@ -150,6 +161,9 @@ func (c *Client) PlanUpgradeDocument(
 			plan.State, plan.Reason = UpgradeStateInvalid, "ownership marker is invalid"
 			return plan, nil
 		}
+		return nil, err
+	}
+	if err := validateManagedTarget("upgrade", key, dirPrefix, marker); err != nil {
 		return nil, err
 	}
 	plan.MarkerKey = resolved.Key

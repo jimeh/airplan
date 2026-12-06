@@ -182,9 +182,12 @@ cannot interrupt an arbitrary `io.Reader`, so a caller that retains the reader
 must still unblock or close it.
 
 Invalid document paths, generated-name collisions, and explicit asset
-content-type errors support `errors.As` with `InvalidDocumentInputError`. Use
-`go doc github.com/jimeh/airplan/airplan` to inspect the other public sentinel
-errors in the version selected by your module.
+content-type errors support `errors.As` with `InvalidDocumentInputError`.
+Missing uploads, ownership markers, or stored objects match `ErrNotFound` with
+`errors.Is`, and invalid or ineligible management targets match
+`ErrInvalidTarget` with `errors.Is`, across both direct-storage and HTTP
+backends. Use `go doc github.com/jimeh/airplan/airplan` to inspect the other
+public sentinel errors in the version selected by your module.
 
 The public library contract is specified in [SPEC.md section
 11](../SPEC.md#11-backends-http-server-rest-api-and-mcp).

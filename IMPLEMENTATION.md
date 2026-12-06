@@ -385,6 +385,8 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
 - Public API boundaries: `New`, `RenderInput`, and every `Client` operation
   reject nil contexts; zero-value or nil clients return
   `ErrUninitializedClient`; and `PublicURL` reports a nil config as an error.
+  Target and absence errors match `ErrInvalidTarget` and `ErrNotFound` with
+  `errors.Is` across direct-storage and HTTP backends.
   Cancellation stops waiting for arbitrary input readers, but callers must
   still unblock or close a retained reader because Go cannot interrupt it.
 - Key randomness: `crypto/rand` — never `math/rand` (spec requires a

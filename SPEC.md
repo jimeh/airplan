@@ -3049,8 +3049,9 @@ HTTP or duplicating business rules.
 HTTP problem codes preserve stable public error identity across backends:
 `input_too_large` and the multipart-envelope `request_too_large` map to
 `ErrInputTooLarge`, `revision_history_full` maps to `ErrRevisionHistoryFull`,
-and conditional mutation conflict codes map to `ErrConflict`, while the server
-problem details remain available.
+`upload_not_found` maps to `ErrNotFound`, `invalid_target` maps to
+`ErrInvalidTarget`, and conditional mutation conflict codes map to
+`ErrConflict`, while the server problem details remain available.
 
 For an `airplan` backend, request attributes such as format, title, slug,
 language, repository URL, and lower size limits remain portable. Explicit S3
@@ -3203,6 +3204,29 @@ temporary source and generated-page sinks, then atomically publishes a new
 directory and returns non-fatal rendering warnings. Upload and output-directory
 preview use this temporary-file pipeline. `RenderInput` remains the single-page
 wrapper.
+
+Remote management and target-resolution errors expose `ErrNotFound` and
+`ErrInvalidTarget` for classification with `errors.Is` across direct-storage
+and HTTP backends:
+
+```go
+var (
+    ErrNotFound      = errors.New("airplan: not found")
+    ErrInvalidTarget = errors.New("airplan: invalid upload target")
+)
+```
+
+`ErrNotFound` reports that an upload's ownership marker or a requested stored
+object does not exist (`InspectUpload`, `GetUpload`, `GetUploadTo`,
+`DeleteUpload`, `DeleteUploadWithOptions`, `ProtectUpload`, `UnprotectUpload`,
+`CreateDocumentRevision`, `UpdateDocument`, and `UpgradeDocument`, as well as
+`PlanUpgradeDocument` when a required source object is missing under an existing
+marker; when `DisableManifest` is enabled, missing-marker deletion also maps
+to `ErrNotFound` / HTTP `404 upload_not_found`). `ErrInvalidTarget` reports a
+malformed or blank target URL or key, a target
+outside the configured connection or `key_prefix`, an undeclared child or
+invalid `GetOptions` selector, or an upload ineligible for revision creation or
+upgrade (`KeyFromURLOrKey` and management, revision, and upgrade operations).
 
 ### Server process
 

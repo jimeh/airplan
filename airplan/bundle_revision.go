@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/jimeh/airplan/internal/lazyio"
@@ -19,8 +20,8 @@ func (c *Client) createBundleRevision(
 	if err := c.validate(ctx); err != nil {
 		return nil, err
 	}
-	if input.Target == "" {
-		return nil, errors.New("airplan: document revision target is required")
+	if strings.TrimSpace(input.Target) == "" {
+		return nil, invalidTargetf("airplan: document revision target is required")
 	}
 	if input.Document.Entry.Reader == nil {
 		return nil, errors.New("airplan: document revision entry reader is nil")
@@ -61,14 +62,23 @@ func (c *Client) createBundleRevision(
 		return nil, err
 	}
 	if latest.marker.Format != "md" || len(latest.marker.Pages) == 0 {
-		return nil, errors.New("airplan: document revisions require a source-backed Markdown entry")
+		return nil, &updateRefusalError{
+			kind: updateRefusalInvalidTarget,
+			err:  errors.New("airplan: document revisions require a source-backed Markdown entry"),
+		}
 	}
 	if input.Document.Slug != "" && SanitizeSlug(input.Document.Slug) != latest.marker.Slug {
-		return nil, errors.New("airplan: document revision cannot change the slug")
+		return nil, &updateRefusalError{
+			kind: updateRefusalInvalidTarget,
+			err:  errors.New("airplan: document revision cannot change the slug"),
+		}
 	}
 	if input.Document.Entry.Path != "" &&
 		SanitizeSlug(filenameStem(input.Document.Entry.Path)) != latest.marker.Slug {
-		return nil, errors.New("airplan: document revision entry name must match the existing document slug")
+		return nil, &updateRefusalError{
+			kind: updateRefusalInvalidTarget,
+			err:  errors.New("airplan: document revision entry name must match the existing document slug"),
+		}
 	}
 	input.Document.Slug = latest.marker.Slug
 	input.Document.RepositoryURL = latest.marker.Repo
@@ -101,11 +111,8 @@ func (c *Client) createBundleRevision(
 		}
 	}
 	recipe := cloneRenderRecipe(latest.marker.Render)
-	if recipe == nil || !c.upgradeTemplateMatches(recipe) {
-		return nil, errors.New("airplan: latest revision's rendering template cannot be reproduced")
-	}
-	if !themeRecipeMatches(recipe.Themes, c.cfg.ThemeBundle) {
-		return nil, errors.New("airplan: latest revision's themes do not match the configured catalog; run airplan upgrade --force first")
+	if err := c.checkRevisionRenderRecipe(recipe); err != nil {
+		return nil, err
 	}
 	// Render once without revision chrome to compare the complete logical input.
 	comparison, err := renderDocumentSpooled(ctx, validatedInput, DocumentRenderOptions{RenderInputOptions: RenderInputOptions{Indexable: recipe.Indexable, IncludeSource: true, NoExternalAssets: recipe.NoExternalAssets, MermaidURL: recipe.MermaidURL, Repository: latest.marker.Repo, Themes: c.cfg.ThemeBundle}, MaxGeneratedPageSize: input.Document.maxGeneratedPageSize}, c.template, c.templateErr)

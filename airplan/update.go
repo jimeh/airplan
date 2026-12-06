@@ -69,6 +69,16 @@ func (e *revisionAppendConflictError) Error() string { return e.err.Error() }
 func (e *revisionAppendConflictError) Unwrap() error { return e.err }
 func (e *updateRefusalError) Error() string          { return e.err.Error() }
 func (e *updateRefusalError) Unwrap() error          { return e.err }
+func (e *updateRefusalError) Is(target error) bool {
+	switch e.kind {
+	case updateRefusalMissing:
+		return target == ErrNotFound
+	case updateRefusalInvalidTarget:
+		return target == ErrInvalidTarget
+	default:
+		return false
+	}
+}
 
 type revisionDocument struct {
 	marker          *UploadMarker
@@ -115,6 +125,9 @@ func (c *Client) CreateDocumentRevision(
 ) (*DocumentRevisionResult, error) {
 	if err := c.validate(ctx); err != nil {
 		return nil, err
+	}
+	if strings.TrimSpace(input.Target) == "" {
+		return nil, invalidTargetf("airplan: document revision target is required")
 	}
 	if input.Document.Entry.Reader == nil {
 		return nil, errors.New("airplan: document revision entry reader is nil")
@@ -183,6 +196,11 @@ func (c *Client) updateDocument(
 		}
 	}
 
+	recipe := cloneRenderRecipe(latest.marker.Render)
+	if err := c.checkRevisionRenderRecipe(recipe); err != nil {
+		return nil, err
+	}
+
 	if bytes.Equal(proposed, latest.sourceBody) {
 		if err := c.reconcileRevisionMetadata(ctx, latest); err != nil {
 			return nil, err
@@ -219,25 +237,6 @@ func (c *Client) updateDocument(
 	title := latest.marker.Title
 	if input.Input.Title != "" {
 		title = input.Input.Title
-	}
-	recipe := cloneRenderRecipe(latest.marker.Render)
-	if recipe == nil {
-		recipe = documentRenderRecipe(c.cfg, c.templateDigest)
-	}
-	if !c.upgradeTemplateMatches(recipe) {
-		return nil, &updateRefusalError{
-			kind: updateRefusalInvalidTarget,
-			err:  errors.New("airplan: latest revision's rendering template cannot be reproduced"),
-		}
-	}
-	if !themeRecipeMatches(recipe.Themes, c.cfg.ThemeBundle) {
-		return nil, &updateRefusalError{
-			kind: updateRefusalInvalidTarget,
-			err: errors.New(
-				"airplan: latest revision's themes do not match the configured catalog; " +
-					"run airplan upgrade --force on the target before updating",
-			),
-		}
 	}
 	pageName := latest.marker.Slug + ".html"
 	sourceName := latest.marker.Slug + ".md"
@@ -589,8 +588,8 @@ func (c *Client) reconcileRevisionAppendCommit(
 }
 
 func validateUpdateDocumentInput(input UpdateDocumentInput) error {
-	if input.Target == "" {
-		return errors.New("airplan: update target is required")
+	if strings.TrimSpace(input.Target) == "" {
+		return invalidTargetf("airplan: update target is required")
 	}
 	if input.Input.Reader == nil {
 		return errors.New("airplan: update input reader is nil")
@@ -620,7 +619,7 @@ func (c *Client) prepareRevisionTarget(
 	target, err := c.loadRevisionDocumentForUpdate(ctx, targetValue)
 	if err != nil {
 		var refusal *updateRefusalError
-		if errors.As(err, &refusal) {
+		if errors.As(err, &refusal) || errors.Is(err, ErrInvalidTarget) {
 			return nil, nil, err
 		}
 		if errors.Is(err, errRevisionTransitionReserved) {
@@ -631,18 +630,17 @@ func (c *Client) prepareRevisionTarget(
 		plan, planErr := c.PlanUpgradeDocument(
 			ctx, targetValue, UpgradeDocumentOptions{},
 		)
-		if planErr != nil || plan.State == UpgradeStateCurrent {
+		if planErr != nil {
+			if errors.Is(planErr, ErrInvalidTarget) || errors.Is(planErr, ErrNotFound) {
+				return nil, nil, planErr
+			}
+			return nil, nil, err
+		}
+		if plan.State == UpgradeStateCurrent {
 			return nil, nil, err
 		}
 		if plan.State != UpgradeStateUpgradeable {
-			kind := updateRefusalInvalidTarget
-			switch plan.State {
-			case UpgradeStateMissing:
-				kind = updateRefusalMissing
-			case UpgradeStateInvalid:
-				kind = updateRefusalInvalidUpload
-			}
-			return nil, nil, &updateRefusalError{kind: kind, err: err}
+			return nil, nil, classifyUpgradePlanRefusal(plan, err)
 		}
 		if _, upgradeErr := c.UpgradeDocument(ctx, *plan); upgradeErr != nil {
 			return nil, nil, fmt.Errorf(
@@ -655,23 +653,15 @@ func (c *Client) prepareRevisionTarget(
 		}
 	}
 	if target.needsMetadata {
-		target, err = c.repairMissingRevisionMetadata(ctx, target, nil)
+		target, err = c.repairMissingRevisionMetadata(ctx, target, nil, true)
 		if err != nil {
 			return nil, nil, err
 		}
-	}
-	if target.needsPageRepair {
-		target, err = c.repairRevisionPage(ctx, target)
-		if err != nil {
-			return nil, nil, err
-		}
-	}
-	if err := c.repairFirstRevisionPromotionFromMember(ctx, target); err != nil {
-		return nil, nil, err
 	}
 
 	latest := target
 	seen := map[string]bool{latest.pageKey: true}
+	var pendingPageRepairs []*revisionDocument
 	for latest.versions != nil &&
 		latest.versions.LatestRevision != latest.versions.CurrentRevision {
 		entry := liveVersionsRevision(latest.versions, latest.versions.LatestRevision)
@@ -684,7 +674,9 @@ func (c *Client) prepareRevisionTarget(
 		previous := latest
 		latest, err = c.loadRevisionDocumentForUpdate(ctx, entry.URL)
 		if err != nil {
-			return nil, nil, fmt.Errorf("airplan: resolve latest revision: %w", err)
+			return nil, nil, c.classifyLinkedRevisionLoadError(
+				ctx, entry.URL, fmt.Errorf("airplan: resolve latest revision: %w", err),
+			)
 		}
 		if seen[latest.pageKey] {
 			return nil, nil, &updateRefusalError{
@@ -694,7 +686,7 @@ func (c *Client) prepareRevisionTarget(
 		}
 		seen[latest.pageKey] = true
 		if latest.needsMetadata {
-			latest, err = c.repairMissingRevisionMetadata(ctx, latest, previous.versions)
+			latest, err = c.repairMissingRevisionMetadata(ctx, latest, previous.versions, true)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -709,12 +701,37 @@ func (c *Client) prepareRevisionTarget(
 				),
 			}
 		}
-		if latest.needsPageRepair {
-			latest, err = c.repairRevisionPage(ctx, latest)
-			if err != nil {
-				return nil, nil, err
-			}
+		if latest.needsPageRepair &&
+			latest.versions.LatestRevision != latest.versions.CurrentRevision {
+			pendingPageRepairs = append(pendingPageRepairs, latest)
 		}
+	}
+	if err := c.checkRevisionRenderRecipe(latest.marker.Render); err != nil {
+		return nil, nil, err
+	}
+	if target.needsPageRepair {
+		wasLatest := target == latest
+		target, err = c.repairRevisionPage(ctx, target)
+		if err != nil {
+			return nil, nil, err
+		}
+		if wasLatest {
+			latest = target
+		}
+	}
+	for _, member := range pendingPageRepairs {
+		if _, err := c.repairRevisionPage(ctx, member); err != nil {
+			return nil, nil, err
+		}
+	}
+	if latest != target && latest.needsPageRepair {
+		latest, err = c.repairRevisionPage(ctx, latest)
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if err := c.repairFirstRevisionPromotionFromMember(ctx, target, true); err != nil {
+		return nil, nil, err
 	}
 	if target.needsPromotion {
 		if latest.marker.Revision == nil || target.versions == nil ||
@@ -752,9 +769,12 @@ func (c *Client) prepareRevisionTarget(
 			return nil, nil, planErr
 		}
 		if plan.State != UpgradeStateUpgradeable {
-			return nil, nil, fmt.Errorf(
-				"airplan: latest revision requires an upgrade: %s", plan.Reason,
-			)
+			return nil, nil, &updateRefusalError{
+				kind: upgradeRefusalKindForState(plan.State),
+				err: fmt.Errorf(
+					"airplan: latest revision requires an upgrade: %s", plan.Reason,
+				),
+			}
 		}
 		if _, upgradeErr := c.UpgradeDocument(ctx, *plan); upgradeErr != nil {
 			return nil, nil, fmt.Errorf(
@@ -769,8 +789,96 @@ func (c *Client) prepareRevisionTarget(
 	return target, latest, nil
 }
 
+func classifyUpgradePlanRefusal(plan *UpgradeDocumentPlan, err error) error {
+	kind := upgradeRefusalKindForState(plan.State)
+	refusalErr := err
+	if (kind != updateRefusalMissing && errors.Is(err, ErrNotFound)) ||
+		(kind != updateRefusalInvalidTarget && errors.Is(err, ErrInvalidTarget)) {
+		if plan.Reason != "" {
+			refusalErr = fmt.Errorf(
+				"airplan: revision target cannot be upgraded: %s", plan.Reason,
+			)
+		} else {
+			refusalErr = errors.New(err.Error())
+		}
+	}
+	return &updateRefusalError{kind: kind, err: refusalErr}
+}
+
+func (c *Client) classifyLinkedRevisionLoadError(
+	ctx context.Context, linkedURL string, err error,
+) error {
+	if err == nil {
+		return nil
+	}
+	var refusal *updateRefusalError
+	if errors.As(err, &refusal) || errors.Is(err, ErrInvalidTarget) {
+		return err
+	}
+	if errors.Is(err, errRevisionTransitionReserved) {
+		return &updateRefusalError{
+			kind: updateRefusalInvalidUpload, err: err,
+		}
+	}
+	plan, planErr := c.PlanUpgradeDocument(
+		ctx, linkedURL, UpgradeDocumentOptions{},
+	)
+	if planErr != nil {
+		if errors.Is(planErr, ErrInvalidTarget) || errors.Is(planErr, ErrNotFound) {
+			return planErr
+		}
+		return err
+	}
+	if plan.State == UpgradeStateCurrent || plan.State == UpgradeStateUpgradeable {
+		return err
+	}
+	return classifyUpgradePlanRefusal(plan, err)
+}
+
+func (c *Client) checkRevisionRenderRecipe(recipe *RenderRecipe) error {
+	if recipe == nil {
+		return &updateRefusalError{
+			kind: updateRefusalInvalidTarget,
+			err:  errors.New("airplan: revision render recipe is missing"),
+		}
+	}
+	if recipe.Generation > RendererGeneration {
+		return &updateRefusalError{
+			kind: updateRefusalInvalidTarget,
+			err:  errors.New("airplan: latest revision was produced by a newer renderer"),
+		}
+	}
+	if !c.upgradeTemplateMatches(recipe) {
+		return &updateRefusalError{
+			kind: updateRefusalInvalidTarget,
+			err:  errors.New("airplan: latest revision's rendering template cannot be reproduced"),
+		}
+	}
+	if !themeRecipeMatches(recipe.Themes, c.cfg.ThemeBundle) {
+		return &updateRefusalError{
+			kind: updateRefusalInvalidTarget,
+			err: errors.New(
+				"airplan: latest revision's themes do not match the configured catalog; " +
+					"run airplan upgrade --force on the target before updating",
+			),
+		}
+	}
+	return nil
+}
+
+func upgradeRefusalKindForState(state UpgradeState) updateRefusalKind {
+	switch state {
+	case UpgradeStateMissing:
+		return updateRefusalMissing
+	case UpgradeStateInvalid:
+		return updateRefusalInvalidUpload
+	default:
+		return updateRefusalInvalidTarget
+	}
+}
+
 func (c *Client) repairFirstRevisionPromotionFromMember(
-	ctx context.Context, member *revisionDocument,
+	ctx context.Context, member *revisionDocument, forUpdate bool,
 ) error {
 	if member == nil || member.marker.Revision == nil ||
 		member.marker.Revision.Number != 2 ||
@@ -795,7 +903,11 @@ func (c *Client) repairFirstRevisionPromotionFromMember(
 	}
 	predecessor, err := c.loadRevisionDocumentForUpdate(ctx, first.URL)
 	if err != nil {
-		return fmt.Errorf("airplan: load first revision predecessor: %w", err)
+		wrapped := fmt.Errorf("airplan: load first revision predecessor: %w", err)
+		if forUpdate {
+			return c.classifyLinkedRevisionLoadError(ctx, first.URL, wrapped)
+		}
+		return wrapped
 	}
 	if predecessor.marker.Revision != nil {
 		if predecessor.marker.Revision.ChainID != member.versions.ChainID ||
@@ -803,6 +915,11 @@ func (c *Client) repairFirstRevisionPromotionFromMember(
 			return errors.New("airplan: first revision predecessor marker conflicts with chain")
 		}
 		if predecessor.needsPageRepair {
+			if forUpdate && member.versions.LatestRevision == member.versions.CurrentRevision {
+				if err := c.checkRevisionRenderRecipe(member.marker.Render); err != nil {
+					return err
+				}
+			}
 			predecessor, err = c.repairRevisionPage(ctx, predecessor)
 			if err != nil {
 				return fmt.Errorf("airplan: repair first revision predecessor page: %w", err)
@@ -818,6 +935,11 @@ func (c *Client) repairFirstRevisionPromotionFromMember(
 	if !predecessor.needsPromotion || predecessor.versions == nil ||
 		predecessor.versions.ChainID != member.versions.ChainID {
 		return errors.New("airplan: first revision predecessor promotion cannot be reconciled")
+	}
+	if forUpdate && member.versions.LatestRevision == member.versions.CurrentRevision {
+		if err := c.checkRevisionRenderRecipe(member.marker.Render); err != nil {
+			return err
+		}
 	}
 	if err := c.promoteStandaloneRevision(
 		ctx, predecessor, member.versions.ChainID, *member.versions,
@@ -861,12 +983,12 @@ func (c *Client) loadRevisionDocument(ctx context.Context, target string) (*revi
 	if err != nil {
 		return nil, err
 	}
+	if err := validateManagedTarget("update", key, dirPrefix, marker); err != nil {
+		return nil, err
+	}
 	if !sharesCurrentMarkerFormat(marker.Version) || marker.Kind != UploadKindDocument ||
 		marker.Format != "md" || marker.Source == "" || marker.Render == nil {
 		return nil, errors.New("airplan: update requires a complete v6 or later source-backed Markdown document; run upgrade first")
-	}
-	if err := validateManagedTarget("update", key, dirPrefix, marker); err != nil {
-		return nil, err
 	}
 	pageKey := dirPrefix + marker.Page
 	sourceKey := dirPrefix + marker.Source
@@ -1052,7 +1174,7 @@ func incompleteRevisionObjectError(object MarkerObject, reason string) error {
 }
 
 func (c *Client) repairMissingRevisionMetadata(
-	ctx context.Context, doc *revisionDocument, hint *VersionsMetadata,
+	ctx context.Context, doc *revisionDocument, hint *VersionsMetadata, forUpdate bool,
 ) (*revisionDocument, error) {
 	if !doc.needsMetadata || doc.marker.Revision == nil {
 		return doc, nil
@@ -1063,7 +1185,13 @@ func (c *Client) repairMissingRevisionMetadata(
 		previous, err := c.loadRevisionDocument(ctx, doc.marker.Revision.PreviousURL)
 		if err != nil {
 			if !errors.Is(err, errOwnershipMarkerMissing) {
-				return nil, fmt.Errorf("airplan: find revision metadata repair source: %w", err)
+				wrapped := fmt.Errorf("airplan: find revision metadata repair source: %w", err)
+				if forUpdate {
+					return nil, c.classifyLinkedRevisionLoadError(
+						ctx, doc.marker.Revision.PreviousURL, wrapped,
+					)
+				}
+				return nil, wrapped
 			}
 			metadata, err = c.loadDeletedRevisionMetadataReceipt(
 				ctx, doc.marker.Revision.PreviousURL,
@@ -1080,7 +1208,17 @@ func (c *Client) repairMissingRevisionMetadata(
 	}
 	if metadata == nil || metadata.ChainID != doc.marker.Revision.ChainID ||
 		liveVersionsRevision(metadata, doc.marker.Revision.Number) == nil {
+		if forUpdate {
+			if err := c.checkRevisionRenderRecipe(doc.marker.Render); err != nil {
+				return nil, err
+			}
+		}
 		return nil, errors.New("airplan: missing revision metadata cannot be reconciled")
+	}
+	if forUpdate && metadata.LatestRevision == doc.marker.Revision.Number {
+		if err := c.checkRevisionRenderRecipe(doc.marker.Render); err != nil {
+			return nil, err
+		}
 	}
 	copyMetadata := *metadata
 	copyMetadata.CurrentRevision = doc.marker.Revision.Number
@@ -1150,7 +1288,10 @@ func (c *Client) repairRevisionPage(
 		return nil, err
 	}
 	if plan.State != UpgradeStateUpgradeable {
-		return nil, fmt.Errorf("airplan: revision page requires repair: %s", plan.Reason)
+		return nil, &updateRefusalError{
+			kind: upgradeRefusalKindForState(plan.State),
+			err:  fmt.Errorf("airplan: revision page requires repair: %s", plan.Reason),
+		}
 	}
 	if _, err := c.UpgradeDocument(ctx, *plan); err != nil {
 		return nil, fmt.Errorf("airplan: repair revision page: %w", err)
@@ -1227,8 +1368,8 @@ func (c *Client) promoteStandaloneRevision(
 	metadata VersionsMetadata,
 ) error {
 	recipe := cloneRenderRecipe(doc.marker.Render)
-	if recipe == nil {
-		return errors.New("airplan: standalone revision has no render recipe")
+	if err := c.checkRevisionRenderRecipe(recipe); err != nil {
+		return err
 	}
 	spool, err := newPayloadSpool()
 	if err != nil {

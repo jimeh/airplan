@@ -893,6 +893,31 @@ func TestAPIOperationErrorClassifiesUpgradeRefusals(t *testing.T) {
 	}
 }
 
+func TestAPIOperationErrorPreservesNotFoundAndInvalidTargetStatusMapping(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		err    error
+		status int
+		code   string
+	}{
+		{name: "ErrNotFound", err: ErrNotFound, status: http.StatusNotFound, code: "upload_not_found"},
+		{name: "errObjectNotFound", err: errObjectNotFound, status: http.StatusNotFound, code: "upload_not_found"},
+		{name: "errOwnershipMarkerMissing", err: errOwnershipMarkerMissing, status: http.StatusNotFound, code: "upload_not_found"},
+		{name: "missingMarkerRecordError", err: &missingMarkerRecordError{message: "missing"}, status: http.StatusNotFound, code: "upload_not_found"},
+		{name: "ErrInvalidTarget", err: ErrInvalidTarget, status: http.StatusUnprocessableEntity, code: "invalid_target"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := apiOperationError(test.err)
+			var problem *httpapi.ProblemError
+			if !errors.As(got, &problem) ||
+				problem.Problem.Status != test.status ||
+				problem.Problem.Code != test.code {
+				t.Fatalf("problem = %+v, error = %v", problem, got)
+			}
+		})
+	}
+}
+
 func TestHostedEndpointsRejectSemanticInvalidTargets(t *testing.T) {
 	const dir = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	marker, err := EncodeUploadMarker(UploadMarker{
@@ -1069,6 +1094,46 @@ func TestHostedDeleteClassifiesMissingMarkerReconciliation(t *testing.T) {
 				t.Fatalf("problem = %+v", problem)
 			}
 		})
+	}
+}
+
+func TestHTTPOperationsDisableManifestMissingDeleteReturns404(t *testing.T) {
+	const token = "01234567890123456789012345678901"
+	client, err := New(context.Background(), &Config{
+		Backend:         BackendLocal,
+		StorageDir:      t.TempDir(),
+		PublicBaseURL:   "https://plans.example",
+		Repository:      "none",
+		DisableManifest: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := httpapi.NewHandler(
+		&HTTPOperations{Client: client, ServerVersion: "test"},
+		httpapi.Options{Token: token},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	request := httptest.NewRequest(
+		http.MethodPost,
+		"/api/v1/uploads/delete",
+		strings.NewReader(`{"url_or_key":"zzzzzzzzzzzzzzzzzzzzzzzzzz"}`),
+	)
+	request.Header.Set("Authorization", "Bearer "+token)
+	request.Header.Set("Content-Type", "application/json")
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, request)
+	if recorder.Code != http.StatusNotFound {
+		t.Fatalf("status = %d, want 404 (%s)", recorder.Code, recorder.Body.String())
+	}
+	var problem httpapi.Problem
+	if err := json.NewDecoder(recorder.Body).Decode(&problem); err != nil {
+		t.Fatal(err)
+	}
+	if problem.Code != "upload_not_found" {
+		t.Fatalf("problem = %+v, want upload_not_found", problem)
 	}
 }
 

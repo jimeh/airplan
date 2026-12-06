@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -3868,5 +3869,348 @@ func TestConcurrentAppendAndFinalRevisionDeleteHaveOneWinner(t *testing.T) {
 		}
 	} else if _, ok := store.get(second.MarkerKey); ok {
 		t.Fatal("final delete winner left its marker")
+	}
+}
+
+func newUpdateCustomTemplateClient(t *testing.T, store *upgradeStore) *Client {
+	t.Helper()
+	templatePath := filepath.Join(t.TempDir(), "custom.html")
+	if err := os.WriteFile(
+		templatePath,
+		[]byte(`<!doctype html><title>{{.Title}}</title>{{.RenderedHTML}}`),
+		0o600,
+	); err != nil {
+		t.Fatal(err)
+	}
+	client, err := New(context.Background(), &Config{
+		Endpoint:        store.server.URL,
+		Bucket:          "plans",
+		AccessKeyID:     "test",
+		SecretAccessKey: "test",
+		PublicBaseURL:   "https://plans.example.com",
+		DisableManifest: true,
+		ProducerVersion: "0.8.0",
+		MermaidURL:      DefaultMermaidURL,
+		Template:        templatePath,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return client
+}
+
+func TestUpdateDocumentRejectsNewerRendererGenerationWithoutWrites(t *testing.T) {
+	store := newUpgradeStore(t)
+	client := store.client(t, "")
+	ctx := context.Background()
+	doc, err := client.Upload(ctx, Input{
+		Reader: strings.NewReader("# Newer\n\nBody.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, ok := store.get(doc.MarkerKey)
+	if !ok {
+		t.Fatal("missing marker")
+	}
+	marker, err := DecodeUploadMarker(raw, doc.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marker.Render.Generation = RendererGeneration + 1
+	encoded, err := EncodeUploadMarker(*marker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	store.set(doc.MarkerKey, encoded)
+
+	store.mu.Lock()
+	putsBefore := store.puts
+	store.mu.Unlock()
+
+	_, err = client.UpdateDocument(ctx, UpdateDocumentInput{
+		Target: doc.URL,
+		Input:  Input{Reader: strings.NewReader("# Newer\n\nUpdated.\n"), Name: "plan.md"},
+	})
+	if !errors.Is(err, ErrInvalidTarget) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("UpdateDocument error = %v, want ErrInvalidTarget and not ErrNotFound", err)
+	}
+	_, err = client.CreateDocumentRevision(ctx, CreateDocumentRevisionInput{
+		Target: doc.URL,
+		Document: DocumentInput{
+			Entry: PageInput{Reader: strings.NewReader("# Newer\n\nUpdated.\n"), Path: "plan.md"},
+		},
+	})
+	if !errors.Is(err, ErrInvalidTarget) || errors.Is(err, ErrNotFound) {
+		t.Fatalf("CreateDocumentRevision error = %v, want ErrInvalidTarget and not ErrNotFound", err)
+	}
+
+	store.mu.Lock()
+	putsAfter := store.puts
+	store.mu.Unlock()
+	if putsAfter != putsBefore {
+		t.Fatalf("storage puts = %d, want 0", putsAfter-putsBefore)
+	}
+}
+
+func TestUpdateDocumentRejectsMismatchedTemplateBeforePromotionRepair(t *testing.T) {
+	store := newUpgradeStore(t)
+	customClient := newUpdateCustomTemplateClient(t, store)
+	ctx := context.Background()
+
+	first, err := customClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Custom\n\nOne.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	store.mu.Lock()
+	store.failPutKey = first.MarkerKey
+	store.mu.Unlock()
+	if _, err := customClient.UpdateDocument(ctx, UpdateDocumentInput{
+		Target: first.URL,
+		Input:  Input{Reader: strings.NewReader("# Custom\n\nTwo.\n"), Name: "plan.md"},
+	}); err == nil {
+		t.Fatal("expected interrupted promotion failure")
+	}
+	store.mu.Lock()
+	store.failPutKey = ""
+	putsBefore := store.puts
+	store.mu.Unlock()
+
+	defaultClient := store.client(t, "")
+	if err := defaultClient.ensureStorage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	versionsBody, ok := store.get(first.ID + "/" + VersionsFilename)
+	if !ok {
+		t.Fatal("missing interrupted versions metadata")
+	}
+	versions, err := DecodeVersionsMetadata(versionsBody, defaultClient.cfg, first.Key)
+	if err != nil || len(versions.Revisions) != 2 {
+		t.Fatalf("versions = %+v, %v", versions, err)
+	}
+	secondURL := versions.Revisions[1].URL
+
+	for _, target := range []string{first.URL, secondURL} {
+		_, err = defaultClient.UpdateDocument(ctx, UpdateDocumentInput{
+			Target: target,
+			Input:  Input{Reader: strings.NewReader("# Custom\n\nThree.\n"), Name: "plan.md"},
+		})
+		if !errors.Is(err, ErrInvalidTarget) || errors.Is(err, ErrNotFound) {
+			t.Fatalf("UpdateDocument(%s) error = %v, want ErrInvalidTarget", target, err)
+		}
+		_, err = defaultClient.CreateDocumentRevision(ctx, CreateDocumentRevisionInput{
+			Target: target,
+			Document: DocumentInput{
+				Entry: PageInput{Reader: strings.NewReader("# Custom\n\nThree.\n"), Path: "plan.md"},
+			},
+		})
+		if !errors.Is(err, ErrInvalidTarget) || errors.Is(err, ErrNotFound) {
+			t.Fatalf("CreateDocumentRevision(%s) error = %v, want ErrInvalidTarget", target, err)
+		}
+	}
+
+	store.mu.Lock()
+	putsAfter := store.puts
+	store.mu.Unlock()
+	if putsAfter != putsBefore {
+		t.Fatalf("storage puts = %d, want 0", putsAfter-putsBefore)
+	}
+}
+
+func TestUpdateDocumentAllowsHealthyHistoricalCustomTemplatePredecessor(t *testing.T) {
+	store := newUpgradeStore(t)
+	customClient := newUpdateCustomTemplateClient(t, store)
+	ctx := context.Background()
+
+	first, err := customClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Custom\n\nOne.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := customClient.UpdateDocument(ctx, UpdateDocumentInput{
+		Target: first.URL,
+		Input:  Input{Reader: strings.NewReader("# Custom\n\nTwo.\n"), Name: "plan.md"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	defaultClient := store.client(t, "")
+	plan, err := defaultClient.PlanUpgradeDocument(ctx, second.URL, UpgradeDocumentOptions{Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plan.State != UpgradeStateUpgradeable {
+		t.Fatalf("plan.State = %q (%s), want %q", plan.State, plan.Reason, UpgradeStateUpgradeable)
+	}
+	if _, err := defaultClient.UpgradeDocument(ctx, *plan); err != nil {
+		t.Fatal(err)
+	}
+
+	third, err := defaultClient.UpdateDocument(ctx, UpdateDocumentInput{
+		Target: second.URL,
+		Input:  Input{Reader: strings.NewReader("# Custom\n\nThree.\n"), Name: "plan.md"},
+	})
+	if err != nil {
+		t.Fatalf("UpdateDocument through rev 2 error = %v", err)
+	}
+	if third.Revision != 3 || third.LatestRevision != 3 {
+		t.Fatalf("third = %+v, want revision 3/3", third)
+	}
+}
+
+func TestUpdateDocumentRejectsLatestTemplateMismatchBeforeInterruptedPromotionRepair(t *testing.T) {
+	cases := []struct {
+		name      string
+		failKeyFn func(first *Result) string
+	}{
+		{
+			name:      "needsPromotion",
+			failKeyFn: func(first *Result) string { return first.MarkerKey },
+		},
+		{
+			name:      "needsPageRepair",
+			failKeyFn: func(first *Result) string { return first.Key },
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			store := newUpgradeStore(t)
+			defaultClient := store.client(t, "")
+			customClient := newUpdateCustomTemplateClient(t, store)
+			ctx := context.Background()
+
+			first, err := defaultClient.Upload(ctx, Input{
+				Reader: strings.NewReader("# Builtin\n\nOne.\n"),
+				Name:   "plan.md",
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			store.mu.Lock()
+			store.failPutKey = tc.failKeyFn(first)
+			store.mu.Unlock()
+			if _, err := defaultClient.UpdateDocument(ctx, UpdateDocumentInput{
+				Target: first.URL,
+				Input:  Input{Reader: strings.NewReader("# Builtin\n\nTwo.\n"), Name: "plan.md"},
+			}); err == nil {
+				t.Fatal("expected interrupted promotion failure")
+			}
+			store.mu.Lock()
+			store.failPutKey = ""
+			store.mu.Unlock()
+
+			versionsBody, ok := store.get(first.ID + "/" + VersionsFilename)
+			if !ok {
+				t.Fatal("missing interrupted versions metadata")
+			}
+			versions, err := DecodeVersionsMetadata(versionsBody, defaultClient.cfg, first.Key)
+			if err != nil || len(versions.Revisions) != 2 {
+				t.Fatalf("versions = %+v, %v", versions, err)
+			}
+			secondURL := versions.Revisions[1].URL
+			secondKey, err := KeyFromURLOrKey(defaultClient.cfg, secondURL)
+			if err != nil {
+				t.Fatal(err)
+			}
+			secondDirPrefix, err := uploadDirPrefixForKeyPrefix(secondKey, defaultClient.cfg.KeyPrefix)
+			if err != nil {
+				t.Fatal(err)
+			}
+			secondVersions := *versions
+			secondVersions.CurrentRevision = 2
+			encodedSecondVersions, err := EncodeVersionsMetadata(secondVersions, defaultClient.cfg, secondKey)
+			if err != nil {
+				t.Fatal(err)
+			}
+			store.set(secondDirPrefix+VersionsFilename, encodedSecondVersions)
+
+			plan, err := customClient.PlanUpgradeDocument(ctx, secondURL, UpgradeDocumentOptions{Force: true})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if plan.State != UpgradeStateUpgradeable {
+				t.Fatalf("plan.State = %q (%s), want %q", plan.State, plan.Reason, UpgradeStateUpgradeable)
+			}
+			if _, err := customClient.UpgradeDocument(ctx, *plan); err != nil {
+				t.Fatal(err)
+			}
+
+			store.mu.Lock()
+			putsBefore := store.puts
+			store.mu.Unlock()
+
+			for _, target := range []string{first.URL, secondURL} {
+				_, err = defaultClient.UpdateDocument(ctx, UpdateDocumentInput{
+					Target: target,
+					Input:  Input{Reader: strings.NewReader("# Builtin\n\nThree.\n"), Name: "plan.md"},
+				})
+				if !errors.Is(err, ErrInvalidTarget) || errors.Is(err, ErrNotFound) {
+					t.Fatalf("UpdateDocument(%s) error = %v, want ErrInvalidTarget", target, err)
+				}
+				_, err = defaultClient.CreateDocumentRevision(ctx, CreateDocumentRevisionInput{
+					Target: target,
+					Document: DocumentInput{
+						Entry: PageInput{Reader: strings.NewReader("# Builtin\n\nThree.\n"), Path: "plan.md"},
+					},
+				})
+				if !errors.Is(err, ErrInvalidTarget) || errors.Is(err, ErrNotFound) {
+					t.Fatalf("CreateDocumentRevision(%s) error = %v, want ErrInvalidTarget", target, err)
+				}
+			}
+
+			store.mu.Lock()
+			putsAfter := store.puts
+			store.mu.Unlock()
+			if putsAfter != putsBefore {
+				t.Fatalf("storage puts = %d, want 0", putsAfter-putsBefore)
+			}
+		})
+	}
+}
+
+func TestDeleteUploadRepairsMissingMetadataForCustomTemplateRevision(t *testing.T) {
+	store := newUpgradeStore(t)
+	customClient := newUpdateCustomTemplateClient(t, store)
+	defaultClient := store.client(t, "")
+	ctx := context.Background()
+
+	first, err := customClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Custom\n\nOne.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := customClient.UpdateDocument(ctx, UpdateDocumentInput{
+		Target: first.URL,
+		Input:  Input{Reader: strings.NewReader("# Custom\n\nTwo.\n"), Name: "plan.md"},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := defaultClient.ensureStorage(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := defaultClient.st.deleteObject(ctx, second.ID+"/"+VersionsFilename); err != nil {
+		t.Fatal(err)
+	}
+
+	deleted, err := defaultClient.DeleteUpload(ctx, second.URL)
+	if err != nil {
+		t.Fatalf("DeleteUpload(rev 2) error = %v", err)
+	}
+	if deleted == nil || deleted.MarkerKey != second.MarkerKey {
+		t.Fatalf("deleted = %+v", deleted)
+	}
+	if _, ok := store.get(second.MarkerKey); ok {
+		t.Fatal("rev 2 marker still present after DeleteUpload")
 	}
 }

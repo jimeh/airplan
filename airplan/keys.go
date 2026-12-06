@@ -7,7 +7,11 @@ import (
 	"strings"
 )
 
-var errInvalidTarget = errors.New("airplan: invalid upload target")
+// ErrInvalidTarget reports that a management target does not name a valid
+// Airplan upload, key prefix, or declared upload object.
+var ErrInvalidTarget = errors.New("airplan: invalid upload target")
+
+var errInvalidTarget = ErrInvalidTarget
 
 type invalidTargetError struct {
 	err error
