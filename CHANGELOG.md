@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.15.0](https://github.com/jimeh/airplan/compare/v0.14.0...v0.15.0) (2026-12-06)
+
+
+### Features
+
+* add local storage backend served by airplan serve ([#147](https://github.com/jimeh/airplan/issues/147)) ([f5ed592](https://github.com/jimeh/airplan/commit/f5ed5927594fb738444dc67e4117909bb6fea286))
+
+
+### Bug Fixes
+
+* **page:** make authored disclosures look clickable ([#148](https://github.com/jimeh/airplan/issues/148)) ([d29a9bd](https://github.com/jimeh/airplan/commit/d29a9bd606cafa393169996bdf7cba50c618750b))
+
 ## [0.14.0](https://github.com/jimeh/airplan/compare/v0.13.0...v0.14.0) (2026-12-06)
 
 
