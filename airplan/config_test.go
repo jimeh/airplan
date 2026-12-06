@@ -2432,13 +2432,13 @@ public_base_url_aliases = ["https://profile.example.com"]
 		overridden, err := ResolveConfig(ConfigOptions{
 			Path: path, Profile: "work", Getenv: env,
 			Overrides: Settings{
-				PublicBaseURLAliases: []string{"https://override.example.com"},
+				PublicBaseURLAliases: []string{" https://override.example.com/plans "},
 			},
 		})
 		if err != nil {
 			t.Fatal(err)
 		}
-		wantOverride := []string{"https://override.example.com"}
+		wantOverride := []string{"https://override.example.com/plans"}
 		if !reflect.DeepEqual(overridden.Config.PublicBaseURLAliases, wantOverride) {
 			t.Fatalf("override aliases = %#v, want %#v",
 				overridden.Config.PublicBaseURLAliases, wantOverride)
@@ -2447,6 +2447,33 @@ public_base_url_aliases = ["https://profile.example.com"]
 			got.Kind != ConfigSourceOverride ||
 			got.Name != "ConfigOptions.Overrides.public_base_url_aliases" {
 			t.Fatalf("override source = %#v", got)
+		}
+
+		// TOML values with surrounding whitespace are normalized in Config while
+		// unset stays nil.
+		paddedCfg, err := LoadConfig(ConfigOptions{
+			Path: writeConfig(t, `
+endpoint = "https://s3.example.com"
+bucket = "plans"
+public_base_url_aliases = [" https://legacy.example/plans "]
+`, 0o600),
+			Getenv: envMap(nil),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(paddedCfg.PublicBaseURLAliases, []string{"https://legacy.example/plans"}) {
+			t.Fatalf("padded TOML aliases = %#v", paddedCfg.PublicBaseURLAliases)
+		}
+		unsetCfg, err := LoadConfig(ConfigOptions{
+			Path:   missingPath(t),
+			Getenv: envMap(nil),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if unsetCfg.PublicBaseURLAliases != nil {
+			t.Fatalf("unset aliases = %#v, want nil", unsetCfg.PublicBaseURLAliases)
 		}
 
 		clearedOverride, err := ResolveConfig(ConfigOptions{

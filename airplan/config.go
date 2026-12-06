@@ -1421,10 +1421,9 @@ func applySettings(
 		cfg.PublicBaseURL = settings.PublicBaseURL
 	}
 	if defined("public_base_url_aliases") {
-		cfg.PublicBaseURLAliases = append([]string(nil), settings.PublicBaseURLAliases...)
-		if cfg.PublicBaseURLAliases == nil {
-			cfg.PublicBaseURLAliases = []string{}
-		}
+		cfg.PublicBaseURLAliases = normalizePublicBaseURLAliases(
+			settings.PublicBaseURLAliases,
+		)
 	}
 	if defined("key_prefix") {
 		cfg.KeyPrefix = settings.KeyPrefix
@@ -1615,10 +1614,9 @@ func applyOverrides(cfg *Config, s Settings) {
 		}
 	}
 	if s.PublicBaseURLAliases != nil {
-		cfg.PublicBaseURLAliases = append([]string(nil), s.PublicBaseURLAliases...)
-		if cfg.PublicBaseURLAliases == nil {
-			cfg.PublicBaseURLAliases = []string{}
-		}
+		cfg.PublicBaseURLAliases = normalizePublicBaseURLAliases(
+			s.PublicBaseURLAliases,
+		)
 	}
 	if s.LightTheme != "" {
 		cfg.lightThemeConfigured = true
@@ -1644,6 +1642,14 @@ func applyOverrides(cfg *Config, s Settings) {
 	}
 	// Settings.Timeout is resolved separately (resolveTimeout) so the
 	// winning raw value is parsed exactly once.
+}
+
+func normalizePublicBaseURLAliases(aliases []string) []string {
+	normalized := make([]string, len(aliases))
+	for i, alias := range aliases {
+		normalized[i] = strings.TrimSpace(alias)
+	}
+	return normalized
 }
 
 func (c *Config) resolveThemeBundle() (*ThemeBundle, error) {

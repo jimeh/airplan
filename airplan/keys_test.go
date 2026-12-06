@@ -337,6 +337,23 @@ func TestKeyFromURLOrKeyPublicBaseURLAliases(t *testing.T) {
 				got, err, testDir+"/plan.html")
 		}
 	})
+
+	t.Run("preserves leading empty path segments in alias base path", func(t *testing.T) {
+		cfg := &Config{
+			PublicBaseURL:        "https://plans.example.com",
+			PublicBaseURLAliases: []string{"https://legacy.example//plans"},
+		}
+		got, err := KeyFromURLOrKey(cfg,
+			"https://legacy.example//plans/"+testDir+"/plan.html")
+		if err != nil || got != testDir+"/plan.html" {
+			t.Fatalf("KeyFromURLOrKey(//plans) = %q, %v; want %q",
+				got, err, testDir+"/plan.html")
+		}
+		if _, err := KeyFromURLOrKey(cfg,
+			"https://legacy.example/plans/"+testDir+"/plan.html"); err == nil {
+			t.Fatal("single-slash /plans URL matched //plans alias")
+		}
+	})
 }
 
 func TestKeyMatchesPrefix(t *testing.T) {

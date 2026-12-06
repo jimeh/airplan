@@ -140,11 +140,18 @@ func stripBasePath(key, base string) string {
 	if err != nil {
 		return key
 	}
-	basePath := strings.Trim(b.Path, "/")
+	basePath := normalizedBasePath(b)
 	if basePath == "" {
 		return key
 	}
 	return strings.TrimPrefix(key, basePath+"/")
+}
+
+// normalizedBasePath strips the single leading root slash and any trailing
+// slashes while preserving any additional leading empty path segments (e.g.
+// "//plans" -> "/plans") so base-path matching and stripping stay symmetric.
+func normalizedBasePath(b *url.URL) string {
+	return strings.TrimRight(strings.TrimPrefix(b.Path, "/"), "/")
 }
 
 func stripURLBucket(path, bucket, rawURL string) (string, error) {
@@ -171,7 +178,7 @@ func baseURLMatches(base string, u *url.URL) bool {
 		!strings.EqualFold(b.Host, u.Host) {
 		return false
 	}
-	basePath := strings.Trim(b.Path, "/")
+	basePath := normalizedBasePath(b)
 	if basePath == "" {
 		return true
 	}

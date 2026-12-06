@@ -337,7 +337,7 @@ func TestConfigShowReportsPublicBaseURLAliases(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	contents := `
 public_base_url = "https://plans.example.com"
-public_base_url_aliases = ["https://old.example.com"]
+public_base_url_aliases = [" https://old.example.com "]
 
 [profiles.inherited]
 bucket = "inherited-plans"
