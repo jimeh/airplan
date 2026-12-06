@@ -63,10 +63,10 @@ Airplan handles several kinds of input:
   is a file collection with an image preview and direct links to every original
   artifact.
 
-[airplan-demo-implementation-plan]: https://demo.airplan.dev/nplw4ijgrug6c6y475b4pcdnmm/implementation-plan.html
-[airplan-demo-how-it-works]: https://demo.airplan.dev/lkhzj2nnkbjkvx2aiy36m5xtaq/how-airplan-works.html
-[airplan-demo-go-api]: https://demo.airplan.dev/wh5tmhy65itnxzvop5fwkndt2q/upload-example.html
-[airplan-demo-document-bundle]: https://demo.airplan.dev/elpffj46h5bmudu4txer5shuqu/implementation-plan.html
+[airplan-demo-implementation-plan]: https://demo.airplan.dev/5pdghtvdvvfb2kbcaggk2ihfo4/implementation-plan.html
+[airplan-demo-how-it-works]: https://demo.airplan.dev/q3hwu7yacu6bo3m3npycesvofa/how-airplan-works.html
+[airplan-demo-go-api]: https://demo.airplan.dev/cucv5kuyuyyaaqmves3q3q2fy4/upload-example.html
+[airplan-demo-document-bundle]: https://demo.airplan.dev/3b222fikrzvnfwm6fedzssnxya/implementation-plan.html
 [airplan-demo-collection]: https://demo.airplan.dev/sxxrmahx2drwrfexkvm6gb3dua/index.html
 
 ## Install
