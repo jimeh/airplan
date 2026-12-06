@@ -79,6 +79,10 @@ func (e *missingMarkerRecordError) Unwrap() error {
 	return errOwnershipMarkerMissing
 }
 
+func (e *missingMarkerRecordError) Is(target error) bool {
+	return target == ErrNotFound
+}
+
 // DeleteOptions controls targeted upload deletion (SPEC.md §9).
 type DeleteOptions struct {
 	// Force deletes the upload even when it is purge-protected.
@@ -1079,7 +1083,9 @@ func (c *Client) ensureGoneRecord(
 	dirPrefix, target string,
 ) (ManifestRecord, error) {
 	if c.cfg.DisableManifest {
-		return ManifestRecord{}, errors.New("local manifest is disabled")
+		return ManifestRecord{}, &missingMarkerRecordError{
+			message: "local manifest is disabled",
+		}
 	}
 	records, warnings, err := ReadManifest(c.cfg.ManifestPath)
 	if err != nil {

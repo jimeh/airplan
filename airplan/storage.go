@@ -75,8 +75,22 @@ type objectStore interface {
 	checkReady(ctx context.Context) error
 }
 
+// ErrNotFound reports that the requested upload, ownership marker, or
+// stored object was not found.
+var ErrNotFound = errors.New("airplan: not found")
+
+type objectNotFoundError struct{}
+
+func (objectNotFoundError) Error() string {
+	return "object not found"
+}
+
+func (objectNotFoundError) Is(target error) bool {
+	return target == ErrNotFound
+}
+
 // Every read of an absent key returns an error wrapping errObjectNotFound.
-var errObjectNotFound = errors.New("object not found")
+var errObjectNotFound error = objectNotFoundError{}
 
 // ErrConflict reports that remote state changed after a mutation plan was
 // created. Callers must plan again rather than overwriting the newer state.

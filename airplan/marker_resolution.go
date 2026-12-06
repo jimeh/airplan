@@ -6,7 +6,17 @@ import (
 	"fmt"
 )
 
-var errOwnershipMarkerMissing = errors.New("ownership marker is missing")
+type ownershipMarkerMissingError struct{}
+
+func (ownershipMarkerMissingError) Error() string {
+	return "ownership marker is missing"
+}
+
+func (ownershipMarkerMissingError) Is(target error) bool {
+	return target == ErrNotFound
+}
+
+var errOwnershipMarkerMissing error = ownershipMarkerMissingError{}
 
 type resolvedMarker struct {
 	Key      string

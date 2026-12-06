@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -438,6 +439,270 @@ func TestTransportPreservesStableCapacityErrors(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTransportPreservesNotFoundAndInvalidTargetProblemErrors(t *testing.T) {
+	for _, test := range []struct {
+		code     string
+		status   int
+		sentinel error
+		avoid    error
+	}{
+		{
+			code: "upload_not_found", status: http.StatusNotFound,
+			sentinel: ErrNotFound, avoid: ErrInvalidTarget,
+		},
+		{
+			code: "invalid_target", status: http.StatusUnprocessableEntity,
+			sentinel: ErrInvalidTarget, avoid: ErrNotFound,
+		},
+	} {
+		t.Run(test.code, func(t *testing.T) {
+			problem := httpapi.NewProblemError(
+				test.status, test.code, "Refusal", "detail",
+			)
+			problem.Problem.RequestID = "request-123"
+			err := transportError(problem)
+			var got *httpapi.ProblemError
+			if !errors.Is(err, test.sentinel) || errors.Is(err, test.avoid) ||
+				!errors.As(err, &got) ||
+				got.Problem.Code != test.code ||
+				got.Problem.Status != test.status ||
+				got.Problem.RequestID != "request-123" {
+				t.Fatalf("error = %v, problem = %+v", err, got)
+			}
+		})
+	}
+}
+
+func TestAirplanBackendPreservesNotFoundAndInvalidTargetErrors(t *testing.T) {
+	ctx := context.Background()
+	const token = "01234567890123456789012345678901"
+	storageDir := t.TempDir()
+	manifestPath := filepath.Join(t.TempDir(), "manifest.jsonl")
+
+	serverClient, err := New(ctx, &Config{
+		Backend:       BackendLocal,
+		StorageDir:    storageDir,
+		PublicBaseURL: "https://plans.example.com",
+		ManifestPath:  manifestPath,
+		Repository:    "none",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mdDoc, err := serverClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Plan\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlDoc, err := serverClient.Upload(ctx, Input{
+		Reader: strings.NewReader("<!doctype html><title>HTML</title>"),
+		Name:   "page.html",
+		Format: "html",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingPayloadDoc, err := serverClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Missing payload\n"),
+		Name:   "missing-payload.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := serverClient.st.deleteObject(ctx, missingPayloadDoc.Key); err != nil {
+		t.Fatal(err)
+	}
+	missingSourceDoc, err := serverClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Missing source\n"),
+		Name:   "missing-source.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := serverClient.st.deleteObject(ctx, missingSourceDoc.SourceKey); err != nil {
+		t.Fatal(err)
+	}
+
+	handler, err := httpapi.NewHandler(
+		&HTTPOperations{Client: serverClient, ServerVersion: "test"},
+		httpapi.Options{Token: token},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	remote, err := New(ctx, &Config{
+		Backend:    BackendAirplan,
+		APIURL:     server.URL,
+		APIToken:   token,
+		Repository: "none",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	missingDir := strings.Repeat("z", 26)
+	missingURL := "https://plans.example.com/" + missingDir + "/plan.html"
+
+	assertRemoteSentinel := func(t *testing.T, name string, err, want, avoid error) {
+		t.Helper()
+		if !errors.Is(err, want) {
+			t.Fatalf("%s: error = %v, want %v", name, err, want)
+		}
+		if avoid != nil && errors.Is(err, avoid) {
+			t.Fatalf("%s: error = %v unexpectedly matched %v", name, err, avoid)
+		}
+	}
+
+	t.Run("InspectUpload", func(t *testing.T) {
+		_, err := remote.InspectUpload(ctx, missingDir)
+		assertRemoteSentinel(t, "missing", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, target := range []string{"", "not-a-key", mdDoc.ID + "/nested/file"} {
+			_, err := remote.InspectUpload(ctx, target)
+			assertRemoteSentinel(t, "invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("GetUpload", func(t *testing.T) {
+		_, err := remote.GetUpload(ctx, missingDir, GetOptions{})
+		assertRemoteSentinel(t, "missing marker", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = remote.GetUpload(ctx, missingPayloadDoc.ID, GetOptions{})
+		assertRemoteSentinel(t, "missing payload", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, target := range []string{"", "not-a-key", mdDoc.ID + "/other.html"} {
+			_, err := remote.GetUpload(ctx, target, GetOptions{})
+			assertRemoteSentinel(t, "invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("DeleteUpload and DeleteUploadWithOptions", func(t *testing.T) {
+		_, err := remote.DeleteUpload(ctx, missingDir)
+		assertRemoteSentinel(t, "DeleteUpload missing", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = remote.DeleteUploadWithOptions(ctx, missingURL, DeleteOptions{Force: true})
+		assertRemoteSentinel(t, "DeleteUploadWithOptions missing", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, target := range []string{"", "not-a-key", mdDoc.ID + "/other.html"} {
+			_, err := remote.DeleteUpload(ctx, target)
+			assertRemoteSentinel(t, "DeleteUpload invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+
+			_, err = remote.DeleteUploadWithOptions(ctx, target, DeleteOptions{Force: true})
+			assertRemoteSentinel(t, "DeleteUploadWithOptions invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("ProtectUpload and UnprotectUpload", func(t *testing.T) {
+		_, err := remote.ProtectUpload(ctx, missingDir, "")
+		assertRemoteSentinel(t, "ProtectUpload missing", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = remote.UnprotectUpload(ctx, missingURL)
+		assertRemoteSentinel(t, "UnprotectUpload missing", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, target := range []string{"", "not-a-key", mdDoc.ID + "/other.html"} {
+			_, err := remote.ProtectUpload(ctx, target, "")
+			assertRemoteSentinel(t, "ProtectUpload invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+
+			_, err = remote.UnprotectUpload(ctx, target)
+			assertRemoteSentinel(t, "UnprotectUpload invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("CreateDocumentRevision", func(t *testing.T) {
+		newRev := func(target string) CreateDocumentRevisionInput {
+			return CreateDocumentRevisionInput{
+				Target: target,
+				Document: DocumentInput{
+					Entry: PageInput{
+						Reader: strings.NewReader("# Plan\n\nRevised.\n"),
+						Path:   "plan.md",
+					},
+				},
+			}
+		}
+
+		_, err := remote.CreateDocumentRevision(ctx, newRev(missingURL))
+		assertRemoteSentinel(t, "missing", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, target := range []string{
+			"",
+			"not-a-key",
+			mdDoc.ID + "/other.html",
+			htmlDoc.URL,
+		} {
+			_, err := remote.CreateDocumentRevision(ctx, newRev(target))
+			assertRemoteSentinel(t, "invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("PlanUpgradeDocument and UpgradeDocument", func(t *testing.T) {
+		for _, target := range []string{"", "not-a-key"} {
+			_, err := remote.PlanUpgradeDocument(ctx, target, UpgradeDocumentOptions{})
+			assertRemoteSentinel(t, "PlanUpgradeDocument invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+
+		_, err := remote.PlanUpgradeDocument(ctx, missingSourceDoc.ID, UpgradeDocumentOptions{})
+		assertRemoteSentinel(t, "PlanUpgradeDocument missing source", err, ErrNotFound, ErrInvalidTarget)
+
+		missingPlan, err := remote.PlanUpgradeDocument(ctx, missingDir, UpgradeDocumentOptions{})
+		if err != nil || missingPlan.State != UpgradeStateMissing {
+			t.Fatalf("plan = %+v, error = %v", missingPlan, err)
+		}
+
+		_, err = remote.UpgradeDocument(ctx, *missingPlan)
+		assertRemoteSentinel(t, "UpgradeDocument missing", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = remote.UpgradeDocument(ctx, UpgradeDocumentPlan{
+			Target:                   missingDir,
+			State:                    UpgradeStateCurrent,
+			TargetMarkerVersion:      MarkerVersion,
+			TargetProducerVersion:    "0.8.0",
+			TargetRendererGeneration: RendererGeneration,
+		})
+		assertRemoteSentinel(t, "UpgradeDocument stale missing", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, plan := range []UpgradeDocumentPlan{
+			{
+				Target:                   "",
+				State:                    UpgradeStateCurrent,
+				TargetMarkerVersion:      MarkerVersion,
+				TargetProducerVersion:    "0.8.0",
+				TargetRendererGeneration: RendererGeneration,
+			},
+			{
+				Target:                   "not-a-key",
+				State:                    UpgradeStateCurrent,
+				TargetMarkerVersion:      MarkerVersion,
+				TargetProducerVersion:    "0.8.0",
+				TargetRendererGeneration: RendererGeneration,
+			},
+			{
+				Target:                   htmlDoc.URL,
+				State:                    UpgradeStateIneligible,
+				TargetMarkerVersion:      MarkerVersion,
+				TargetProducerVersion:    "0.8.0",
+				TargetRendererGeneration: RendererGeneration,
+			},
+			{
+				Target:                   htmlDoc.URL,
+				State:                    UpgradeStateCurrent,
+				TargetMarkerVersion:      MarkerVersion,
+				TargetProducerVersion:    "0.8.0",
+				TargetRendererGeneration: RendererGeneration,
+			},
+		} {
+			_, err := remote.UpgradeDocument(ctx, plan)
+			assertRemoteSentinel(t, "UpgradeDocument invalid "+plan.Target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
 }
 
 func TestAirplanBackendPreflightsAdvertisedPageLimit(t *testing.T) {

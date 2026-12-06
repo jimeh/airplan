@@ -69,6 +69,16 @@ func (e *revisionAppendConflictError) Error() string { return e.err.Error() }
 func (e *revisionAppendConflictError) Unwrap() error { return e.err }
 func (e *updateRefusalError) Error() string          { return e.err.Error() }
 func (e *updateRefusalError) Unwrap() error          { return e.err }
+func (e *updateRefusalError) Is(target error) bool {
+	switch e.kind {
+	case updateRefusalMissing:
+		return target == ErrNotFound
+	case updateRefusalInvalidTarget:
+		return target == ErrInvalidTarget
+	default:
+		return false
+	}
+}
 
 type revisionDocument struct {
 	marker          *UploadMarker
@@ -115,6 +125,9 @@ func (c *Client) CreateDocumentRevision(
 ) (*DocumentRevisionResult, error) {
 	if err := c.validate(ctx); err != nil {
 		return nil, err
+	}
+	if input.Target == "" {
+		return nil, invalidTargetf("airplan: document revision target is required")
 	}
 	if input.Document.Entry.Reader == nil {
 		return nil, errors.New("airplan: document revision entry reader is nil")
@@ -590,7 +603,7 @@ func (c *Client) reconcileRevisionAppendCommit(
 
 func validateUpdateDocumentInput(input UpdateDocumentInput) error {
 	if input.Target == "" {
-		return errors.New("airplan: update target is required")
+		return invalidTargetf("airplan: update target is required")
 	}
 	if input.Input.Reader == nil {
 		return errors.New("airplan: update input reader is nil")

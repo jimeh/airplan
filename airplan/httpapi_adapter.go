@@ -1010,13 +1010,6 @@ func apiOperationError(err error) error {
 			"Invalid upload", "The request does not describe a valid Airplan upload.",
 		)
 	}
-	if errors.Is(err, errInvalidTarget) {
-		return httpapi.NewProblemError(
-			http.StatusUnprocessableEntity, "invalid_target",
-			"Invalid upload target",
-			"The target is not a valid marker-managed Airplan upload.",
-		)
-	}
 	var updateRefusal *updateRefusalError
 	if errors.As(err, &updateRefusal) {
 		switch updateRefusal.kind {
@@ -1057,6 +1050,13 @@ func apiOperationError(err error) error {
 			)
 		}
 	}
+	if errors.Is(err, ErrInvalidTarget) {
+		return httpapi.NewProblemError(
+			http.StatusUnprocessableEntity, "invalid_target",
+			"Invalid upload target",
+			"The target is not a valid marker-managed Airplan upload.",
+		)
+	}
 	var revisionConflict *revisionAppendConflictError
 	if errors.As(err, &revisionConflict) {
 		return httpapi.NewProblemError(
@@ -1095,7 +1095,8 @@ func apiOperationError(err error) error {
 			"Invalid upload", "The ownership marker is invalid.",
 		)
 	}
-	if errors.Is(err, errObjectNotFound) ||
+	if errors.Is(err, ErrNotFound) ||
+		errors.Is(err, errObjectNotFound) ||
 		errors.Is(err, errOwnershipMarkerMissing) {
 		return httpapi.NewProblemError(
 			http.StatusNotFound, "upload_not_found", "Upload not found",

@@ -20,7 +20,7 @@ func (c *Client) createBundleRevision(
 		return nil, err
 	}
 	if input.Target == "" {
-		return nil, errors.New("airplan: document revision target is required")
+		return nil, invalidTargetf("airplan: document revision target is required")
 	}
 	if input.Document.Entry.Reader == nil {
 		return nil, errors.New("airplan: document revision entry reader is nil")

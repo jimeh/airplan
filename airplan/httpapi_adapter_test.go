@@ -893,6 +893,31 @@ func TestAPIOperationErrorClassifiesUpgradeRefusals(t *testing.T) {
 	}
 }
 
+func TestAPIOperationErrorPreservesNotFoundAndInvalidTargetStatusMapping(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		err    error
+		status int
+		code   string
+	}{
+		{name: "ErrNotFound", err: ErrNotFound, status: http.StatusNotFound, code: "upload_not_found"},
+		{name: "errObjectNotFound", err: errObjectNotFound, status: http.StatusNotFound, code: "upload_not_found"},
+		{name: "errOwnershipMarkerMissing", err: errOwnershipMarkerMissing, status: http.StatusNotFound, code: "upload_not_found"},
+		{name: "missingMarkerRecordError", err: &missingMarkerRecordError{message: "missing"}, status: http.StatusNotFound, code: "upload_not_found"},
+		{name: "ErrInvalidTarget", err: ErrInvalidTarget, status: http.StatusUnprocessableEntity, code: "invalid_target"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got := apiOperationError(test.err)
+			var problem *httpapi.ProblemError
+			if !errors.As(got, &problem) ||
+				problem.Problem.Status != test.status ||
+				problem.Problem.Code != test.code {
+				t.Fatalf("problem = %+v, error = %v", problem, got)
+			}
+		})
+	}
+}
+
 func TestHostedEndpointsRejectSemanticInvalidTargets(t *testing.T) {
 	const dir = "aaaaaaaaaaaaaaaaaaaaaaaaaa"
 	marker, err := EncodeUploadMarker(UploadMarker{

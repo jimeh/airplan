@@ -1,8 +1,10 @@
 package airplan
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -144,4 +146,312 @@ func TestPublicOperationsRejectNilContext(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestKeyFromURLOrKeyReturnsErrInvalidTarget(t *testing.T) {
+	cfg := &Config{
+		Endpoint:      "https://s3.example.com",
+		Bucket:        "plans",
+		PublicBaseURL: "https://plans.example.com",
+		KeyPrefix:     "team/docs",
+	}
+	dir := strings.Repeat("a", 26)
+	for _, tt := range []struct {
+		name string
+		in   string
+	}{
+		{name: "empty", in: ""},
+		{name: "not an airplan key", in: "plain/path/file.html"},
+		{name: "outside key prefix", in: "team/other/" + dir + "/plan.html"},
+		{name: "wrong host", in: "https://other.example.com/team/docs/" + dir + "/plan.html"},
+		{name: "wrong bucket", in: "https://s3.example.com/other/team/docs/" + dir + "/plan.html"},
+		{name: "unsupported scheme", in: "ftp://plans.example.com/team/docs/" + dir + "/plan.html"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			_, err := KeyFromURLOrKey(cfg, tt.in)
+			if !errors.Is(err, ErrInvalidTarget) {
+				t.Fatalf("KeyFromURLOrKey(%q) error = %v, want ErrInvalidTarget", tt.in, err)
+			}
+			if errors.Is(err, ErrNotFound) {
+				t.Fatalf("KeyFromURLOrKey(%q) unexpectedly matched ErrNotFound: %v", tt.in, err)
+			}
+		})
+	}
+}
+
+func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
+	ctx := context.Background()
+	storageDir := t.TempDir()
+	manifestPath := filepath.Join(t.TempDir(), "manifest.jsonl")
+
+	newLocalClient := func(disableManifest bool) *Client {
+		t.Helper()
+		client, err := New(ctx, &Config{
+			Backend:         BackendLocal,
+			StorageDir:      storageDir,
+			PublicBaseURL:   "https://plans.example.com",
+			ManifestPath:    manifestPath,
+			DisableManifest: disableManifest,
+			Repository:      "none",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return client
+	}
+
+	client := newLocalClient(false)
+	statelessClient := newLocalClient(true)
+
+	mdDoc, err := client.Upload(ctx, Input{
+		Reader: strings.NewReader("# Plan\n\nBody.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	htmlDoc, err := client.Upload(ctx, Input{
+		Reader: strings.NewReader("<!doctype html><title>HTML</title><h1>Hi</h1>"),
+		Name:   "page.html",
+		Format: "html",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	collection, err := client.UploadFiles(ctx, FilesInput{
+		Files: []FileInput{{
+			Name:   "notes.txt",
+			Reader: strings.NewReader("notes\n"),
+			Size:   6,
+		}},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	missingPayloadDoc, err := client.Upload(ctx, Input{
+		Reader: strings.NewReader("# Missing payload\n"),
+		Name:   "missing-payload.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.st.deleteObject(ctx, missingPayloadDoc.Key); err != nil {
+		t.Fatal(err)
+	}
+	missingSourceDoc, err := client.Upload(ctx, Input{
+		Reader: strings.NewReader("# Missing source\n"),
+		Name:   "missing-source.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.st.deleteObject(ctx, missingSourceDoc.SourceKey); err != nil {
+		t.Fatal(err)
+	}
+
+	missingDir := strings.Repeat("z", 26)
+	missingURL := "https://plans.example.com/" + missingDir + "/plan.html"
+
+	// Create a missing-marker upload that still has an active manifest record so
+	// undeclared child targets under it still report ErrInvalidTarget.
+	reconcilableMissingDir := strings.Repeat("y", 26)
+	if err := appendManifestRecord(ctx, manifestPath, ManifestRecord{
+		Type:          "upload",
+		Time:          mdDoc.CreatedAt,
+		Key:           reconcilableMissingDir + "/plan.html",
+		MarkerKey:     reconcilableMissingDir + "/" + MarkerFilename,
+		URL:           "https://plans.example.com/" + reconcilableMissingDir + "/plan.html",
+		Bucket:        client.cfg.Bucket,
+		Kind:          string(UploadKindDocument),
+		Bytes:         1,
+		MarkerVersion: MarkerVersion,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	assertSentinel := func(t *testing.T, name string, err, want, avoid error) {
+		t.Helper()
+		if !errors.Is(err, want) {
+			t.Fatalf("%s: error = %v, want %v", name, err, want)
+		}
+		if avoid != nil && errors.Is(err, avoid) {
+			t.Fatalf("%s: error = %v unexpectedly matched %v", name, err, avoid)
+		}
+	}
+
+	t.Run("InspectUpload", func(t *testing.T) {
+		for _, target := range []string{missingDir, missingURL} {
+			_, err := client.InspectUpload(ctx, target)
+			assertSentinel(t, "missing "+target, err, ErrNotFound, ErrInvalidTarget)
+		}
+		for _, target := range []string{
+			"",
+			"not-an-airplan-key",
+			mdDoc.ID + "/nested/file.txt",
+			mdDoc.ID + "/undeclared.txt",
+		} {
+			_, err := client.InspectUpload(ctx, target)
+			assertSentinel(t, "invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("GetUpload and GetUploadTo", func(t *testing.T) {
+		_, err := client.GetUpload(ctx, missingDir, GetOptions{})
+		assertSentinel(t, "missing marker", err, ErrNotFound, ErrInvalidTarget)
+
+		var dst bytes.Buffer
+		_, err = client.GetUploadTo(ctx, missingDir, GetOptions{}, &dst)
+		assertSentinel(t, "GetUploadTo missing marker", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = client.GetUpload(ctx, missingPayloadDoc.ID, GetOptions{})
+		assertSentinel(t, "missing payload", err, ErrNotFound, ErrInvalidTarget)
+
+		dst.Reset()
+		_, err = client.GetUploadTo(ctx, missingPayloadDoc.ID, GetOptions{}, &dst)
+		assertSentinel(t, "GetUploadTo missing payload", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, tc := range []struct {
+			name   string
+			target string
+			opts   GetOptions
+		}{
+			{name: "empty target", target: ""},
+			{name: "bad target", target: "not-an-airplan-key"},
+			{name: "undeclared child", target: mdDoc.ID + "/undeclared.txt"},
+			{name: "undeclared source", target: htmlDoc.ID, opts: GetOptions{Source: true}},
+			{name: "selector with explicit child", target: mdDoc.Key, opts: GetOptions{Source: true}},
+		} {
+			_, err := client.GetUpload(ctx, tc.target, tc.opts)
+			assertSentinel(t, tc.name, err, ErrInvalidTarget, ErrNotFound)
+
+			dst.Reset()
+			_, err = client.GetUploadTo(ctx, tc.target, tc.opts, &dst)
+			assertSentinel(t, "GetUploadTo "+tc.name, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("DeleteUpload and DeleteUploadWithOptions", func(t *testing.T) {
+		_, err := client.DeleteUpload(ctx, missingDir)
+		assertSentinel(t, "DeleteUpload missing", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = client.DeleteUploadWithOptions(ctx, missingURL, DeleteOptions{Force: true})
+		assertSentinel(t, "DeleteUploadWithOptions missing", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = statelessClient.DeleteUpload(ctx, missingDir)
+		assertSentinel(t, "stateless DeleteUpload missing", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, target := range []string{
+			"",
+			"not-an-airplan-key",
+			mdDoc.ID + "/undeclared.txt",
+			reconcilableMissingDir + "/undeclared.txt",
+		} {
+			_, err := client.DeleteUpload(ctx, target)
+			assertSentinel(t, "DeleteUpload invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+
+			_, err = client.DeleteUploadWithOptions(ctx, target, DeleteOptions{Force: true})
+			assertSentinel(t, "DeleteUploadWithOptions invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("ProtectUpload and UnprotectUpload", func(t *testing.T) {
+		_, err := client.ProtectUpload(ctx, missingDir, "keep")
+		assertSentinel(t, "ProtectUpload missing", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = client.UnprotectUpload(ctx, missingURL)
+		assertSentinel(t, "UnprotectUpload missing", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, target := range []string{
+			"",
+			"not-an-airplan-key",
+			mdDoc.ID + "/undeclared.txt",
+		} {
+			_, err := client.ProtectUpload(ctx, target, "")
+			assertSentinel(t, "ProtectUpload invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+
+			_, err = client.UnprotectUpload(ctx, target)
+			assertSentinel(t, "UnprotectUpload invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("CreateDocumentRevision and UpdateDocument", func(t *testing.T) {
+		newRev := func(target string) CreateDocumentRevisionInput {
+			return CreateDocumentRevisionInput{
+				Target: target,
+				Document: DocumentInput{
+					Entry: PageInput{
+						Reader: strings.NewReader("# Plan\n\nUpdated.\n"),
+						Path:   "plan.md",
+					},
+				},
+			}
+		}
+		newLegacy := func(target string) UpdateDocumentInput {
+			return UpdateDocumentInput{
+				Target: target,
+				Input: Input{
+					Reader: strings.NewReader("# Plan\n\nUpdated.\n"),
+					Name:   "plan.md",
+				},
+			}
+		}
+
+		_, err := client.CreateDocumentRevision(ctx, newRev(missingURL))
+		assertSentinel(t, "CreateDocumentRevision missing", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = client.UpdateDocument(ctx, newLegacy(missingURL))
+		assertSentinel(t, "UpdateDocument missing", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, target := range []string{
+			"",
+			"not-an-airplan-key",
+			mdDoc.ID + "/undeclared.txt",
+			htmlDoc.URL,
+			collection.URL,
+		} {
+			_, err := client.CreateDocumentRevision(ctx, newRev(target))
+			assertSentinel(t, "CreateDocumentRevision invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+
+			_, err = client.UpdateDocument(ctx, newLegacy(target))
+			assertSentinel(t, "UpdateDocument invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
+
+	t.Run("PlanUpgradeDocument and UpgradeDocument", func(t *testing.T) {
+		for _, target := range []string{"", "not-an-airplan-key"} {
+			_, err := client.PlanUpgradeDocument(ctx, target, UpgradeDocumentOptions{})
+			assertSentinel(t, "PlanUpgradeDocument invalid "+target, err, ErrInvalidTarget, ErrNotFound)
+		}
+
+		missingPlan, err := client.PlanUpgradeDocument(ctx, missingDir, UpgradeDocumentOptions{})
+		if err != nil {
+			t.Fatalf("PlanUpgradeDocument missing error = %v", err)
+		}
+		if missingPlan.State != UpgradeStateMissing {
+			t.Fatalf("missingPlan.State = %q, want %q", missingPlan.State, UpgradeStateMissing)
+		}
+
+		_, err = client.PlanUpgradeDocument(ctx, missingSourceDoc.ID, UpgradeDocumentOptions{})
+		assertSentinel(t, "PlanUpgradeDocument missing source", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = client.UpgradeDocument(ctx, *missingPlan)
+		assertSentinel(t, "UpgradeDocument missing plan", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = client.UpgradeDocument(ctx, UpgradeDocumentPlan{
+			Target: missingDir,
+			State:  UpgradeStateCurrent,
+		})
+		assertSentinel(t, "UpgradeDocument stale missing target", err, ErrNotFound, ErrInvalidTarget)
+
+		for _, plan := range []UpgradeDocumentPlan{
+			{Target: "", State: UpgradeStateCurrent},
+			{Target: "not-an-airplan-key", State: UpgradeStateCurrent},
+			{Target: htmlDoc.URL, State: UpgradeStateIneligible},
+			{Target: htmlDoc.URL, State: UpgradeStateCurrent},
+			{Target: collection.URL, State: UpgradeStateCurrent},
+		} {
+			_, err := client.UpgradeDocument(ctx, plan)
+			assertSentinel(t, "UpgradeDocument invalid "+plan.Target, err, ErrInvalidTarget, ErrNotFound)
+		}
+	})
 }
