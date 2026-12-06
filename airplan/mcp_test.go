@@ -821,18 +821,35 @@ func TestMCPPartialResultsRetainStructuredContent(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = session.Close() }()
-	for _, call := range []*mcp.CallToolParams{
-		{Name: "sync_manifest", Arguments: map[string]any{}},
-		{Name: "execute_purge", Arguments: map[string]any{
-			"upload_ids": []string{"aaaaaaaaaaaaaaaaaaaaaaaaaa"},
-		}},
+	for _, test := range []struct {
+		call *mcp.CallToolParams
+		want string
+	}{
+		{
+			call: &mcp.CallToolParams{Name: "sync_manifest", Arguments: map[string]any{}},
+			want: `"unchanged":2`,
+		},
+		{
+			call: &mcp.CallToolParams{Name: "execute_purge", Arguments: map[string]any{
+				"upload_ids": []string{"aaaaaaaaaaaaaaaaaaaaaaaaaa"},
+			}},
+			want: `"error":"delete failed"`,
+		},
 	} {
-		result, err := session.CallTool(ctx, call)
+		result, err := session.CallTool(ctx, test.call)
 		if err != nil {
 			t.Fatal(err)
 		}
 		if !result.IsError || result.StructuredContent == nil {
-			t.Fatalf("%s result = %+v", call.Name, result)
+			t.Fatalf("%s result = %+v", test.call.Name, result)
+		}
+		structured, err := json.Marshal(result.StructuredContent)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(structured), test.want) {
+			t.Fatalf("%s structured content = %s, want %s",
+				test.call.Name, structured, test.want)
 		}
 	}
 }
