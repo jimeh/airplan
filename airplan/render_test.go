@@ -386,6 +386,7 @@ func TestRenderMarkdownMermaid(t *testing.T) {
 		`theme: "base"`,
 		`themeVariables: variables`,
 		`secure: ["theme", "themeVariables", "themeCSS", "darkMode"]`,
+		`look: "classic"`,
 		`window.addEventListener("beforeprint", () => {`,
 		`showTheme(printThemeKey);`,
 		`window.addEventListener("airplan:themechange"`,

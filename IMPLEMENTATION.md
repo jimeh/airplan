@@ -3,7 +3,7 @@
 How _our_ implementation of [SPEC.md](SPEC.md) is built: language,
 dependencies, code structure, repo deliverables, phasing, and
 testing. Behavior is defined exclusively by the spec; nothing here
-may contradict it. Targets spec version 0.63.0.
+may contradict it. Targets spec version 0.64.0.
 
 ---
 
@@ -238,7 +238,8 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   `mermaid` fences ahead of Chroma and emits escaped source containers. The
   built-in template bakes a document-specific Mermaid module into its
   conditional script, imports the generated exact module URL, initializes
-  Mermaid's `base` theme with explicit variables, and serially renders only the
+  Mermaid's `base` theme with explicit variables and the classic look (which
+  those palettes target), and serially renders only the
   two assigned slot themes plus fixed GitHub Light print output at startup.
   Theme-ID caches, a latest-request guard, and per-theme failures make lazy
   switching race-safe while the synchronous print path uses prepared output.

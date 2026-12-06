@@ -563,9 +563,13 @@ try {
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: "strict",
+          // Mermaid merges this list with its own secure keys.
           secure: ["theme", "themeVariables", "themeCSS", "darkMode"],
           theme: "base",
           themeVariables: variables,
+          // Our palettes target the classic look; Mermaid 12 defaults to neo.
+          // Layout stays Mermaid's per-diagram default, so mindmaps keep theirs.
+          look: "classic",
         });
       } catch (error) {
         failedVariants.forEach((failures, index) => {

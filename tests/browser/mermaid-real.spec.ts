@@ -136,14 +136,17 @@ test("renders the pinned Mermaid runtime and keeps diagrams interactive", async 
   await page.goto(baseURL);
 
   const diagrams = page.locator("pre.mermaid");
-  await expect(diagrams).toHaveCount(3);
-  await expect(diagrams.locator(":scope > svg")).toHaveCount(3);
+  await expect(diagrams).toHaveCount(4);
+  await expect(diagrams.locator(":scope > svg")).toHaveCount(4);
   await expect(page.locator("pre.mermaid.mermaid-failed")).toHaveCount(0);
 
   for (const [index, labels] of [
     [0, ["Source", "Renderer", "Rendered plan"]],
     [1, ["Renderer", "Document", "render"]],
     [2, ["Reader", "Airplan", "Uploads and renders", "Reads rendered plans"]],
+    // Mermaid ignores a directive's maxTextSize only while its default secure
+    // keys survive alongside the page's own list.
+    [3, ["Directive", "Secure defaults kept"]],
   ] as const) {
     const svg = diagrams.nth(index).locator(":scope > svg");
     for (const label of labels) await expect(svg).toContainText(label);

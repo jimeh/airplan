@@ -1,6 +1,6 @@
 # airplan — Tool Specification
 
-**Spec version: 0.63.0**
+**Spec version: 0.64.0**
 
 Semantic versioning, applied to the spec itself: while below 1.0,
 **minor** covers observable behavior changes — including breaking
@@ -317,8 +317,10 @@ described below.
   load-failure fallback and remains exact in source view. The built-in page
   loads Mermaid only when such a block exists and external assets are allowed,
   using an exact pinned ECMAScript module URL, strict security, explicit
-  rendering, and `theme: "base"` with explicit variables derived from the
-  resolved Airplan theme. At startup it serially renders and caches only the
+  rendering, Mermaid's classic look, and `theme: "base"` with explicit
+  variables derived from the resolved Airplan theme. Layout follows the pinned
+  release's default for each diagram type. Diagram configuration may override
+  the look and layout but not Mermaid's secure keys. At startup it serially renders and caches only the
   themes assigned to the two mode slots plus a fixed GitHub Light print result;
   newly selected themes are rendered lazily and stale asynchronous results are
   ignored. A failed theme retains the last valid SVG, or readable source when
