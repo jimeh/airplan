@@ -113,10 +113,6 @@ html {
   outline-offset: 2px;
 }
 
-.top-controls:not(:has(> .view-controls)):has(> .toolbar:not(:has(> :not([hidden])))) {
-  display: none;
-}
-
 .top-controls .toolbar {
   flex: 1;
   flex-wrap: nowrap;
