@@ -442,9 +442,20 @@ is not on `--allowed-origin`. Never add your `public_base_url` origin to
 session-authenticating proxy, however, scripts on shared-origin uploaded pages
 run with the user's browser session and **must not** share an origin with `/api`
 or `/mcp`: route uploaded pages on a separate hostname (`plans.example.com`) from
-the API/MCP hostname (`api.example.com`):
+the API/MCP hostname (`api.example.com`).
+
+The Caddyfile example below shows host-splitting **routing for `bearer` mode**
+only. Because Caddy's `reverse_proxy` forwards incoming headers such as
+`Remote-User` unchanged by default, do **not** expose `api.example.com` with a
+bare `reverse_proxy` when running `--auth-mode=header` — in `header` mode the
+proxy must strip any client-supplied identity header and enforce forward-auth on
+`/api`, `/api/*`, `/mcp`, and `/mcp/*` (leaving
+`/.well-known/oauth-protected-resource*`, `/healthz`, and `/openapi.yaml`
+unauthenticated); see the [server guide](docs/server.md) for `header` mode
+requirements:
 
 ```caddyfile
+# Routing-only example for default --auth-mode=bearer.
 # Public pages: everything except the API, MCP, metadata, and schema routes.
 plans.example.com {
     @api path /.well-known /.well-known/* /api /api/* /mcp /mcp/* /openapi.yaml
@@ -457,6 +468,8 @@ plans.example.com {
 }
 
 # API clients: only the API, MCP, metadata, schema, and health routes.
+# For --auth-mode=header, add your forward-auth gate here to authenticate
+# callers and overwrite/strip the trusted identity header before proxying.
 api.example.com {
     @api path /.well-known /.well-known/* /api /api/* /mcp /mcp/* /openapi.yaml /healthz
     handle @api {

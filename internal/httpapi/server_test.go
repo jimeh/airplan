@@ -1347,6 +1347,23 @@ func TestHeaderAuthRejectsCrossOriginWritesAndAllowsMCPWhenConfigured(t *testing
 			proto:   "https",
 		},
 		{
+			name:    "https Origin for direct http target",
+			origins: []string{"https://api.example.com"},
+			host:    "api.example.com",
+		},
+		{
+			name:    "https Origin for explicit http forwarded target",
+			origins: []string{"https://api.example.com"},
+			host:    "api.example.com",
+			proto:   "http",
+		},
+		{
+			name:    "invalid X-Forwarded-Proto with Origin",
+			origins: []string{"https://api.example.com"},
+			host:    "api.example.com",
+			proto:   "ftp",
+		},
+		{
 			name:         "empty Sec-Fetch-Site",
 			secFetchSite: []string{""},
 			host:         "api.example.com",
@@ -1406,7 +1423,8 @@ func TestHeaderAuthRejectsCrossOriginWritesAndAllowsMCPWhenConfigured(t *testing
 		origin       string
 		proto        string
 	}{
-		{"same-origin browser", "same-origin", "https://api.example.com", "https"},
+		{"same-origin https browser", "same-origin", "https://api.example.com", "https"},
+		{"same-origin http browser", "", "http://api.example.com", ""},
 		{"Sec-Fetch-Site none", "none", "", ""},
 		{"non-browser client", "", "", ""},
 	} {
@@ -1435,11 +1453,16 @@ func TestHeaderAuthRejectsCrossOriginWritesAndAllowsMCPWhenConfigured(t *testing
 		})
 	}
 
-	// AllowCrossOriginRequests permits cross-origin writes on wrapped routes (e.g. MCP after OriginGuard).
+	// AllowCrossOriginRequests permits cross-origin writes on wrapped routes
+	// and preserves no-store even when downstream overwrites Cache-Control (e.g. MCP SSE).
 	mcpCalled := false
 	mcpHandler := auth.WrapWithOptions(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		mcpCalled = true
+		w.Header().Set("Cache-Control", "no-cache, no-transform")
 		w.WriteHeader(http.StatusOK)
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
 	}), AuthWrapOptions{AllowCrossOriginRequests: true})
 	mcpReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader("{}"))
 	mcpReq.Host = "api.example.com"
@@ -1450,6 +1473,9 @@ func TestHeaderAuthRejectsCrossOriginWritesAndAllowsMCPWhenConfigured(t *testing
 	mcpHandler.ServeHTTP(mcpRec, mcpReq)
 	if mcpRec.Code != http.StatusOK || !mcpCalled {
 		t.Fatalf("MCP cross-origin status = %d, called = %t", mcpRec.Code, mcpCalled)
+	}
+	if got := mcpRec.Header().Get("Cache-Control"); got != "no-store, no-cache, no-transform" {
+		t.Fatalf("SSE Cache-Control = %q, want no-store, no-cache, no-transform", got)
 	}
 }
 

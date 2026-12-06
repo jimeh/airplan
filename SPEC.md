@@ -3282,12 +3282,17 @@ server trusts a single reverse-proxy-supplied user identity header (default
 `Remote-User`, or `--auth-user-header`) and rejects missing, duplicate, empty,
 whitespace-containing, invalid-UTF-8, or Unicode control-character header values
 with HTTP 401 before reading request bodies. Every header-authenticated
-response sets `Cache-Control: no-store`. For REST endpoints, unsafe methods
+response ensures `no-store` in `Cache-Control` (`no-store` when unset, or
+preserved alongside downstream cache directives such as SSE `no-cache`). For
+REST endpoints, unsafe methods
 (`POST` and other non-`GET`/`HEAD`/`OPTIONS` methods) also enforce a
 same-origin browser check before reading request bodies: duplicate or
 non-`same-origin`/`none` `Sec-Fetch-Site` values, duplicate or `"null"`/malformed
-`Origin` values, or `Origin` values whose host/port or HTTPS scheme do not match
-the request target fail with `403 Forbidden` (`origin_forbidden`). Operators
+`Origin` values, or `Origin` values whose host/port or scheme do not match the
+effective request target (honoring a single `X-Forwarded-Proto` `http`/`https`
+header when present, and rejecting duplicate or invalid `X-Forwarded-Proto`
+values alongside `Origin`) fail with `403 Forbidden` (`origin_forbidden`).
+Operators
 using `header` mode must deploy behind a trusted reverse proxy that
 authenticates callers, strips any client-supplied copies of the configured
 header, restricts direct access to the server listener, and serves uploaded

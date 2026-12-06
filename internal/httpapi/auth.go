@@ -200,23 +200,80 @@ func (a *HeaderAuth) WrapWithOptions(
 	next http.Handler, opts AuthWrapOptions,
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Cache-Control", "no-store")
+		nw := &noStoreResponseWriter{ResponseWriter: w}
+		nw.Header().Set("Cache-Control", "no-store")
 		if a == nil || a.headerName == "" {
-			writeUnauthorized(w, r, opts, authMissing, headerUnauthorizedDetail)
+			writeUnauthorized(nw, r, opts, authMissing, headerUnauthorizedDetail)
 			return
 		}
 		user, reason := a.authenticate(r.Header.Values(a.headerName))
 		if reason != "" {
-			writeUnauthorized(w, r, opts, reason, headerUnauthorizedDetail)
+			writeUnauthorized(nw, r, opts, reason, headerUnauthorizedDetail)
 			return
 		}
 		if !opts.AllowCrossOriginRequests && !isSafeHTTPMethod(r.Method) &&
 			!sameOriginWriteRequest(r) {
-			writeForbiddenOrigin(w, r, opts)
+			writeForbiddenOrigin(nw, r, opts)
 			return
 		}
-		next.ServeHTTP(w, r.WithContext(WithAuthenticatedUser(r.Context(), user)))
+		next.ServeHTTP(nw, r.WithContext(WithAuthenticatedUser(r.Context(), user)))
 	})
+}
+
+type noStoreResponseWriter struct {
+	http.ResponseWriter
+	wroteHeader bool
+}
+
+func (w *noStoreResponseWriter) WriteHeader(statusCode int) {
+	if !w.wroteHeader {
+		ensureCacheControlNoStore(w.Header())
+		w.wroteHeader = true
+	}
+	w.ResponseWriter.WriteHeader(statusCode)
+}
+
+func (w *noStoreResponseWriter) Write(p []byte) (int, error) {
+	if !w.wroteHeader {
+		ensureCacheControlNoStore(w.Header())
+		w.wroteHeader = true
+	}
+	return w.ResponseWriter.Write(p)
+}
+
+func (w *noStoreResponseWriter) Flush() {
+	if !w.wroteHeader {
+		ensureCacheControlNoStore(w.Header())
+		w.wroteHeader = true
+	}
+	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
+		flusher.Flush()
+	}
+}
+
+func (w *noStoreResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+func ensureCacheControlNoStore(headers http.Header) {
+	values := headers.Values("Cache-Control")
+	if len(values) == 0 {
+		headers.Set("Cache-Control", "no-store")
+		return
+	}
+	for _, value := range values {
+		for _, directive := range strings.Split(value, ",") {
+			if strings.EqualFold(strings.TrimSpace(directive), "no-store") {
+				return
+			}
+		}
+	}
+	joined := strings.Join(values, ", ")
+	if strings.TrimSpace(joined) == "" {
+		headers.Set("Cache-Control", "no-store")
+		return
+	}
+	headers.Set("Cache-Control", "no-store, "+joined)
 }
 
 func isSafeHTTPMethod(method string) bool {
@@ -250,12 +307,33 @@ func sameOriginWriteRequest(r *http.Request) bool {
 		if err != nil || !strings.EqualFold(parsed.Host, r.Host) {
 			return false
 		}
-		if (r.TLS != nil || strings.EqualFold(r.Header.Get("X-Forwarded-Proto"), "https")) &&
-			parsed.Scheme != "https" {
+		reqScheme, ok := effectiveRequestScheme(r)
+		if !ok || parsed.Scheme != reqScheme {
 			return false
 		}
 	}
 	return true
+}
+
+func effectiveRequestScheme(r *http.Request) (string, bool) {
+	protos := r.Header.Values("X-Forwarded-Proto")
+	if len(protos) > 1 {
+		return "", false
+	}
+	if len(protos) == 1 {
+		switch strings.ToLower(protos[0]) {
+		case "http":
+			return "http", true
+		case "https":
+			return "https", true
+		default:
+			return "", false
+		}
+	}
+	if r.TLS != nil {
+		return "https", true
+	}
+	return "http", true
 }
 
 func (a *HeaderAuth) authenticate(values []string) (string, authFailureReason) {

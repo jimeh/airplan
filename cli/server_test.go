@@ -1193,6 +1193,9 @@ func TestServeHandlerHeaderAuthRFC9728AndMCPCORS(t *testing.T) {
 	if mcpUser != "bob" {
 		t.Fatalf("mcpUser = %q, want bob", mcpUser)
 	}
+	if cc := authMCPResp.Header.Get("Cache-Control"); !strings.Contains(cc, "no-store") {
+		t.Fatalf("authenticated MCP Cache-Control = %q, want no-store preserved", cc)
+	}
 	if vary := authMCPResp.Header.Values("Vary"); len(vary) != 1 || vary[0] != "Origin" {
 		t.Fatalf("Vary = %#v, want single Origin", vary)
 	}
