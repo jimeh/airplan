@@ -1,5 +1,19 @@
 # Changelog
 
+## [0.14.0](https://github.com/jimeh/airplan/compare/v0.13.0...v0.14.0) (2026-12-06)
+
+
+### Features
+
+* **deps:** upgrade Mermaid to 12.4.1 and fail updates on new majors ([#143](https://github.com/jimeh/airplan/issues/143)) ([19f66c6](https://github.com/jimeh/airplan/commit/19f66c6eb6af57ffb7364c4b33e1890ede5b51ee))
+
+
+### Bug Fixes
+
+* **deps:** pin mise 2026.12.2 in CI and patch Go and DOMPurify advisories ([#141](https://github.com/jimeh/airplan/issues/141)) ([557229c](https://github.com/jimeh/airplan/commit/557229cd0981d230c90766cc662f4327f4d2cd20))
+* **deps:** refresh dependencies and fix regressions they expose ([#140](https://github.com/jimeh/airplan/issues/140)) ([2fc278e](https://github.com/jimeh/airplan/commit/2fc278eed3d94690f9810276ffa7336cbc44973a))
+* **mcp:** redact nested hosted tool results ([#145](https://github.com/jimeh/airplan/issues/145)) ([e87d12e](https://github.com/jimeh/airplan/commit/e87d12e75d302fb0d7fa4aa1cdf3242967d05bd3))
+
 ## [0.13.0](https://github.com/jimeh/airplan/compare/v0.12.1...v0.13.0) (2026-10-30)
 
 
