@@ -2748,6 +2748,43 @@ test("authored disclosures look clickable and keep native behavior", async ({ pa
   await expect(frontmatterSummary).toHaveCSS("margin-left", "0px");
 });
 
+test("toggling a disclosure keeps its summary in place on a scrolled page", async ({ page }) => {
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: viewport.width, height: 400 });
+  await page.goto(baseURL);
+  const summary = page.locator("#rendered summary").filter({ hasText: "Collapsed details" });
+  const disclosure = page
+    .getByRole("group")
+    .filter({ has: page.locator(":scope > summary", { hasText: "Collapsed details" }) });
+  // Reads the summary's viewport offset after the next rendered frames, so
+  // any scroll anchoring adjustment has been applied.
+  const settledTop = () =>
+    summary.evaluate(
+      (element) =>
+        new Promise<number>((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => resolve(element.getBoundingClientRect().top)),
+          ),
+        ),
+    );
+
+  await summary.evaluate((element) => {
+    const top = element.getBoundingClientRect().top + window.scrollY - 200;
+    window.scrollTo({ top, behavior: "instant" });
+  });
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  const restingTop = await settledTop();
+  expect(restingTop).toBeCloseTo(200, 0);
+
+  await summary.click();
+  await expect(disclosure).toHaveJSProperty("open", true);
+  expect(await settledTop()).toBe(restingTop);
+
+  await summary.click();
+  await expect(disclosure).toHaveJSProperty("open", false);
+  expect(await settledTop()).toBe(restingTop);
+});
+
 test("Mermaid viewer is shared, theme-aware, and responsive", async ({ page }, testInfo) => {
   await page.goto(baseURL);
 
