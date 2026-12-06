@@ -8,9 +8,10 @@
           "type": "string",
           "enum": [
             "s3",
-            "airplan"
+            "airplan",
+            "local"
           ],
-          "description": "Operation backend: s3 for direct storage access or airplan for an Airplan HTTP server; defaults to s3.",
+          "description": "Operation backend: s3 for direct S3-compatible storage access, local for a storage directory on the local filesystem, or airplan for an Airplan HTTP server; defaults to s3.",
           "default": "s3"
         },
         "api_url": {
@@ -28,6 +29,10 @@
         "bucket": {
           "type": "string",
           "description": "Bucket where rendered plans are uploaded."
+        },
+        "storage_dir": {
+          "type": "string",
+          "description": "Directory holding uploaded plans for the local backend; created on first write. A relative path is relative to the working directory."
         },
         "region": {
           "type": "string",
@@ -280,9 +285,10 @@
       "type": "string",
       "enum": [
         "s3",
-        "airplan"
+        "airplan",
+        "local"
       ],
-      "description": "Operation backend: s3 for direct storage access or airplan for an Airplan HTTP server; defaults to s3.",
+      "description": "Operation backend: s3 for direct S3-compatible storage access, local for a storage directory on the local filesystem, or airplan for an Airplan HTTP server; defaults to s3.",
       "default": "s3"
     },
     "api_url": {
@@ -300,6 +306,10 @@
     "bucket": {
       "type": "string",
       "description": "Bucket where rendered plans are uploaded."
+    },
+    "storage_dir": {
+      "type": "string",
+      "description": "Directory holding uploaded plans for the local backend; created on first write. A relative path is relative to the working directory."
     },
     "region": {
       "type": "string",

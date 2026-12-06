@@ -94,6 +94,19 @@ func selectedManifestPath(cmd *cobra.Command) (string, bool) {
 	return os.Getenv("AIRPLAN_MANIFEST"), false
 }
 
+// usesStorageBackend reports whether cfg runs operations in this process
+// against storage the process reaches itself, over S3 or on the local
+// filesystem. Such a backend records uploads in a local manifest, so the
+// local conveniences built on that manifest apply to it.
+func usesStorageBackend(cfg *airplan.Config) bool {
+	switch cfg.EffectiveBackend() {
+	case airplan.BackendS3, airplan.BackendLocal:
+		return true
+	default:
+		return false
+	}
+}
+
 func applyManifestSelection(cmd *cobra.Command, cfg *airplan.Config) error {
 	path, explicit := selectedManifestPath(cmd)
 	if cfg.EffectiveBackend() == airplan.BackendAirplan {
@@ -134,15 +147,15 @@ func setupTargetClient(
 ) {
 	profile, inferred := inferManifestProfile(cmd, target, flagProfile)
 	if inferred {
-		// Manifest profile inference is a local S3 convenience. An airplan
-		// profile would turn local history into an implicit HTTP redirect,
-		// so fall back to ordinary profile resolution instead.
+		// Manifest profile inference is a convenience for backends that
+		// own a local manifest: s3 and local. An airplan profile would turn
+		// local history into an implicit HTTP redirect, so fall back to
+		// ordinary profile resolution instead.
 		inferredCfg, loadErr := airplan.LoadConfig(airplan.ConfigOptions{
 			Path:    path,
 			Profile: profile,
 		})
-		if loadErr == nil &&
-			inferredCfg.EffectiveBackend() != airplan.BackendS3 {
+		if loadErr == nil && !usesStorageBackend(inferredCfg) {
 			profile = flagProfile
 			inferred = false
 		}

@@ -30,6 +30,10 @@ const (
 
 	// BackendAirplan invokes an Airplan server over HTTP.
 	BackendAirplan Backend = "airplan"
+
+	// BackendLocal invokes the operation service in-process against a
+	// storage directory on the local filesystem.
+	BackendLocal Backend = "local"
 )
 
 type configFieldDefinition struct {
@@ -59,6 +63,10 @@ var configFieldDefinitions = []configFieldDefinition{
 	{
 		name: "bucket", envName: "AIRPLAN_BUCKET",
 		overrideSource: "--bucket",
+	},
+	{
+		name: "storage_dir", envName: "AIRPLAN_STORAGE_DIR",
+		overrideSource: "ConfigOptions.Overrides.storage_dir",
 	},
 	{
 		name: "region", builtin: true, envName: "AIRPLAN_REGION",
@@ -130,11 +138,12 @@ var configFieldDefinitions = []configFieldDefinition{
 // (SPEC.md §7). Boolean fields are pointers so profile merging can
 // distinguish "unset" from "false".
 type Settings struct {
-	Backend            string `toml:"backend" json:"backend,omitempty" jsonschema:"enum=s3,enum=airplan,default=s3" jsonschema_description:"Operation backend: s3 for direct storage access or airplan for an Airplan HTTP server; defaults to s3."`
+	Backend            string `toml:"backend" json:"backend,omitempty" jsonschema:"enum=s3,enum=airplan,enum=local,default=s3" jsonschema_description:"Operation backend: s3 for direct S3-compatible storage access, local for a storage directory on the local filesystem, or airplan for an Airplan HTTP server; defaults to s3."`
 	APIURL             string `toml:"api_url" json:"api_url,omitempty" jsonschema_description:"Absolute HTTP(S) URL of an Airplan server; HTTP is allowed only for loopback hosts."`
 	APIToken           string `toml:"api_token" json:"api_token,omitempty" jsonschema_description:"Bearer token used to authenticate to an Airplan server."`
 	Endpoint           string `toml:"endpoint" json:"endpoint,omitempty" jsonschema_description:"Absolute HTTP(S) S3-compatible API endpoint URL; path prefixes are allowed."`
 	Bucket             string `toml:"bucket" json:"bucket,omitempty" jsonschema_description:"Bucket where rendered plans are uploaded."`
+	StorageDir         string `toml:"storage_dir" json:"storage_dir,omitempty" jsonschema_description:"Directory holding uploaded plans for the local backend; created on first write. A relative path is relative to the working directory."`
 	Region             string `toml:"region" json:"region,omitempty" jsonschema_description:"S3 signing region; R2 commonly uses auto."`
 	AccessKeyID        string `toml:"access_key_id" json:"access_key_id,omitempty" jsonschema_description:"Access key ID for explicit credentials; must be paired with secret_access_key."`
 	SecretAccessKey    string `toml:"secret_access_key" json:"secret_access_key,omitempty" jsonschema_description:"Secret for explicit credentials; must be paired with access_key_id."`
@@ -177,6 +186,7 @@ type Config struct {
 	APIToken           string
 	Endpoint           string
 	Bucket             string
+	StorageDir         string
 	Region             string
 	AccessKeyID        string
 	SecretAccessKey    string
@@ -442,6 +452,9 @@ func ResolveConfig(opts ConfigOptions) (*ConfigResolution, error) {
 		return nil, err
 	}
 	applyOverrides(cfg, opts.Overrides)
+	if err := cfg.locateStorage(); err != nil {
+		return nil, err
+	}
 	bundle, err := cfg.resolveThemeBundle()
 	if err != nil {
 		return nil, err
@@ -634,6 +647,8 @@ func configOverrideIsSet(settings Settings, name string) bool {
 		return settings.Endpoint != ""
 	case "bucket":
 		return settings.Bucket != ""
+	case "storage_dir":
+		return settings.StorageDir != ""
 	case "region":
 		return settings.Region != ""
 	case "access_key_id":
@@ -728,12 +743,14 @@ func (c *Config) Validate() error {
 	switch c.EffectiveBackend() {
 	case BackendS3:
 		return c.validateS3()
+	case BackendLocal:
+		return c.validateLocal()
 	case BackendAirplan:
 		return c.validateAirplan()
 	default:
 		return fmt.Errorf(
-			"airplan: invalid backend %q: must be %q or %q",
-			c.Backend, BackendS3, BackendAirplan,
+			"airplan: invalid backend %q: must be %q, %q, or %q",
+			c.Backend, BackendS3, BackendLocal, BackendAirplan,
 		)
 	}
 }
@@ -753,6 +770,14 @@ func (c *Config) validateS3() error {
 	if err := validateHTTPURL("endpoint", c.Endpoint); err != nil {
 		return err
 	}
+	return c.validateStorage()
+}
+
+// validateStorage checks the settings every storage-backed backend shares.
+// They are checked in the same order for both backends, so one config that
+// sets several invalid values reports the same first error whichever backend
+// it selects.
+func (c *Config) validateStorage() error {
 	if c.PublicBaseURL != "" {
 		if err := validateHTTPURL("public_base_url", c.PublicBaseURL); err != nil {
 			return err
@@ -773,6 +798,19 @@ func (c *Config) validateS3() error {
 		}
 	}
 	return nil
+}
+
+// validateLocal checks the local backend. public_base_url is required here
+// rather than optional: an S3 profile without it can still assemble a URL
+// from its endpoint and bucket, but a storage directory has nothing to build
+// a link from, so every upload would print an unusable URL.
+func (c *Config) validateLocal() error {
+	if err := c.validateRequiredFields(
+		[]string{"storage_dir", "public_base_url"},
+	); err != nil {
+		return err
+	}
+	return c.validateStorage()
 }
 
 func (c *Config) validateAirplan() error {
@@ -812,6 +850,14 @@ func (c *Config) validateRequiredFields(fields []string) error {
 			}
 		case "bucket":
 			if c.Bucket == "" {
+				missing = append(missing, field)
+			}
+		case "storage_dir":
+			if c.StorageDir == "" {
+				missing = append(missing, field)
+			}
+		case "public_base_url":
+			if c.PublicBaseURL == "" {
 				missing = append(missing, field)
 			}
 		case "api_url":
@@ -948,6 +994,48 @@ func validateKeyPrefix(prefix string) error {
 			)
 		}
 	}
+	return nil
+}
+
+// locateStorage fixes the storage location of a local backend.
+//
+// Every place that scopes, matches, or reports an upload uses Bucket as its
+// storage identity: manifest records are matched against the active bucket,
+// and a record whose bucket differs is another profile's. The local backend
+// has no bucket, so its identity is the absolute storage directory instead,
+// stored in that same field. Resolving it here, once, is what keeps two
+// storage directories (or a storage directory and an S3 bucket) from sharing
+// records in one manifest file, without each of those places learning about
+// a second identity field. The absolute form matters for the same reason: a
+// relative storage_dir would name a different directory once the working
+// directory changes, and records must keep matching.
+//
+// The path follows the rule template paths follow: a leading "~/" is the
+// home directory, and anything else relative is relative to the invocation
+// working directory, not to the config file. An unset storage_dir is left
+// empty for Validate to report as missing.
+func (c *Config) locateStorage() error {
+	if c.EffectiveBackend() != BackendLocal || c.StorageDir == "" {
+		return nil
+	}
+	resolved := c.StorageDir
+	if strings.HasPrefix(resolved, "~/") {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return fmt.Errorf(
+				"airplan: resolve storage_dir %q: %w", c.StorageDir, err,
+			)
+		}
+		resolved = filepath.Join(home, strings.TrimPrefix(resolved, "~/"))
+	}
+	absolute, err := filepath.Abs(resolved)
+	if err != nil {
+		return fmt.Errorf(
+			"airplan: invalid storage_dir %q: %w", c.StorageDir, err,
+		)
+	}
+	c.StorageDir = absolute
+	c.Bucket = absolute
 	return nil
 }
 
@@ -1137,6 +1225,8 @@ func connectionSettingsComplete(cfg *Config) bool {
 	switch cfg.EffectiveBackend() {
 	case BackendS3:
 		return cfg.Endpoint != "" && cfg.Bucket != ""
+	case BackendLocal:
+		return cfg.StorageDir != ""
 	case BackendAirplan:
 		return cfg.APIURL != "" && cfg.APIToken != ""
 	default:
@@ -1211,6 +1301,9 @@ func applySettings(
 	}
 	if defined("bucket") {
 		cfg.Bucket = settings.Bucket
+	}
+	if defined("storage_dir") {
+		cfg.StorageDir = settings.StorageDir
 	}
 	if defined("region") {
 		cfg.Region = settings.Region
@@ -1327,6 +1420,8 @@ func applyEnvStringValue(cfg *Config, name, value string) {
 		cfg.Endpoint = value
 	case "bucket":
 		cfg.Bucket = value
+	case "storage_dir":
+		cfg.StorageDir = value
 	case "region":
 		cfg.Region = value
 	case "access_key_id":
@@ -1367,6 +1462,7 @@ func applyOverrides(cfg *Config, s Settings) {
 		&cfg.APIToken:           s.APIToken,
 		&cfg.Endpoint:           s.Endpoint,
 		&cfg.Bucket:             s.Bucket,
+		&cfg.StorageDir:         s.StorageDir,
 		&cfg.Region:             s.Region,
 		&cfg.AccessKeyID:        s.AccessKeyID,
 		&cfg.SecretAccessKey:    s.SecretAccessKey,
@@ -1447,10 +1543,15 @@ func warnInactiveBackendFields(
 	var inactive []string
 	switch cfg.EffectiveBackend() {
 	case BackendS3:
-		inactive = []string{"api_url", "api_token"}
+		inactive = []string{"api_url", "api_token", "storage_dir"}
+	case BackendLocal:
+		inactive = []string{
+			"api_url", "api_token", "endpoint", "bucket", "region",
+			"access_key_id", "secret_access_key",
+		}
 	case BackendAirplan:
 		inactive = []string{
-			"endpoint", "access_key_id", "secret_access_key",
+			"endpoint", "access_key_id", "secret_access_key", "storage_dir",
 			"light_theme", "dark_theme", "theme", "available_themes",
 		}
 	default:

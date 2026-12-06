@@ -1,0 +1,605 @@
+package airplan
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/binary"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// newTestLocalStorage returns a filesystem store in a fresh temporary
+// directory that has passed its readiness check.
+func newTestLocalStorage(t *testing.T) *localStorage {
+	t.Helper()
+
+	return newTestLocalStorageIn(t, filepath.Join(t.TempDir(), "storage"))
+}
+
+// newTestLocalStorageIn returns a store rooted at dir without touching the
+// filesystem, so a test can start from a store that does not exist yet.
+func newTestLocalStorageIn(t *testing.T, dir string) *localStorage {
+	t.Helper()
+
+	store, err := newLocalStorage(dir)
+	if err != nil {
+		t.Fatalf("newLocalStorage returned error: %v", err)
+	}
+	if err := store.checkReady(context.Background()); err != nil {
+		t.Fatalf("checkReady returned error: %v", err)
+	}
+	return store
+}
+
+// newUnwrittenLocalStorage returns a store whose directory does not exist.
+func newUnwrittenLocalStorage(t *testing.T) *localStorage {
+	t.Helper()
+
+	store, err := newLocalStorage(filepath.Join(t.TempDir(), "storage"))
+	if err != nil {
+		t.Fatalf("newLocalStorage returned error: %v", err)
+	}
+	return store
+}
+
+// readStoredTrailer decodes the trailer of key's object file directly from disk,
+// independently of the store's own reader.
+func readStoredTrailer(t *testing.T, store *localStorage, key string) objectTrailer {
+	t.Helper()
+
+	file, err := os.Open(filepath.Join(
+		store.dir, filepath.FromSlash(localObjectPath(key)),
+	))
+	if err != nil {
+		t.Fatalf("open object file: %v", err)
+	}
+	defer func() { _ = file.Close() }()
+	trailer, err := readObjectTrailer(file)
+	if err != nil {
+		t.Fatalf("read trailer: %v", err)
+	}
+	return trailer
+}
+
+func TestLocalStorageContract(t *testing.T) {
+	store := newTestLocalStorage(t)
+	runStorageContract(t, &storage{store: store}, storageContractBackend{
+		name: "filesystem",
+		metadata: func(t *testing.T, key string) (string, map[string]string) {
+			t.Helper()
+
+			trailer := readStoredTrailer(t, store, key)
+			return trailer.ContentType, trailer.Metadata
+		},
+	})
+}
+
+// A key is stored as data, never used as a path, so every key S3 can hold can
+// be stored: ones a filesystem would fold together, ones that would be a file
+// and a directory at once, and ones made only of path syntax.
+func TestLocalStorageKeysAreNotPaths(t *testing.T) {
+	store := newTestLocalStorage(t)
+	st := &storage{store: store}
+	ctx := context.Background()
+
+	keys := []string{
+		"a/Report.txt", "a/report.txt", "a/b", "a/b/c", "a//b", ".", "..",
+		"../escape", "trailing/", " question?", `back\slash`, "café",
+	}
+	for _, key := range keys {
+		if err := store.putConditionalHeaders(
+			ctx, object{Key: key, Body: []byte("body of " + key)}, "", false,
+		); err != nil {
+			t.Fatalf("put %q: %v", key, err)
+		}
+	}
+	for _, key := range keys {
+		body, err := st.getBytes(ctx, key, 0)
+		if err != nil || string(body) != "body of "+key {
+			t.Errorf("get %q = %q, %v; want its own body", key, body, err)
+		}
+	}
+	listed, err := store.listKeys(ctx, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, object := range listed {
+		got = append(got, object.Key)
+	}
+	slices.Sort(keys)
+	if !slices.Equal(got, keys) {
+		t.Fatalf("listed keys = %q, want %q", got, keys)
+	}
+	// Each prefix sees exactly the keys that start with it.
+	if listed, err = store.listKeys(ctx, "a/b"); err != nil || len(listed) != 2 {
+		t.Errorf("listKeys \"a/b\" = %+v, %v; want a/b and a/b/c", listed, err)
+	}
+
+	// Deleting one of two near-identical keys leaves the other untouched.
+	if err := store.deleteObject(ctx, "a/report.txt"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := st.getBytes(ctx, "a/report.txt", 0); !errors.Is(err, errObjectNotFound) {
+		t.Errorf("get after delete = %v, want errObjectNotFound", err)
+	}
+	if body, err := st.getBytes(ctx, "a/Report.txt", 0); err != nil || len(body) == 0 {
+		t.Errorf("the other case-variant was lost: %q, %v", body, err)
+	}
+}
+
+// The S3 backend does not classify an if-match write against an absent key
+// as a conflict, so this case is checked for the filesystem store alone.
+func TestLocalStorageIfMatchOnAbsentKeyIsConflict(t *testing.T) {
+	store := newTestLocalStorage(t)
+	ctx := context.Background()
+
+	err := store.putConditionalHeaders(
+		ctx, object{Key: "absent.html", Body: []byte("x")}, "any-etag", false,
+	)
+	if !errors.Is(err, ErrConflict) {
+		t.Fatalf("if-match write on an absent key = %v, want ErrConflict", err)
+	}
+	if _, _, err := store.objectMetadata(ctx, "absent.html"); !errors.Is(err, errObjectNotFound) {
+		t.Fatalf("objectMetadata after a refused write = %v, want errObjectNotFound", err)
+	}
+}
+
+// The if-absent claim is what makes an upload the only writer of its key, and
+// the lock is what makes the claim hold under contention.
+func TestLocalStorageIfAbsentWritesAreExclusive(t *testing.T) {
+	store := newTestLocalStorage(t)
+	ctx := context.Background()
+
+	const writers = 32
+	results := make(chan error, writers)
+	var started sync.WaitGroup
+	started.Add(writers)
+	release := make(chan struct{})
+	for range writers {
+		go func() {
+			started.Done()
+			<-release
+			results <- store.putConditionalHeaders(
+				ctx, object{Key: "claim.html", Body: []byte("mine")}, "", true,
+			)
+		}()
+	}
+	started.Wait()
+	close(release)
+
+	var succeeded, refused int
+	for range writers {
+		switch err := <-results; {
+		case err == nil:
+			succeeded++
+		case errors.Is(err, ErrConflict):
+			refused++
+		default:
+			t.Fatalf("putIfAbsent = %v, want success or ErrConflict", err)
+		}
+	}
+	if succeeded != 1 || refused != writers-1 {
+		t.Fatalf("%d writers succeeded and %d were refused, want 1 and %d",
+			succeeded, refused, writers-1)
+	}
+}
+
+func TestLocalStorageRejectsTruncatedStream(t *testing.T) {
+	store := newTestLocalStorage(t)
+	ctx := context.Background()
+
+	err := store.putStreamConditionalHeaders(ctx, streamObject{
+		Key: "truncated.html", Body: bytes.NewReader([]byte("abc")),
+		Size: 10, ContentType: "text/plain",
+	}, "", false)
+	if err == nil || !strings.Contains(err.Error(), "input was truncated") {
+		t.Fatalf("put of a short stream = %v, want a truncation error", err)
+	}
+	if _, _, err := store.objectMetadata(ctx, "truncated.html"); !errors.Is(err, errObjectNotFound) {
+		t.Fatalf("objectMetadata after a failed write = %v, want errObjectNotFound", err)
+	}
+	// A failed first attempt must leave the key writable afterwards.
+	if err := store.putConditionalHeaders(
+		ctx, object{Key: "truncated.html", Body: []byte("complete")}, "", true,
+	); err != nil {
+		t.Fatalf("if-absent write after a failed write: %v", err)
+	}
+}
+
+// A stream starts at its reader's current position and is read exactly once,
+// so a source that cannot be rewound is still stored correctly.
+func TestLocalStorageStreamStartsAtCurrentPosition(t *testing.T) {
+	store := newTestLocalStorage(t)
+	ctx := context.Background()
+
+	source := bytes.NewReader([]byte("SKIP-MEpayload"))
+	if _, err := source.Seek(int64(len("SKIP-ME")), io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.putStreamConditionalHeaders(ctx, streamObject{
+		Key: "streamed.html", Body: source, Size: 7, ContentType: "text/plain",
+	}, "", false); err != nil {
+		t.Fatalf("putStream: %v", err)
+	}
+	body, _, _, size, err := store.openWithETag(ctx, "streamed.html")
+	if err != nil {
+		t.Fatalf("openWithETag: %v", err)
+	}
+	defer func() { _ = body.Close() }()
+	stored, err := io.ReadAll(body)
+	if err != nil || string(stored) != "payload" || size != 7 {
+		t.Fatalf("streamed object = %q with size %d, %v; want \"payload\" with size 7",
+			stored, size, err)
+	}
+}
+
+// The stored ETag must be the hash of the bytes that were published. The
+// test takes the hash the store computed independently of the store's reader.
+func TestLocalStorageETagMatchesPublishedBytes(t *testing.T) {
+	store := newTestLocalStorage(t)
+	ctx := context.Background()
+
+	if err := store.putStreamConditionalHeaders(ctx, streamObject{
+		Key: "hashed.html", Body: bytes.NewReader([]byte("published bytes")),
+		Size: int64(len("published bytes")), ContentType: "text/plain",
+	}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	// Computed independently of the store's own hashing.
+	digest := sha256.Sum256([]byte("published bytes"))
+	sum := hex.EncodeToString(digest[:])
+	if trailer := readStoredTrailer(t, store, "hashed.html"); trailer.ETag != sum {
+		t.Fatalf("stored ETag = %q, want %q", trailer.ETag, sum)
+	}
+	if etag, _, err := store.objectMetadata(ctx, "hashed.html"); err != nil || etag != sum {
+		t.Fatalf("objectMetadata ETag = %q, %v; want %q", etag, err, sum)
+	}
+}
+
+// Deleting a key that was never stored is not an error, as it is not on S3.
+func TestLocalStorageDeleteOfAbsentKeyIsNotAnError(t *testing.T) {
+	store := newTestLocalStorage(t)
+	ctx := context.Background()
+
+	if err := store.deleteObject(ctx, "never-stored.html"); err != nil {
+		t.Fatalf("deleteObject of an absent key = %v, want nil", err)
+	}
+	if err := store.deleteKeys(ctx, []string{"absent", "also-absent"}); err != nil {
+		t.Fatalf("deleteKeys of absent keys = %v, want nil", err)
+	}
+}
+
+// A store that has never been written must stay absent: read-only work
+// neither needs nor creates the storage directory.
+func TestLocalStorageReadsNeverCreateTheStorageDirectory(t *testing.T) {
+	store := newUnwrittenLocalStorage(t)
+	st := &storage{store: store}
+	ctx := context.Background()
+
+	if _, err := st.getBytes(ctx, "plan.html", 0); !errors.Is(err, errObjectNotFound) {
+		t.Errorf("getBytes on a missing store = %v, want errObjectNotFound", err)
+	}
+	if _, _, err := store.objectMetadata(ctx, "plan.html"); !errors.Is(err, errObjectNotFound) {
+		t.Errorf("objectMetadata on a missing store = %v, want errObjectNotFound", err)
+	}
+	listed, err := store.listKeys(ctx, "")
+	if err != nil || len(listed) != 0 {
+		t.Errorf("listKeys on a missing store = %+v, %v, want empty and no error", listed, err)
+	}
+	if _, err := os.Stat(store.dir); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a read created the storage directory: %v", err)
+	}
+
+	// The first write and the explicit readiness check each create it.
+	if err := store.putConditionalHeaders(
+		ctx, object{Key: "plan.html", Body: []byte("plan")}, "", false,
+	); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(store.dir); err != nil {
+		t.Fatalf("a write did not create the storage directory: %v", err)
+	}
+	fresh := newUnwrittenLocalStorage(t)
+	if err := fresh.checkReady(ctx); err != nil {
+		t.Fatalf("checkReady on a missing store: %v", err)
+	}
+	if _, err := os.Stat(fresh.dir); err != nil {
+		t.Fatalf("checkReady did not create the storage directory: %v", err)
+	}
+}
+
+// checkReady is the server's guarantee that uploads will be able to write. A
+// directory that exists but cannot be written must fail it. Windows grants
+// directory-write access through an ACL rather than the mode bits this test
+// changes, so the check is made on Unix only.
+func TestLocalStorageCheckReadyRejectsUnwritableDirectory(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("directory mode bits do not revoke write access on Windows")
+	}
+	if os.Geteuid() == 0 {
+		t.Skip("the superuser can write to a read-only directory")
+	}
+	store := newUnwrittenLocalStorage(t)
+	if err := os.MkdirAll(store.dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(store.dir, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = os.Chmod(store.dir, 0o700) })
+
+	if err := store.checkReady(context.Background()); err == nil {
+		t.Fatal("checkReady passed on a read-only storage directory")
+	}
+}
+
+// writeRawObjectFile writes an object file by hand: its body, the bytes of
+// its trailer's JSON, and the footer length given. It lets a test produce
+// files the store itself would never write.
+func writeRawObjectFile(t *testing.T, body, trailer []byte, footer uint64) *os.File {
+	t.Helper()
+
+	file, err := os.CreateTemp(t.TempDir(), "object")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = file.Close() })
+	var footerBytes [8]byte
+	binary.BigEndian.PutUint64(footerBytes[:], footer)
+	if _, err := file.Write(bytes.Join([][]byte{body, trailer, footerBytes[:]}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := file.Seek(0, io.SeekStart); err != nil {
+		t.Fatal(err)
+	}
+	return file
+}
+
+func TestLocalStorageRejectsMalformedTrailer(t *testing.T) {
+	valid := func(overrides ...string) []byte {
+		t.Helper()
+
+		trailer := objectTrailer{
+			Key: "plan.html", ContentType: "text/plain", Size: 1,
+			ETag: hex.EncodeToString(bytes.Repeat([]byte{7}, sha256.Size)),
+		}
+		encoded, err := json.Marshal(trailer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, override := range overrides {
+			encoded = bytes.Replace(encoded, []byte(`"size":1`), []byte(override), 1)
+		}
+		return encoded
+	}
+	trailer := valid()
+
+	for _, test := range []struct {
+		name   string
+		file   func(t *testing.T) *os.File
+		reason string
+	}{
+		{
+			name: "footer length with its high bit set",
+			file: func(t *testing.T) *os.File {
+				return writeRawObjectFile(t, []byte("x"), trailer, 1<<63)
+			},
+			reason: "a negative length would pass every bound after conversion",
+		},
+		{
+			name: "footer length beyond the trailer limit",
+			file: func(t *testing.T) *os.File {
+				return writeRawObjectFile(t, []byte("x"), trailer, uint64(localTrailerLimit)+1)
+			},
+		},
+		{
+			name: "trailer length larger than the file",
+			file: func(t *testing.T) *os.File {
+				return writeRawObjectFile(t, []byte("x"), trailer, uint64(len(trailer))+100)
+			},
+		},
+		{
+			name:   "file shorter than the footer",
+			file:   func(t *testing.T) *os.File { return writeRawObjectFile(t, []byte("abcd"), nil, 0) },
+			reason: "the footer is written but the file holds only four body bytes",
+		},
+		{
+			name: "trailer body length does not match the file",
+			file: func(t *testing.T) *os.File {
+				return writeRawObjectFile(t, []byte("x"), valid(`"size":5`), uint64(len(trailer)))
+			},
+		},
+		{
+			name: "ETag not in the stored hex form",
+			file: func(t *testing.T) *os.File {
+				malformed := bytes.Replace(valid(),
+					[]byte(hex.EncodeToString(bytes.Repeat([]byte{7}, sha256.Size))),
+					[]byte("not-a-digest"), 1)
+				return writeRawObjectFile(t, []byte("x"), malformed, uint64(len(malformed)))
+			},
+			reason: "an ETag is handed to writers as an if-match value",
+		},
+		{
+			name: "trailer that is not JSON",
+			file: func(t *testing.T) *os.File {
+				return writeRawObjectFile(t, []byte("x"), []byte("{not json"), 9)
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			file := test.file(t)
+			_, err := readObjectTrailer(file)
+			if !errors.Is(err, errObjectCorrupt) {
+				t.Fatalf("readObjectTrailer = %v, want errObjectCorrupt", err)
+			}
+		})
+	}
+
+	// The same file written correctly is accepted.
+	file := writeRawObjectFile(t, []byte("x"), trailer, uint64(len(trailer)))
+	if _, err := readObjectTrailer(file); err != nil {
+		t.Fatalf("readObjectTrailer of a well-formed file = %v", err)
+	}
+}
+
+// A listing considers only files at the path an object's key hashes to.
+// Anything else in the objects tree, such as a readiness probe left behind by
+// a crash, is neither listed nor an error. A file at a valid object path that
+// cannot be read as an object fails the listing loudly instead: skipping it
+// would hand back a listing that silently lacks an entry.
+func TestLocalStorageListingIgnoresFilesThatAreNotObjects(t *testing.T) {
+	store := newTestLocalStorage(t)
+	ctx := context.Background()
+	if err := store.putConditionalHeaders(
+		ctx, object{Key: "plan.html", Body: []byte("plan")}, "", false,
+	); err != nil {
+		t.Fatal(err)
+	}
+
+	objects := filepath.Join(store.dir, localObjectsDir)
+	for _, name := range []string{
+		filepath.Join(objects, ".probe-left-behind"),
+		filepath.Join(objects, "zz", "0123"),
+		filepath.Join(objects, "not-hex", strings.Repeat("a", 64)),
+		filepath.Join(objects, "ab", strings.Repeat("c", 64)),
+	} {
+		if err := os.MkdirAll(filepath.Dir(name), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(name, []byte("not an object file"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	listed, err := store.listKeys(ctx, "")
+	if err != nil || len(listed) != 1 || listed[0].Key != "plan.html" {
+		t.Fatalf("listKeys = %+v, %v; want only plan.html", listed, err)
+	}
+
+	// A file at a genuine object path must be a readable object.
+	broken := filepath.Join(store.dir, filepath.FromSlash(localObjectPath("broken.html")))
+	if err := os.MkdirAll(filepath.Dir(broken), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(broken, []byte("not an object file"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.listKeys(ctx, ""); err == nil {
+		t.Fatal("listKeys accepted an unreadable file at an object path")
+	}
+}
+
+// A trailer is only trusted together with the file name it is stored under.
+// An object file copied to another key's path must not make that key appear.
+func TestLocalStorageListingRejectsTrailerAtAnotherKeysPath(t *testing.T) {
+	store := newTestLocalStorage(t)
+	ctx := context.Background()
+	if err := store.putConditionalHeaders(
+		ctx, object{Key: "original.html", Body: []byte("original")}, "", false,
+	); err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(filepath.Join(
+		store.dir, filepath.FromSlash(localObjectPath("original.html")),
+	))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copied := filepath.Join(store.dir, filepath.FromSlash(localObjectPath("copied.html")))
+	if err := os.MkdirAll(filepath.Dir(copied), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(copied, data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Reading through the copied name finds nothing, because the stored key
+	// does not match it, and a listing refuses to guess which key it is.
+	if _, err := st(store).getBytes(ctx, "copied.html", 0); !errors.Is(err, errObjectNotFound) {
+		t.Errorf("getBytes of a copied object = %v, want errObjectNotFound", err)
+	}
+	if _, err := store.listKeys(ctx, ""); !errors.Is(err, errObjectCorrupt) {
+		t.Errorf("listKeys with a misplaced object = %v, want errObjectCorrupt", err)
+	}
+}
+
+// st wraps a store in the storage operations the rest of the package uses.
+func st(store *localStorage) *storage {
+	return &storage{store: store}
+}
+
+// The readiness probe is renamed into the objects directory the way a real
+// write is, and must leave nothing behind there.
+func TestLocalStorageCheckReadyLeavesNoProbeBehind(t *testing.T) {
+	store := newUnwrittenLocalStorage(t)
+	if err := store.checkReady(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	entries, err := os.ReadDir(filepath.Join(store.dir, localObjectsDir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 0 {
+		t.Fatalf("objects directory holds %d entries after the readiness check", len(entries))
+	}
+}
+
+// A reader that already has an object open keeps reading the object it
+// opened after the object is replaced. This is what lets the store publish a
+// new generation with one rename while readers never lock. It relies on the
+// operating system allowing a file to be renamed over one that is open.
+func TestLocalStorageOpenReaderSurvivesReplacement(t *testing.T) {
+	store := newTestLocalStorage(t)
+	ctx := context.Background()
+	const key = "replaced/page.html"
+	put := func(body string) {
+		t.Helper()
+
+		if err := store.putConditionalHeaders(
+			ctx, object{Key: key, Body: []byte(body), ContentType: "text/html"},
+			"", false,
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	put("the old body, which is long enough to tell apart from the new one")
+
+	oldBody, _, _, oldSize, err := store.openWithETag(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = oldBody.Close() }()
+
+	put("the new body")
+
+	// The old reader has not read anything yet, so everything it returns
+	// must come from the generation it opened.
+	remaining, err := io.ReadAll(oldBody)
+	if err != nil || string(remaining) != "the old body, which is long enough to tell apart from the new one" {
+		t.Fatalf("the open reader returned %q, %v; want the complete old body", remaining, err)
+	}
+	if oldSize != int64(len("the old body, which is long enough to tell apart from the new one")) {
+		t.Errorf("size reported to the open reader = %d", oldSize)
+	}
+
+	newBody, _, _, newSize, err := store.openWithETag(ctx, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = newBody.Close() }()
+	current, err := io.ReadAll(newBody)
+	if err != nil || string(current) != "the new body" || newSize != int64(len("the new body")) {
+		t.Fatalf("a new open returned %q with size %d, %v; want the complete new body",
+			current, newSize, err)
+	}
+}

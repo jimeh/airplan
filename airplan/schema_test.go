@@ -75,6 +75,7 @@ func TestConfigSchemaShape(t *testing.T) {
 		"region",
 		"repo",
 		"secret_access_key",
+		"storage_dir",
 		"template",
 		"theme",
 		"themes",
@@ -84,8 +85,8 @@ func TestConfigSchemaShape(t *testing.T) {
 		t.Fatalf("root properties = %v, want %v", gotNames, wantNames)
 	}
 	backend := objectAt(t, props, "backend")
-	if got := stringSliceAt(t, backend, "enum"); !slicesEqual(got, []string{"s3", "airplan"}) {
-		t.Fatalf("backend enum = %v, want [s3 airplan]", got)
+	if got := stringSliceAt(t, backend, "enum"); !slicesEqual(got, []string{"s3", "airplan", "local"}) {
+		t.Fatalf("backend enum = %v, want [s3 airplan local]", got)
 	}
 	if got := backend["default"]; got != "s3" {
 		t.Fatalf("backend default = %v, want s3", got)

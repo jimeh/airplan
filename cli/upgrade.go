@@ -318,9 +318,9 @@ func prepareBulkUpgradeClients(
 		}
 	}
 	for _, profile := range order {
-		if configs[profile].EffectiveBackend() != airplan.BackendS3 {
+		if !usesStorageBackend(configs[profile]) {
 			return nil, nil, nil, nil, nil, fmt.Errorf(
-				"--all-profiles requires s3 profiles; profile %q uses %s",
+				"--all-profiles requires s3 or local profiles; profile %q uses %s",
 				profile, configs[profile].EffectiveBackend(),
 			)
 		}
