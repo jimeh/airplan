@@ -492,6 +492,7 @@ type fakeObjectS3 struct {
 type fakeS3Object struct {
 	body        []byte
 	contentType string
+	chunked     bool
 }
 
 type fakeS3Failure struct {
@@ -547,6 +548,16 @@ func newFakeObjectS3(
 				w.Header().Set("Content-Type", obj.contentType)
 			} else {
 				w.Header()["Content-Type"] = nil
+			}
+			if obj.chunked {
+				w.WriteHeader(http.StatusOK)
+				if r.Method != http.MethodHead {
+					_, _ = w.Write(obj.body)
+					if f, ok := w.(http.Flusher); ok {
+						f.Flush()
+					}
+				}
+				return
 			}
 			w.Header().Set("Content-Length", strconv.Itoa(len(obj.body)))
 			w.WriteHeader(http.StatusOK)
@@ -1097,5 +1108,88 @@ func TestStoredObjectHandlerLocalKeyPrefixConfinementAndHideMarkers(t *testing.T
 		if got := resp.Header.Get("Content-Security-Policy"); got != "sandbox allow-scripts allow-popups allow-downloads" {
 			t.Errorf("GET %s CSP = %q", withheld, got)
 		}
+	}
+}
+
+func TestStoredObjectHandlerS3ChunkedEmptyAndKeyLengthLimit(t *testing.T) {
+	key1024 := "dir/" + strings.Repeat("a", s3MaxObjectKeyBytes-len("dir/")-len(".txt")) + ".txt"
+	key1025 := "dir/" + strings.Repeat("a", s3MaxObjectKeyBytes+1-len("dir/")-len(".txt")) + ".txt"
+	fake := newFakeObjectS3(t, map[string]fakeS3Object{
+		"dir/chunked.txt": {body: []byte("hello"), contentType: "text/plain", chunked: true},
+		"dir/empty.txt":   {body: []byte{}, contentType: "text/plain"},
+		key1024:           {body: []byte("max-ok"), contentType: "text/plain"},
+		key1025:           {body: []byte("too-long"), contentType: "text/plain"},
+	}, nil)
+	client, err := New(context.Background(), &Config{
+		Backend: BackendS3, Endpoint: fake.server.URL, Bucket: "plans",
+		AccessKeyID: "id", SecretAccessKey: "secret", PublicBaseURL: "https://plans.example.com",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := NewStoredObjectHandlerWithOptions(client, StoredObjectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	chunkedResp := get(t, server, http.MethodGet, "/dir/chunked.txt")
+	chunkedBody, _ := io.ReadAll(chunkedResp.Body)
+	if chunkedResp.StatusCode != http.StatusOK || string(chunkedBody) != "hello" {
+		t.Fatalf("GET chunked.txt = %d %q, want 200 %q", chunkedResp.StatusCode, chunkedBody, "hello")
+	}
+
+	emptyResp := get(t, server, http.MethodGet, "/dir/empty.txt")
+	emptyBody, _ := io.ReadAll(emptyResp.Body)
+	if emptyResp.StatusCode != http.StatusOK || emptyResp.ContentLength != 0 || len(emptyBody) != 0 {
+		t.Fatalf("GET empty.txt = %d len=%d body=%q, want 200 len=0 empty", emptyResp.StatusCode, emptyResp.ContentLength, emptyBody)
+	}
+
+	okMax := get(t, server, http.MethodGet, "/"+key1024)
+	okMaxBody, _ := io.ReadAll(okMax.Body)
+	if okMax.StatusCode != http.StatusOK || string(okMaxBody) != "max-ok" {
+		t.Fatalf("GET 1024-byte key = %d %q, want 200 %q", okMax.StatusCode, okMaxBody, "max-ok")
+	}
+
+	for _, method := range []string{http.MethodGet, http.MethodPost} {
+		resp := get(t, server, method, "/"+key1025)
+		if resp.StatusCode != http.StatusNotFound {
+			t.Errorf("%s 1025-byte S3 key = %d, want 404", method, resp.StatusCode)
+		}
+	}
+	for _, k := range fake.requestedKeys() {
+		if k == key1025 {
+			t.Fatalf("overlong key %q reached S3 storage", key1025)
+		}
+	}
+
+	// Local backend keeps accepting keys over 1,024 bytes when valid locally.
+	localClient, err := New(context.Background(), &Config{
+		Backend: BackendLocal, StorageDir: t.TempDir(),
+		PublicBaseURL: "https://plans.example.com", Repository: "none",
+		ManifestPath: filepath.Join(t.TempDir(), "manifest.jsonl"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := localClient.StorageReady(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if err := localClient.st.put(context.Background(), object{
+		Key: key1025, Body: []byte("local-long"), ContentType: "text/plain",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	localHandler, err := NewStoredObjectHandlerWithOptions(localClient, StoredObjectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	localServer := httptest.NewServer(localHandler)
+	t.Cleanup(localServer.Close)
+	localResp := get(t, localServer, http.MethodGet, "/"+key1025)
+	localBody, _ := io.ReadAll(localResp.Body)
+	if localResp.StatusCode != http.StatusOK || string(localBody) != "local-long" {
+		t.Fatalf("local GET 1025-byte key = %d %q, want 200 local-long", localResp.StatusCode, localBody)
 	}
 }

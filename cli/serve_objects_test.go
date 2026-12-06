@@ -300,6 +300,7 @@ func TestServeReservedRoutesMatchRegisteredRoutes(t *testing.T) {
 type fakeServeS3Object struct {
 	body        []byte
 	contentType string
+	chunked     bool
 }
 
 type fakeServeS3 struct {
@@ -333,6 +334,16 @@ func newFakeServeS3(t *testing.T, objects map[string]fakeServeS3Object) *fakeSer
 			if obj.contentType != "" {
 				w.Header().Set("Content-Type", obj.contentType)
 			}
+			if obj.chunked {
+				w.WriteHeader(http.StatusOK)
+				if r.Method != http.MethodHead {
+					_, _ = w.Write(obj.body)
+					if f, ok := w.(http.Flusher); ok {
+						f.Flush()
+					}
+				}
+				return
+			}
 			w.Header().Set("Content-Length", strconv.Itoa(len(obj.body)))
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write(obj.body)
@@ -361,22 +372,25 @@ func startLiveServe(t *testing.T, args ...string) string {
 	fullArgs := append([]string{"serve", "--listen", "127.0.0.1:0"}, args...)
 	cmd.SetArgs(fullArgs)
 
-	done := make(chan error, 1)
+	var serveErr error
+	done := make(chan struct{})
 	go func() {
-		done <- cmd.ExecuteContext(ctx)
+		defer close(done)
+		serveErr = cmd.ExecuteContext(ctx)
 	}()
 	t.Cleanup(func() {
 		cancel()
-		if err := <-done; err != nil {
-			t.Errorf("serve exited with error: %v\nstderr:\n%s", err, stderr.String())
+		<-done
+		if serveErr != nil {
+			t.Errorf("serve exited with error: %v\nstderr:\n%s", serveErr, stderr.String())
 		}
 	})
 
 	deadline := time.Now().Add(5 * time.Second)
 	for time.Now().Before(deadline) {
 		select {
-		case err := <-done:
-			t.Fatalf("serve exited early: %v\nstderr:\n%s", err, stderr.String())
+		case <-done:
+			t.Fatalf("serve exited early: %v\nstderr:\n%s", serveErr, stderr.String())
 		default:
 		}
 		for _, line := range strings.Split(stderr.String(), "\n") {
@@ -707,4 +721,29 @@ func TestServeLocalRejectsDisablingServeObjects(t *testing.T) {
 			t.Fatalf("GET /healthz = %d, want 200", got)
 		}
 	})
+}
+
+func TestServeS3StreamsChunkedAndZeroByteObjects(t *testing.T) {
+	isolateEnv(t)
+	fake := newFakeServeS3(t, map[string]fakeServeS3Object{
+		"dir1/chunked.txt": {body: []byte("hello"), contentType: "text/plain", chunked: true},
+		"dir1/empty.txt":   {body: []byte{}, contentType: "text/plain"},
+	})
+	t.Setenv("AIRPLAN_SERVER_TOKEN", serveObjectsToken)
+	t.Setenv("AIRPLAN_ENDPOINT", fake.server.URL)
+	t.Setenv("AIRPLAN_BUCKET", "plans")
+
+	baseURL := startLiveServe(t, "--serve-objects")
+
+	chunkedResp := liveRequest(t, http.MethodGet, baseURL+"/dir1/chunked.txt")
+	chunkedBody, _ := io.ReadAll(chunkedResp.Body)
+	if chunkedResp.StatusCode != http.StatusOK || string(chunkedBody) != "hello" {
+		t.Fatalf("GET /dir1/chunked.txt = %d %q, want 200 %q", chunkedResp.StatusCode, chunkedBody, "hello")
+	}
+
+	emptyResp := liveRequest(t, http.MethodGet, baseURL+"/dir1/empty.txt")
+	emptyBody, _ := io.ReadAll(emptyResp.Body)
+	if emptyResp.StatusCode != http.StatusOK || emptyResp.ContentLength != 0 || len(emptyBody) != 0 {
+		t.Fatalf("GET /dir1/empty.txt = %d len=%d body=%q, want 200 len=0 empty", emptyResp.StatusCode, emptyResp.ContentLength, emptyBody)
+	}
 }

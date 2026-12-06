@@ -493,8 +493,12 @@ func (s *s3Storage) openWithETag(
 			"airplan: get object %q: %w", key, err,
 		)
 	}
+	contentLength := int64(-1)
+	if out.ContentLength != nil && *out.ContentLength >= 0 {
+		contentLength = *out.ContentLength
+	}
 	return out.Body, aws.ToString(out.ETag), aws.ToString(out.ContentType),
-		aws.ToInt64(out.ContentLength), nil
+		contentLength, nil
 }
 
 func s3NotFound(err error) bool {

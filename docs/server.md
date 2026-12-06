@@ -41,9 +41,15 @@ lets an `s3` deployment proxy object reads from a private bucket through
 `airplan serve` instead of exposing the bucket publicly. Each object is
 served at exactly the path its printed URL names: `/<key>`, or
 `/plans/<key>` when `public_base_url` is `https://example.com/plans`. On `s3`,
-an empty `public_base_url` leaves the base path empty and serves objects at
-`/<key>`. When `key_prefix` is set, only keys beneath `<key_prefix>/` are
-served; keys outside it return `404`. In the
+set `public_base_url` to the proxy's public address when you want shareable
+links: if `public_base_url` is omitted, `--serve-objects` serves objects at
+`/<key>` while printed URLs still use `<endpoint>/<bucket>/<key>` (which will
+fail against a private bucket). When `key_prefix` is set, only keys beneath
+`<key_prefix>/` are served and keys outside it return `404`; when `key_prefix`
+is empty, anonymous reads can reach any object readable by the configured S3
+credentials (excluding the four control filenames withheld under
+`--hide-markers`), so deployments sharing a bucket must configure a dedicated
+`key_prefix` or use a dedicated bucket to isolate anonymous reads. In the
 official image with `local`, set `AIRPLAN_STORAGE_DIR` to a location inside the
 state volume such as `/var/lib/airplan/storage`. Point the reverse proxy that
 serves your `public_base_url` at the server and forward the full request path

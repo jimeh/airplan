@@ -3314,7 +3314,9 @@ reverse proxy can forward public links to it (keeping an S3 bucket private). A
 or `HEAD` for an object's path (`/<key>` beneath the `public_base_url` path,
 described below) returns the stored object with its stored
 `Content-Type` (or `binary/octet-stream` when none was stored),
-`Cache-Control: no-store`, and `Content-Length`; a `HEAD` carries no body.
+`Cache-Control: no-store`, and `Content-Length` when known (`Content-Length` is
+omitted if the upstream S3 response does not provide one); a `HEAD` carries no
+body.
 By default, ownership markers are served like any other object, as they are in
 a public bucket, and no extra security or CSP headers are added; enabling
 `--hide-markers`, `--object-security-headers`, or `--object-sandbox-csp`
@@ -3324,7 +3326,8 @@ are not subject to the MCP
 Origin allowlist. The path is judged before the method: a path that cannot
 name an object (the root path, a path outside the base path, a path outside
 the configured `key_prefix`, a withheld control object under `--hide-markers`,
-a path with an empty, `.`, or `..` segment, or an invalid key) is a `404` for
+a path with an empty, `.`, or `..` segment, an S3 key exceeding 1,024 UTF-8
+bytes, or an invalid key) is a `404` for
 every method. Every other method on an object path is a `405` with
 `Allow: GET, HEAD`, whether or not an object is stored there. A `GET` or
 `HEAD` also gets a `404` for a missing key (including S3 `NoSuchKey`, `NotFound`,
@@ -3341,8 +3344,11 @@ Each object is served at exactly the path its printed URL names: the decoded
 `public_base_url` path, without trailing slashes, followed by `/<key>`. With
 `public_base_url = "https://plans.example.com/plans"`, the object `<key>` is
 served at `/plans/<key>`, and `/<key>` without the base path is a `404`. On
-`s3` with `--serve-objects`, an empty `public_base_url` leaves the base path
-empty and serves keys directly at `/<key>`. A
+`s3` with `--serve-objects`, if `public_base_url` is unset, the base path is
+empty and objects are served at `/<key>`, while printed URLs still use
+`<endpoint>/<bucket>/<key>` (which will bypass the proxy and fail on private
+buckets, so operators should set `public_base_url` to the proxy's public
+address). A
 reverse proxy must therefore forward the full request path unchanged rather
 than strip the base path. The request path is first checked whole, decoded:
 an empty, `.`, or `..` segment anywhere is a `404`. The base path is then
@@ -3350,7 +3356,11 @@ removed only at a segment boundary, so with base `/plans` the path
 `/plansx/<key>` is a `404`; a path outside the base path is a `404`, never a
 redirect. When `key_prefix` is set (normalized by stripping leading and trailing
 slashes), only keys strictly beneath `<key_prefix>/` at a segment boundary are
-served; requests outside it return `404` before consulting storage. A stored
+served; requests outside it return `404` before consulting storage. When
+`key_prefix` is empty on `s3`, anonymous reads can reach any object readable by
+the configured S3 credentials (aside from withheld control filenames under
+`--hide-markers`), so deployments sharing a bucket must use a dedicated
+`key_prefix` or dedicated bucket. A stored
 object that is present in local storage but corrupt or key-mismatched, or a
 non-404 S3 backend error, is a `500` rather than a `404` without exposing
 credentials, endpoints, or storage paths.

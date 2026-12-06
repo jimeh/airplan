@@ -32,6 +32,10 @@ type StoredObjectOptions struct {
 	SandboxCSP bool
 }
 
+// s3MaxObjectKeyBytes matches S3's 1,024-byte UTF-8 key ceiling so
+// overlong S3 paths return 404 before method dispatch or storage lookup.
+const s3MaxObjectKeyBytes = 1024
+
 // StoredObjectHandler answers anonymous GET and HEAD requests for single
 // stored objects, addressed by object key in the request path. It serves local
 // storage directories and, when enabled, proxies S3-compatible buckets under
@@ -45,7 +49,9 @@ type StoredObjectHandler struct {
 	// slashes, or "". When non-empty, only keys strictly beneath
 	// keyPrefix + "/" are served.
 	keyPrefix string
-	opts      StoredObjectOptions
+	// maxKeyBytes bounds decoded key byte length when non-zero (1024 for S3).
+	maxKeyBytes int
+	opts        StoredObjectOptions
 }
 
 // NewStoredObjectHandler returns a handler with zero options that reads objects
@@ -74,18 +80,22 @@ func NewStoredObjectHandlerWithOptions(
 			"airplan: stored objects can only be served from an s3 or local backend",
 		)
 	}
+	maxKeyBytes := 0
 	switch client.cfg.EffectiveBackend() {
-	case BackendLocal, BackendS3:
+	case BackendLocal:
+	case BackendS3:
+		maxKeyBytes = s3MaxObjectKeyBytes
 	default:
 		return nil, errors.New(
 			"airplan: stored objects can only be served from an s3 or local backend",
 		)
 	}
 	return &StoredObjectHandler{
-		client:    client,
-		basePath:  localServedBasePath(client.cfg.PublicBaseURL),
-		keyPrefix: strings.Trim(client.cfg.KeyPrefix, "/"),
-		opts:      opts,
+		client:      client,
+		basePath:    localServedBasePath(client.cfg.PublicBaseURL),
+		keyPrefix:   strings.Trim(client.cfg.KeyPrefix, "/"),
+		maxKeyBytes: maxKeyBytes,
+		opts:        opts,
 	}, nil
 }
 
@@ -105,7 +115,7 @@ func NewStoredObjectHandlerWithOptions(
 // but unreadable is a 500 (see respondError).
 func (h *StoredObjectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.setPolicyHeaders(w)
-	key, served := servedObjectKey(r.URL.Path, h.basePath, h.keyPrefix)
+	key, served := servedObjectKey(r.URL.Path, h.basePath, h.keyPrefix, h.maxKeyBytes)
 	if !served || (h.opts.HideMarkers && isHiddenControlObject(key)) {
 		h.respondError(w, errObjectNotFound)
 		return
@@ -127,8 +137,11 @@ func (h *StoredObjectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	h.setObjectHeaders(w, contentType)
 	// The length, the type, and the body all come from the one open, so they
 	// describe the same stored object even if it is replaced while it is being
-	// sent. A HEAD carries these headers and no body.
-	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	// sent. When upstream omits Content-Length (size < 0), leave it unset so
+	// net/http streams the body instead of truncating to zero.
+	if size >= 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	}
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodHead {
 		return
@@ -159,7 +172,7 @@ func (h *StoredObjectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 // resolved key must also begin with keyPrefix + "/" at a segment boundary. A
 // path outside basePath or keyPrefix names no object, and neither does a key
 // the store cannot hold.
-func servedObjectKey(requestPath, basePath, keyPrefix string) (string, bool) {
+func servedObjectKey(requestPath, basePath, keyPrefix string, maxKeyBytes int) (string, bool) {
 	for _, segment := range strings.Split(strings.TrimPrefix(requestPath, "/"), "/") {
 		if segment == "" || segment == "." || segment == ".." {
 			return "", false
@@ -167,6 +180,9 @@ func servedObjectKey(requestPath, basePath, keyPrefix string) (string, bool) {
 	}
 	key, inside := strings.CutPrefix(requestPath, basePath+"/")
 	if !inside || validateLocalKey(key) != nil {
+		return "", false
+	}
+	if maxKeyBytes > 0 && len(key) > maxKeyBytes {
 		return "", false
 	}
 	if keyPrefix != "" && !strings.HasPrefix(key, keyPrefix+"/") {
