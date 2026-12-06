@@ -16,7 +16,7 @@ import (
 func TestRenderMarkdownDefinitionListsAndGFMExtendedAutolinks(t *testing.T) {
 	source := []byte(strings.Join([]string{
 		"Term", ": Definition", "", "Visit https://example.com/a_(b).",
-		"Email person@example.com.", "",
+		"Email person@example.com.", "(See https://example.com/path.,)", "",
 	}, "\n"))
 	out := render(t, source, RenderOptions{Title: "Extensions"})
 	rendered := renderedSection(t, out)
@@ -24,6 +24,7 @@ func TestRenderMarkdownDefinitionListsAndGFMExtendedAutolinks(t *testing.T) {
 		"<dl>", "<dt>Term</dt>", "<dd>Definition</dd>",
 		`href="https://example.com/a_(b)"`,
 		`href="mailto:person@example.com"`,
+		`href="https://example.com/path"`,
 	} {
 		if !strings.Contains(rendered, fragment) {
 			t.Errorf("rendered output missing %q: %s", fragment, rendered)

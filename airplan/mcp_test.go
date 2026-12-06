@@ -802,6 +802,10 @@ func TestMCPPartialResultsRetainStructuredContent(t *testing.T) {
 			{UploadID: "aaaaaaaaaaaaaaaaaaaaaaaaaa", Error: "delete failed"},
 		}},
 		purgeErr: errors.New("one purge failed"),
+		bulkResult: &BulkUpgradeResult{Failed: 1, Items: []BulkUpgradeItemResult{
+			{Error: "upgrade failed"},
+		}},
+		bulkErr: errors.New("one upgrade failed"),
 	}
 	client := &Client{cfg: &Config{}, remote: transport}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -834,6 +838,17 @@ func TestMCPPartialResultsRetainStructuredContent(t *testing.T) {
 				"upload_ids": []string{"aaaaaaaaaaaaaaaaaaaaaaaaaa"},
 			}},
 			want: `"error":"delete failed"`,
+		},
+		{
+			call: &mcp.CallToolParams{Name: "upgrade_documents", Arguments: map[string]any{
+				"apply": true,
+				"items": []map[string]any{{
+					"target": "aaaaaaaaaaaaaaaaaaaaaaaaaa", "state": "upgradeable",
+					"target_marker_version": 7, "target_producer_version": "test",
+					"target_renderer_generation": 1,
+				}},
+			}},
+			want: `"error":"upgrade failed"`,
 		},
 	} {
 		result, err := session.CallTool(ctx, test.call)
@@ -1329,6 +1344,8 @@ type mcpTestTransport struct {
 	syncErr          error
 	purgeResult      *PurgeResult
 	purgeErr         error
+	bulkResult       *BulkUpgradeResult
+	bulkErr          error
 	planResult       *PurgePlan
 	planErr          error
 	listResult       *ManifestList
@@ -1485,6 +1502,12 @@ func (t *mcpTestTransport) DeleteUpload(
 
 func (t *mcpTestTransport) Upload(context.Context, Input) (*Result, error) {
 	return t.uploadResult, t.uploadErr
+}
+
+func (t *mcpTestTransport) ExecuteBulkUpgrade(
+	context.Context, BulkUpgradeRequest,
+) (*BulkUpgradeResult, error) {
+	return t.bulkResult, t.bulkErr
 }
 
 func (t *mcpTestTransport) SyncManifest(
