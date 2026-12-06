@@ -35,7 +35,7 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           add_shims_to_path: false
-          minimum_release_age: 3d
+          version: 2026.12.2
           persist_github_token: true
           cache_save: ${{ github.event_name != 'pull_request' }}
           install_args: golangci-lint
@@ -51,7 +51,7 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           add_shims_to_path: false
-          minimum_release_age: 3d
+          version: 2026.12.2
           persist_github_token: true
           cache_save: ${{ github.event_name != 'pull_request' }}
           install_args: bun
@@ -78,7 +78,7 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           add_shims_to_path: false
-          minimum_release_age: 3d
+          version: 2026.12.2
           cache_save: ${{ github.event_name != 'pull_request' }}
           install: false
       - run: mise run --skip-tools test
@@ -97,7 +97,7 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           add_shims_to_path: false
-          minimum_release_age: 3d
+          version: 2026.12.2
           persist_github_token: true
           cache_save: ${{ github.event_name != 'pull_request' }}
           install_args: bun golangci-lint
@@ -118,7 +118,7 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           add_shims_to_path: false
-          minimum_release_age: 3d
+          version: 2026.12.2
           persist_github_token: true
           cache_save: ${{ github.event_name != 'pull_request' }}
           install_args: bun
@@ -142,7 +142,7 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           add_shims_to_path: false
-          minimum_release_age: 3d
+          version: 2026.12.2
           cache_save: false
           install: false
       - run: mise run --skip-tools check:spec-sync
@@ -164,7 +164,7 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           add_shims_to_path: false
-          minimum_release_age: 3d
+          version: 2026.12.2
           cache_save: ${{ github.event_name != 'pull_request' }}
           install: false
       - run: mise run --skip-tools test-integration
@@ -183,7 +183,7 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           add_shims_to_path: false
-          minimum_release_age: 3d
+          version: 2026.12.2
           persist_github_token: true
           cache_save: ${{ github.event_name != 'pull_request' }}
           install_args: goreleaser syft
@@ -205,7 +205,7 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           add_shims_to_path: false
-          minimum_release_age: 3d
+          version: 2026.12.2
           cache_save: ${{ github.event_name != 'pull_request' }}
           install_args: bun
       - run: bun ci
@@ -244,7 +244,7 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           add_shims_to_path: false
-          minimum_release_age: 3d
+          version: 2026.12.2
           cache_save: ${{ github.event_name != 'pull_request' }}
           install: false
       # -o to a scratch path: a bare "go build ." would try to write a
@@ -265,7 +265,7 @@ jobs:
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
         with:
           add_shims_to_path: false
-          minimum_release_age: 3d
+          version: 2026.12.2
           cache_save: ${{ github.event_name != 'pull_request' }}
           install_args: github:jdx/jactionlint zizmor pinact
       - run: mise run --skip-tools lint:workflows

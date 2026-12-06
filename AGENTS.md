@@ -231,8 +231,12 @@ coverage has no equivalent local task on non-Windows hosts.
   provenance verification, so jobs with such a step set
   `persist_github_token: true` to keep those requests authenticated. Jobs that
   pass `--skip-tools`, or give the step its own `GITHUB_TOKEN`, keep the
-  default. Every use sets `minimum_release_age: 3d` so the mise binary follows
-  the dependency cooldown.
+  default.
+- **mise-action pins the mise binary**: every use sets the same exact
+  `version`, which also keys its cache, so a cached older mise is never
+  reused. Bump all uses together to a release at least three days old.
+  Releases before 2026.12.0 saved GitHub's nonstandard `618 jwt:expired`
+  CDN responses as tool downloads and then failed `mise.lock` checksums.
 - **GoReleaser PR checks are opt-in**: apply the `ci:goreleaser`
   label when a PR changes `.goreleaser.yaml` or release packaging.
   The check remains unconditional on pushes to `main`.
