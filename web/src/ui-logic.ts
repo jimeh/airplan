@@ -938,6 +938,7 @@ export interface AirplanAPIClientOptions {
 
 export class AirplanAPIClient {
   private token: string | null = null;
+  private authGeneration = 0;
   private readonly baseUrl: string;
   private readonly fetchImpl: FetchLike;
   private readonly onUnauthorized?: () => void;
@@ -949,11 +950,13 @@ export class AirplanAPIClient {
   }
 
   setToken(token: string | null): void {
+    this.authGeneration += 1;
     const trimmed = token?.trim() ?? "";
     this.token = trimmed.length > 0 ? trimmed : null;
   }
 
   clearToken(): void {
+    this.authGeneration += 1;
     this.token = null;
   }
 
@@ -967,6 +970,7 @@ export class AirplanAPIClient {
     accept = "application/json, application/problem+json",
     notifyUnauthorized = true,
   ): Promise<Response> {
+    const requestAuthGen = this.authGeneration;
     const headers = new Headers(init.headers);
     if (!headers.has("Accept")) {
       headers.set("Accept", accept);
@@ -1003,7 +1007,7 @@ export class AirplanAPIClient {
           // Ignore unreadable body.
         }
       }
-      if (response.status === 401) {
+      if (response.status === 401 && requestAuthGen === this.authGeneration) {
         this.clearToken();
         if (notifyUnauthorized) {
           this.onUnauthorized?.();
@@ -1481,6 +1485,15 @@ export function finishDownload(
   return true;
 }
 
+export function shouldTriggerInspectionDownload(
+  guard: SessionInspectionGuard,
+  capturedSession: number,
+  capturedInspection: number,
+  authMode: AuthMode,
+): boolean {
+  return isInspectionCurrent(guard, capturedSession, capturedInspection, authMode);
+}
+
 export interface SourceUploadsState {
   items: UploadListItem[];
   warnings: string[];
@@ -1663,6 +1676,20 @@ export function invalidatePurgeConfirmation(state: PurgeFlowState): boolean {
   }
   state.pendingConfirm = null;
   return true;
+}
+
+export function invalidatePurgePreview(state: PurgeFlowState): boolean {
+  const changed =
+    state.reviewed !== null ||
+    state.pendingConfirm !== null ||
+    state.previewBusy ||
+    state.error !== "";
+  state.generation += 1;
+  state.previewBusy = false;
+  state.reviewed = null;
+  state.pendingConfirm = null;
+  state.error = "";
+  return changed;
 }
 
 export function beginPurgePreview(state: PurgeFlowState): number {

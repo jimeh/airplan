@@ -72,6 +72,7 @@ import {
   formatBytes,
   formatTimestamp,
   invalidatePurgeConfirmation,
+  invalidatePurgePreview,
   invalidateUploadsCacheState,
   isInspectionCurrent,
   isSessionActive,
@@ -85,6 +86,7 @@ import {
   selectAllPurgeCandidates,
   shouldClearCollectionDraft,
   shouldClearDocumentDraft,
+  shouldTriggerInspectionDownload,
   sortUploads,
   stagePurgeConfirmation,
   togglePurgeCandidate,
@@ -443,7 +445,7 @@ function createApp(): void {
     render();
     try {
       const result = await api.getUpload(request);
-      if (!isSessionActive(sessionGuard, sess, authMode)) {
+      if (!shouldTriggerInspectionDownload(sessionGuard, sess, gen, authMode)) {
         return;
       }
       triggerBlobDownload(result.blob, result.filename);
@@ -2391,7 +2393,9 @@ function createApp(): void {
     const srcField = createEl("label", "field");
     srcField.append(createEl("span", "field-label", "Source"));
     const srcSelect = document.createElement("select");
+    srcSelect.id = "purge-source";
     srcSelect.className = "select";
+    srcSelect.disabled = purgeState.executeBusy;
     for (const opt of [
       { value: "manifest", label: "Manifest" },
       { value: "storage", label: "Storage" },
@@ -2404,8 +2408,8 @@ function createApp(): void {
     srcSelect.value = purgeState.source;
     srcSelect.addEventListener("change", () => {
       purgeState.source = srcSelect.value as "manifest" | "storage";
-      if (invalidatePurgeConfirmation(purgeState)) {
-        render();
+      if (invalidatePurgePreview(purgeState)) {
+        renderPreservingFocus(srcSelect);
       }
     });
     srcField.append(srcSelect);
@@ -2413,13 +2417,15 @@ function createApp(): void {
     const beforeField = createEl("label", "field");
     beforeField.append(createEl("span", "field-label", "Created before (local time / RFC 3339)"));
     const beforeInput = document.createElement("input");
+    beforeInput.id = "purge-created-before";
     beforeInput.type = "datetime-local";
     beforeInput.className = "input";
     beforeInput.value = purgeState.createdBefore;
+    beforeInput.disabled = purgeState.executeBusy;
     beforeInput.addEventListener("input", () => {
       purgeState.createdBefore = beforeInput.value;
-      if (invalidatePurgeConfirmation(purgeState)) {
-        render();
+      if (invalidatePurgePreview(purgeState)) {
+        renderPreservingFocus(beforeInput);
       }
     });
     beforeField.append(beforeInput);
@@ -2428,12 +2434,15 @@ function createApp(): void {
       "Slug glob filter (optional)",
       purgeState.slug,
       "e.g. draft-*",
-      (val) => {
+      (val, inputEl) => {
         purgeState.slug = val;
-        if (invalidatePurgeConfirmation(purgeState)) {
-          render();
+        if (invalidatePurgePreview(purgeState)) {
+          renderPreservingFocus(inputEl);
         }
       },
+      "text",
+      purgeState.executeBusy,
+      "purge-slug",
     );
 
     row.append(srcField, beforeField, slugField);
@@ -2442,24 +2451,28 @@ function createApp(): void {
     const checks = createEl("div", "checkbox-row");
     const allLabel = createEl("label", "checkbox-label");
     const allBox = document.createElement("input");
+    allBox.id = "purge-all";
     allBox.type = "checkbox";
     allBox.checked = purgeState.all;
+    allBox.disabled = purgeState.executeBusy;
     allBox.addEventListener("change", () => {
       purgeState.all = allBox.checked;
-      if (invalidatePurgeConfirmation(purgeState)) {
-        render();
+      if (invalidatePurgePreview(purgeState)) {
+        renderPreservingFocus(allBox);
       }
     });
     allLabel.append(allBox, createEl("span", undefined, "All uploads"));
 
     const versionedLabel = createEl("label", "checkbox-label");
     const versionedBox = document.createElement("input");
+    versionedBox.id = "purge-include-versioned";
     versionedBox.type = "checkbox";
     versionedBox.checked = purgeState.includeVersioned;
+    versionedBox.disabled = purgeState.executeBusy;
     versionedBox.addEventListener("change", () => {
       purgeState.includeVersioned = versionedBox.checked;
-      if (invalidatePurgeConfirmation(purgeState)) {
-        render();
+      if (invalidatePurgePreview(purgeState)) {
+        renderPreservingFocus(versionedBox);
       }
     });
     versionedLabel.append(versionedBox, createEl("span", undefined, "Include versioned"));
@@ -2593,7 +2606,7 @@ function createApp(): void {
         createEl(
           "p",
           undefined,
-          `Permanently delete ${confirmCount} selected upload${confirmCount === 1 ? "" : "s"}? This cannot be undone.`,
+          `Permanently delete ${confirmCount} selected upload${confirmCount === 1 ? "" : "s"}${pending.includeVersioned ? " (including versioned uploads)" : ""}? This cannot be undone.`,
         ),
       );
       const btns = createEl("div", "modal-actions");
@@ -2758,23 +2771,58 @@ function createApp(): void {
     return section;
   }
 
+  function renderPreservingFocus(control: HTMLInputElement | HTMLSelectElement): void {
+    const focusId = control.id;
+    const isTextInput =
+      control instanceof HTMLInputElement && (control.type === "text" || control.type === "url");
+    const selStart = isTextInput ? control.selectionStart : null;
+    const selEnd = isTextInput ? control.selectionEnd : null;
+    render();
+    if (!focusId) {
+      return;
+    }
+    const restored = document.getElementById(focusId);
+    if (
+      (restored instanceof HTMLInputElement || restored instanceof HTMLSelectElement) &&
+      !restored.disabled
+    ) {
+      restored.focus();
+      if (
+        restored instanceof HTMLInputElement &&
+        isTextInput &&
+        selStart !== null &&
+        selEnd !== null
+      ) {
+        try {
+          restored.setSelectionRange(selStart, selEnd);
+        } catch {
+          // Ignore selection errors on non-text input transitions.
+        }
+      }
+    }
+  }
+
   function createTextField(
     label: string,
     value: string,
     placeholder: string,
-    onChange: (next: string) => void,
+    onChange: (next: string, input: HTMLInputElement) => void,
     type: "text" | "url" = "text",
     disabled = false,
+    id?: string,
   ): HTMLLabelElement {
     const field = createEl("label", "field");
     field.append(createEl("span", "field-label", label));
     const input = document.createElement("input");
+    if (id) {
+      input.id = id;
+    }
     input.type = type;
     input.className = "input";
     input.value = value;
     input.placeholder = placeholder;
     input.disabled = disabled;
-    input.addEventListener("input", () => onChange(input.value));
+    input.addEventListener("input", () => onChange(input.value, input));
     field.append(input);
     return field;
   }

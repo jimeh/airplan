@@ -11,6 +11,7 @@ import {
   applyProtectionUpdateError,
   applyProtectionUpdateSuccess,
   applyPurgeExecuteSuccess,
+  applyPurgePreviewError,
   applyPurgePreviewSuccess,
   applyUploadsLoadError,
   applyUploadsLoadSuccess,
@@ -40,6 +41,7 @@ import {
   formatBytes,
   formatTimestamp,
   invalidatePurgeConfirmation,
+  invalidatePurgePreview,
   invalidateUploadsCacheState,
   manifestRecordToUploadItem,
   parseContentDispositionFilename,
@@ -52,6 +54,7 @@ import {
   selectAllPurgeCandidates,
   shouldClearCollectionDraft,
   shouldClearDocumentDraft,
+  shouldTriggerInspectionDownload,
   sortUploads,
   stagePurgeConfirmation,
   togglePurgeCandidate,
@@ -486,6 +489,90 @@ describe("AirplanAPIClient", () => {
     expect(unauthorizedCalls).toBe(1);
   });
 
+  test("ignores stale 401 responses across token switches and concurrent 401s", async () => {
+    const make401 = () =>
+      new Response(
+        JSON.stringify({
+          type: "about:blank",
+          title: "Unauthorized",
+          status: 401,
+          code: "unauthorized",
+          request_id: "req-401",
+        }),
+        { status: 401, headers: { "Content-Type": "application/problem+json" } },
+      );
+
+    let callIdx = 0;
+    const queuedDeferred = new Map<number, (resp: Response) => void>();
+    const raceHeaders: (string | null)[] = [];
+    let raceUnauthorized = 0;
+    const raceClient = new AirplanAPIClient({
+      fetchImpl: (_input, init) => {
+        const idx = callIdx++;
+        raceHeaders.push(new Headers(init?.headers).get("Authorization"));
+        if (idx < 4) {
+          return new Promise<Response>((resolve) => {
+            queuedDeferred.set(idx, resolve);
+          });
+        }
+        return Promise.resolve(
+          new Response(JSON.stringify({ records: [], warnings: [] }), {
+            status: 200,
+            headers: { "Content-Type": "application/json" },
+          }),
+        );
+      },
+      onUnauthorized: () => {
+        raceUnauthorized += 1;
+      },
+    });
+
+    // 1. Deferred request under token A returns 401 AFTER direct setToken("token-b"): ignored.
+    raceClient.setToken("token-a");
+    const reqUnderA = raceClient.listManifest().catch((err: unknown) => err);
+    raceClient.setToken("token-b");
+    expect(raceHeaders[0]).toBe("Bearer token-a");
+
+    queuedDeferred.get(0)!(make401());
+    const errA = await reqUnderA;
+    expect(errA).toBeInstanceOf(AirplanAPIError);
+    expect(raceClient.hasToken()).toBe(true);
+    expect(raceUnauthorized).toBe(0);
+
+    // 2. Deferred request under token B returns 401 AFTER clearToken() + setToken("token-c"): ignored.
+    const reqUnderB = raceClient.listManifest().catch((err: unknown) => err);
+    raceClient.clearToken();
+    raceClient.setToken("token-c");
+    expect(raceHeaders[1]).toBe("Bearer token-b");
+
+    queuedDeferred.get(1)!(make401());
+    const errB = await reqUnderB;
+    expect(errB).toBeInstanceOf(AirplanAPIError);
+    expect(raceClient.hasToken()).toBe(true);
+    expect(raceUnauthorized).toBe(0);
+
+    // 3. Concurrent requests under token C still carry token C, and two 401s fire onUnauthorized once.
+    const concurrent1 = raceClient.listManifest().catch((err: unknown) => err);
+    const concurrent2 = raceClient.listManifest().catch((err: unknown) => err);
+    expect(raceHeaders[2]).toBe("Bearer token-c");
+    expect(raceHeaders[3]).toBe("Bearer token-c");
+
+    queuedDeferred.get(2)!(make401());
+    await concurrent1;
+    expect(raceClient.hasToken()).toBe(false);
+    expect(raceUnauthorized).toBe(1);
+
+    queuedDeferred.get(3)!(make401());
+    await concurrent2;
+    expect(raceClient.hasToken()).toBe(false);
+    expect(raceUnauthorized).toBe(1);
+
+    // 4. Subsequent sign-in with token D sends token D normally.
+    raceClient.setToken("token-d");
+    await raceClient.listManifest();
+    expect(raceHeaders[4]).toBe("Bearer token-d");
+  });
+
   test("sends zero-copy multipart uploads with non-file JSON metadata part and parses download filenames", async () => {
     interface ParsedMultipartPart {
       disposition: string;
@@ -744,12 +831,22 @@ describe("session and inspection generation guards", () => {
     expect(state.loading).toBe(false);
 
     // Late protection / download errors for stale inspection or after closing / signing out are discarded.
+    expect(shouldTriggerInspectionDownload(guard, openB.session, openB.inspection, "token")).toBe(
+      true,
+    );
+    expect(shouldTriggerInspectionDownload(guard, openA.session, openA.inspection, "token")).toBe(
+      false,
+    );
+
     state.protectBusy = true;
     state.downloadingKey = "page:b";
     clearInspectionViewState(state, guard);
     expect(state.targetItem).toBeNull();
     expect(state.protectBusy).toBe(false);
     expect(state.downloadingKey).toBeNull();
+    expect(shouldTriggerInspectionDownload(guard, openB.session, openB.inspection, "token")).toBe(
+      false,
+    );
 
     expect(
       applyProtectionUpdateSuccess(
@@ -941,6 +1038,76 @@ describe("two-phase purge state machine", () => {
 
     resetPurgeFlowState(state);
     expect(state.result).toBeNull();
+  });
+
+  test("invalidates both in-flight previews and reviewed candidates on filter edits", () => {
+    const guard = createSessionInspectionGuard();
+    const state = createPurgeFlowState();
+    state.includeVersioned = true;
+
+    // 1. Editing a filter while previewPurge is in flight clears previewBusy & rejects late response.
+    const inFlightGen = beginPurgePreview(state);
+    state.previewBusy = true;
+    state.includeVersioned = false;
+    expect(invalidatePurgePreview(state)).toBe(true);
+    expect(state.previewBusy).toBe(false);
+    expect(state.reviewed).toBeNull();
+    expect(state.pendingConfirm).toBeNull();
+
+    expect(
+      applyPurgePreviewSuccess(
+        state,
+        guard,
+        inFlightGen,
+        guard.sessionGeneration,
+        "token",
+        makePreview(["aaaaaaaaaaaaaaaaaaaaaaaaaa"]),
+        true,
+      ),
+    ).toBe(false);
+    expect(
+      applyPurgePreviewError(
+        state,
+        guard,
+        inFlightGen,
+        guard.sessionGeneration,
+        "token",
+        "late error",
+      ),
+    ).toBe(false);
+    expect(finishPurgePreview(state, guard, inFlightGen, guard.sessionGeneration, "token")).toBe(
+      false,
+    );
+    expect(state.reviewed).toBeNull();
+    expect(state.pendingConfirm).toBeNull();
+    expect(state.error).toBe("");
+
+    // 2. Editing a filter after preview completes clears reviewed candidates & confirmation.
+    const nextGen = beginPurgePreview(state);
+    expect(
+      applyPurgePreviewSuccess(
+        state,
+        guard,
+        nextGen,
+        guard.sessionGeneration,
+        "token",
+        makePreview(["bbbbbbbbbbbbbbbbbbbbbbbbbb"]),
+        false,
+      ),
+    ).toBe(true);
+    expect(stagePurgeConfirmation(state)).toBe(true);
+    expect(state.reviewed).not.toBeNull();
+    expect(state.pendingConfirm).not.toBeNull();
+
+    state.slug = "other-*";
+    expect(invalidatePurgePreview(state)).toBe(true);
+    expect(state.reviewed).toBeNull();
+    expect(state.pendingConfirm).toBeNull();
+    expect(stagePurgeConfirmation(state)).toBe(false);
+    expect(beginPurgeExecute(state)).toBeNull();
+
+    // No-op filter edit when already clean returns false.
+    expect(invalidatePurgePreview(state)).toBe(false);
   });
 });
 
