@@ -1193,3 +1193,50 @@ func TestStoredObjectHandlerS3ChunkedEmptyAndKeyLengthLimit(t *testing.T) {
 		t.Fatalf("local GET 1025-byte key = %d %q, want 200 local-long", localResp.StatusCode, localBody)
 	}
 }
+
+func TestStoredObjectHandlerAbortsOnInterruptedS3Stream(t *testing.T) {
+	truncatedS3 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/plans/dir/truncated.txt" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		hj, ok := w.(http.Hijacker)
+		if !ok {
+			t.Fatal("ResponseWriter does not support Hijacker")
+		}
+		conn, rw, err := hj.Hijack()
+		if err != nil {
+			t.Fatalf("Hijack: %v", err)
+		}
+		defer func() { _ = conn.Close() }()
+		_, _ = rw.WriteString("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n")
+		_ = rw.Flush()
+	}))
+	t.Cleanup(truncatedS3.Close)
+
+	client, err := New(context.Background(), &Config{
+		Backend: BackendS3, Endpoint: truncatedS3.URL, Bucket: "plans",
+		AccessKeyID: "id", SecretAccessKey: "secret", PublicBaseURL: "https://plans.example.com",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := NewStoredObjectHandlerWithOptions(client, StoredObjectOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	resp, err := server.Client().Get(server.URL + "/dir/truncated.txt")
+	if err != nil {
+		// Depending on flush timing, aborting mid-response before headers flush
+		// can fail Get itself with EOF, which also proves the transfer aborted.
+		return
+	}
+	defer func() { _ = resp.Body.Close() }()
+	_, readErr := io.ReadAll(resp.Body)
+	if readErr == nil {
+		t.Fatal("client read completed without error after interrupted upstream S3 stream")
+	}
+}

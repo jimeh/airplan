@@ -3314,8 +3314,10 @@ reverse proxy can forward public links to it (keeping an S3 bucket private). A
 or `HEAD` for an object's path (`/<key>` beneath the `public_base_url` path,
 described below) returns the stored object with its stored
 `Content-Type` (or `binary/octet-stream` when none was stored),
-`Cache-Control: no-store`, and `Content-Length` when known (`Content-Length` is
-omitted if the upstream S3 response does not provide one); a `HEAD` carries no
+`Cache-Control: no-store`, and `Content-Length` when known (when an upstream
+S3 response omits `Content-Length`, the handler leaves `Content-Length` unset so
+the HTTP server frames or streams the body normally, and aborts the connection
+if the upstream read fails mid-transfer); a `HEAD` carries no
 body.
 By default, ownership markers are served like any other object, as they are in
 a public bucket, and no extra security or CSP headers are added; enabling

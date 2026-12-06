@@ -146,10 +146,10 @@ func (h *StoredObjectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 	if r.Method == http.MethodHead {
 		return
 	}
-	// The status is already sent, so a failed copy leaves a truncated
-	// response; the middleware records the status that was sent.
+	// The status is already sent, so abort the response on a failed upstream
+	// read rather than letting net/http finish a truncated body cleanly.
 	if _, err := io.Copy(w, body); err != nil {
-		return
+		panic(http.ErrAbortHandler)
 	}
 }
 
