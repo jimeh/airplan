@@ -2702,6 +2702,125 @@ test("rendered page controls work", async ({ context, page }, testInfo) => {
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expectedCode);
 });
 
+test("authored disclosures look clickable and keep native behavior", async ({ page }) => {
+  await page.goto(baseURL);
+  const summaries = page.locator("#rendered summary");
+  const summary = summaries.filter({ hasText: "Collapsed details" });
+  const disclosure = page
+    .getByRole("group")
+    .filter({ has: page.locator(":scope > summary", { hasText: "Collapsed details" }) });
+  const frontmatterSummary = summaries.filter({ hasText: "Frontmatter" });
+  // Resolves the active theme's link color for the current media.
+  const linkColor = () =>
+    page.locator("#rendered").evaluate((rendered) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--link)";
+      rendered.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
+
+  const screenLink = await linkColor();
+  await expect(summary).toHaveCSS("cursor", "pointer");
+  await expect(summary).not.toHaveCSS("user-select", "none");
+  await expect(summary).toHaveCSS("display", "list-item");
+  await expect(summary).toHaveCSS("list-style-type", "disclosure-closed");
+  // Hover recolors only the marker, leaving text contrast untouched.
+  const markerColor = () =>
+    summary.evaluate((element) => getComputedStyle(element, "::marker").color);
+  const restingMarker = await markerColor();
+  const restingColor = await summary.evaluate((element) => getComputedStyle(element).color);
+  const restingBackground = await summary.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  expect(restingMarker).not.toBe(screenLink);
+  await summary.hover();
+  await expect.poll(markerColor).toBe(screenLink);
+  await expect(summary).toHaveCSS("color", restingColor);
+  await expect(summary).toHaveCSS("background-color", restingBackground);
+  await page.mouse.move(0, 0);
+  await expect.poll(markerColor).toBe(restingMarker);
+
+  // A pointer click toggles natively without leaving a keyboard focus ring.
+  await summary.click();
+  await expect(disclosure).toHaveJSProperty("open", true);
+  await expect(summary).toHaveCSS("list-style-type", "disclosure-open");
+  await expect(summary).toBeFocused();
+  await expect(summary).toHaveCSS("outline-style", "none");
+  await summary.click();
+  await expect(disclosure).toHaveJSProperty("open", false);
+
+  await frontmatterSummary.focus();
+  await page.keyboard.press("Tab");
+  await expect(summary).toBeFocused();
+  await expect(summary).toHaveCSS("outline-style", "solid");
+  await expect(summary).toHaveCSS("outline-width", "2px");
+  await expect(summary).toHaveCSS("outline-offset", "2px");
+  await expect(summary).toHaveCSS("outline-color", screenLink);
+  await page.keyboard.press("Enter");
+  await expect(disclosure).toHaveJSProperty("open", true);
+  await page.keyboard.press("Enter");
+  await expect(disclosure).toHaveJSProperty("open", false);
+
+  // The frontmatter box clips overflow, so its ring is inset.
+  await page.keyboard.press("Shift+Tab");
+  await expect(frontmatterSummary).toBeFocused();
+  await expect(frontmatterSummary).toHaveCSS("cursor", "pointer");
+  await expect(frontmatterSummary).toHaveCSS("outline-style", "solid");
+  await expect(frontmatterSummary).toHaveCSS("outline-offset", "-2px");
+
+  // The page's focus ring and hover cue are screen-only; print keeps the
+  // browser's own focus handling. Print reflows the page, so hover again under
+  // print media to keep the pointer over the summary.
+  await page.keyboard.press("Tab");
+  await expect(summary).toBeFocused();
+  await page.emulateMedia({ media: "print" });
+  await summary.hover();
+  await expect(summary).toBeFocused();
+  await expect(summary).not.toHaveCSS("outline-style", "solid");
+  expect(await markerColor()).not.toBe(await linkColor());
+  await page.emulateMedia({ media: "screen" });
+  await expect(summary).toHaveCSS("outline-style", "solid");
+});
+
+test("toggling a disclosure keeps its summary in place on a scrolled page", async ({ page }) => {
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ width: viewport.width, height: 400 });
+  await page.goto(baseURL);
+  const summary = page.locator("#rendered summary").filter({ hasText: "Collapsed details" });
+  const disclosure = page
+    .getByRole("group")
+    .filter({ has: page.locator(":scope > summary", { hasText: "Collapsed details" }) });
+  // Reads the summary's viewport offset after the next rendered frames, so
+  // any scroll anchoring adjustment has been applied.
+  const settledTop = () =>
+    summary.evaluate(
+      (element) =>
+        new Promise<number>((resolve) =>
+          requestAnimationFrame(() =>
+            requestAnimationFrame(() => resolve(element.getBoundingClientRect().top)),
+          ),
+        ),
+    );
+
+  await summary.evaluate((element) => {
+    const top = element.getBoundingClientRect().top + window.scrollY - 200;
+    window.scrollTo({ top, behavior: "instant" });
+  });
+  expect(await page.evaluate(() => window.scrollY)).toBeGreaterThan(0);
+  const restingTop = await settledTop();
+  expect(restingTop).toBeCloseTo(200, 0);
+
+  await summary.click();
+  await expect(disclosure).toHaveJSProperty("open", true);
+  expect(await settledTop()).toBe(restingTop);
+
+  await summary.click();
+  await expect(disclosure).toHaveJSProperty("open", false);
+  expect(await settledTop()).toBe(restingTop);
+});
+
 test("Mermaid viewer is shared, theme-aware, and responsive", async ({ page }, testInfo) => {
   await page.goto(baseURL);
 

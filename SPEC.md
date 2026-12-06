@@ -1,6 +1,6 @@
 # airplan — Tool Specification
 
-**Spec version: 0.65.0**
+**Spec version: 0.66.0**
 
 Semantic versioning, applied to the spec itself: while below 1.0,
 **minor** covers observable behavior changes — including breaking
@@ -361,7 +361,10 @@ described below.
   blocks and tables may use the full shell width so an
   80-column source line fits without horizontal scrolling at the default
   font size. Inline and block code use separate subtle surfaces; block code
-  has a quiet border and thin horizontal scrollbar. Print uses a compact
+  has a quiet border and thin horizontal scrollbar. Authored disclosure
+  summaries keep their native marker and selectable text and use a pointer
+  cursor. On screen, their marker takes the link color on hover-capable input
+  and they show a visible keyboard focus ring. Print uses a compact
   10.5-point body with a 1.45 line height, removes screen-only content padding,
   tightens vertical spacing, and keeps headings with the following content
   when pagination permits. With scripting enabled, all `details` elements are

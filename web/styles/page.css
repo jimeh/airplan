@@ -1021,6 +1021,28 @@ dd {
   margin: 0.25rem 0 0 1.25rem;
 }
 
+/* Native disclosures keep their marker and selectable text. Interaction cues
+   are screen-only and never change the summary's text color or background, so
+   text contrast and authored print styles stay intact. */
+.content summary {
+  cursor: pointer;
+}
+
+@media screen {
+  .content summary:focus-visible {
+    border-radius: 6px;
+    outline: 2px solid var(--link);
+    outline-offset: 2px;
+  }
+}
+
+/* Hovering a link inside the summary follows the link instead. */
+@media screen and (hover: hover) {
+  .content summary:hover:not(:has(a:hover))::marker {
+    color: var(--link);
+  }
+}
+
 .frontmatter {
   border: 1px solid var(--border);
   border-radius: 0.5rem;
@@ -1035,6 +1057,11 @@ dd {
   font-weight: 600;
   padding: 0.55rem 0.75rem;
   user-select: none;
+}
+
+/* The frontmatter box clips overflow, so its focus ring sits inside. */
+.frontmatter summary:focus-visible {
+  outline-offset: -2px;
 }
 
 .frontmatter summary span {
