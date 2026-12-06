@@ -2702,6 +2702,52 @@ test("rendered page controls work", async ({ context, page }, testInfo) => {
   await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe(expectedCode);
 });
 
+test("authored disclosures look clickable and keep native behavior", async ({ page }) => {
+  await page.goto(baseURL);
+  const summaries = page.locator("#rendered summary");
+  const summary = summaries.filter({ hasText: "Collapsed details" });
+  const disclosure = page
+    .getByRole("group")
+    .filter({ has: page.locator(":scope > summary", { hasText: "Collapsed details" }) });
+  const frontmatterSummary = summaries.filter({ hasText: "Frontmatter" });
+
+  await expect(summary).toHaveCSS("cursor", "pointer");
+  await expect(summary).not.toHaveCSS("user-select", "none");
+  await expect(summary).toHaveCSS("display", "list-item");
+  const restingBackground = await summary.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  await summary.hover();
+  await expect(summary).not.toHaveCSS("background-color", restingBackground);
+
+  // A pointer click toggles natively without leaving a keyboard focus ring.
+  await summary.click();
+  await expect(disclosure).toHaveJSProperty("open", true);
+  await expect(summary).toBeFocused();
+  await expect(summary).toHaveCSS("outline-style", "none");
+  await summary.click();
+  await expect(disclosure).toHaveJSProperty("open", false);
+
+  await frontmatterSummary.focus();
+  await page.keyboard.press("Tab");
+  await expect(summary).toBeFocused();
+  await expect(summary).toHaveCSS("outline-style", "solid");
+  await expect(summary).toHaveCSS("outline-width", "2px");
+  await expect(summary).toHaveCSS("outline-offset", "2px");
+  await page.keyboard.press("Enter");
+  await expect(disclosure).toHaveJSProperty("open", true);
+  await page.keyboard.press("Enter");
+  await expect(disclosure).toHaveJSProperty("open", false);
+
+  // The frontmatter box clips overflow, so its ring is inset.
+  await page.keyboard.press("Shift+Tab");
+  await expect(frontmatterSummary).toBeFocused();
+  await expect(frontmatterSummary).toHaveCSS("cursor", "pointer");
+  await expect(frontmatterSummary).toHaveCSS("outline-style", "solid");
+  await expect(frontmatterSummary).toHaveCSS("outline-offset", "-2px");
+  await expect(frontmatterSummary).toHaveCSS("margin-left", "0px");
+});
+
 test("Mermaid viewer is shared, theme-aware, and responsive", async ({ page }, testInfo) => {
   await page.goto(baseURL);
 

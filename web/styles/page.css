@@ -1021,6 +1021,27 @@ dd {
   margin: 0.25rem 0 0 1.25rem;
 }
 
+/* Native disclosures keep their marker and selectable text; the negative
+   inline margin offsets the hover padding so summary text stays aligned. */
+.content summary {
+  max-width: var(--prose-width);
+  margin-inline: -0.35rem;
+  padding: 0.1rem 0.35rem;
+  border-radius: 6px;
+  cursor: pointer;
+}
+
+@media (hover: hover) {
+  .content summary:hover {
+    background: var(--control-hover);
+  }
+}
+
+.content summary:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
 .frontmatter {
   border: 1px solid var(--border);
   border-radius: 0.5rem;
@@ -1029,12 +1050,20 @@ dd {
 }
 
 .frontmatter summary {
+  max-width: none;
+  margin: 0;
+  border-radius: 0;
   color: var(--muted);
   cursor: pointer;
   font-size: 0.82rem;
   font-weight: 600;
   padding: 0.55rem 0.75rem;
   user-select: none;
+}
+
+/* The frontmatter box clips overflow, so its focus ring sits inside. */
+.frontmatter summary:focus-visible {
+  outline-offset: -2px;
 }
 
 .frontmatter summary span {

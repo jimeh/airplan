@@ -1316,6 +1316,26 @@ dd {
   margin: .25rem 0 0 1.25rem;
 }
 
+.content summary {
+  max-width: var(--prose-width);
+  cursor: pointer;
+  border-radius: 6px;
+  margin-inline-start: -.35rem;
+  margin-inline-end: -.35rem;
+  padding: .1rem .35rem;
+}
+
+@media (hover: hover) {
+  .content summary:hover {
+    background: var(--control-hover);
+  }
+}
+
+.content summary:focus-visible {
+  outline: 2px solid var(--link);
+  outline-offset: 2px;
+}
+
 .frontmatter {
   border: 1px solid var(--border);
   overflow: hidden;
@@ -1327,9 +1347,16 @@ dd {
   color: var(--muted);
   cursor: pointer;
   user-select: none;
+  border-radius: 0;
+  max-width: none;
+  margin: 0;
   padding: .55rem .75rem;
   font-size: .82rem;
   font-weight: 600;
+}
+
+.frontmatter summary:focus-visible {
+  outline-offset: -2px;
 }
 
 .frontmatter summary span {

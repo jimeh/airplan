@@ -361,7 +361,10 @@ described below.
   blocks and tables may use the full shell width so an
   80-column source line fits without horizontal scrolling at the default
   font size. Inline and block code use separate subtle surfaces; block code
-  has a quiet border and thin horizontal scrollbar. Print uses a compact
+  has a quiet border and thin horizontal scrollbar. Disclosure summaries in
+  rendered content keep their native marker and selectable text, use a pointer
+  cursor, show a subtle background on hover-capable input, and show a visible
+  keyboard focus ring. Print uses a compact
   10.5-point body with a 1.45 line height, removes screen-only content padding,
   tightens vertical spacing, and keeps headings with the following content
   when pagination permits. With scripting enabled, all `details` elements are
