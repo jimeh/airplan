@@ -2726,12 +2726,21 @@ test("authored disclosures look clickable and keep native behavior", async ({ pa
   await expect(summary).not.toHaveCSS("user-select", "none");
   await expect(summary).toHaveCSS("display", "list-item");
   await expect(summary).toHaveCSS("list-style-type", "disclosure-closed");
+  // Hover recolors only the marker, leaving text contrast untouched.
+  const markerColor = () =>
+    summary.evaluate((element) => getComputedStyle(element, "::marker").color);
+  const restingMarker = await markerColor();
   const restingColor = await summary.evaluate((element) => getComputedStyle(element).color);
-  expect(restingColor).not.toBe(screenLink);
+  const restingBackground = await summary.evaluate(
+    (element) => getComputedStyle(element).backgroundColor,
+  );
+  expect(restingMarker).not.toBe(screenLink);
   await summary.hover();
-  await expect(summary).toHaveCSS("color", screenLink);
-  await page.mouse.move(0, 0);
+  await expect.poll(markerColor).toBe(screenLink);
   await expect(summary).toHaveCSS("color", restingColor);
+  await expect(summary).toHaveCSS("background-color", restingBackground);
+  await page.mouse.move(0, 0);
+  await expect.poll(markerColor).toBe(restingMarker);
 
   // A pointer click toggles natively without leaving a keyboard focus ring.
   await summary.click();
@@ -2761,13 +2770,16 @@ test("authored disclosures look clickable and keep native behavior", async ({ pa
   await expect(frontmatterSummary).toHaveCSS("outline-style", "solid");
   await expect(frontmatterSummary).toHaveCSS("outline-offset", "-2px");
 
-  // Focus and hover state never reach print.
+  // The page's focus ring and hover cue are screen-only; print keeps the
+  // browser's own focus handling. Print reflows the page, so hover again under
+  // print media to keep the pointer over the summary.
   await page.keyboard.press("Tab");
   await expect(summary).toBeFocused();
-  await summary.hover();
   await page.emulateMedia({ media: "print" });
-  await expect(summary).toHaveCSS("outline-style", "none");
-  await expect(summary).not.toHaveCSS("color", await linkColor());
+  await summary.hover();
+  await expect(summary).toBeFocused();
+  await expect(summary).not.toHaveCSS("outline-style", "solid");
+  expect(await markerColor()).not.toBe(await linkColor());
   await page.emulateMedia({ media: "screen" });
   await expect(summary).toHaveCSS("outline-style", "solid");
 });

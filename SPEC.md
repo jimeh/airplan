@@ -362,9 +362,9 @@ described below.
   80-column source line fits without horizontal scrolling at the default
   font size. Inline and block code use separate subtle surfaces; block code
   has a quiet border and thin horizontal scrollbar. Authored disclosure
-  summaries keep their native marker and selectable text, use a pointer cursor,
-  take the link color on hover-capable screens, and show a visible keyboard
-  focus ring. Print uses a compact
+  summaries keep their native marker and selectable text and use a pointer
+  cursor. On screen, their marker takes the link color on hover-capable input
+  and they show a visible keyboard focus ring. Print uses a compact
   10.5-point body with a 1.45 line height, removes screen-only content padding,
   tightens vertical spacing, and keeps headings with the following content
   when pagination permits. With scripting enabled, all `details` elements are

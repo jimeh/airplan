@@ -1021,23 +1021,26 @@ dd {
   margin: 0.25rem 0 0 1.25rem;
 }
 
-/* Native disclosures keep their marker and selectable text. The hover cue
-   changes only the text color, so it keeps the contrast authored links already
-   have on every surface; hovering a link inside the summary follows the link. */
+/* Native disclosures keep their marker and selectable text. Interaction cues
+   are screen-only and never change the summary's text color or background, so
+   text contrast and authored print styles stay intact. */
 .content summary {
-  border-radius: 6px;
   cursor: pointer;
 }
 
-@media screen and (hover: hover) {
-  .content summary:hover:not(:has(a:hover)) {
-    color: var(--link);
+@media screen {
+  .content summary:focus-visible {
+    border-radius: 6px;
+    outline: 2px solid var(--link);
+    outline-offset: 2px;
   }
 }
 
-.content summary:focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: 2px;
+/* Hovering a link inside the summary follows the link instead. */
+@media screen and (hover: hover) {
+  .content summary:hover:not(:has(a:hover))::marker {
+    color: var(--link);
+  }
 }
 
 .frontmatter {
@@ -1838,9 +1841,5 @@ mark {
      The print event handlers provide the cross-browser path. */
   details::details-content {
     content-visibility: visible !important;
-  }
-
-  .content summary:focus-visible {
-    outline: none;
   }
 }
