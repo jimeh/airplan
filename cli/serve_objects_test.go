@@ -83,7 +83,7 @@ func newLocalServeServerWith(
 	var logs serveLogBuffer
 	logger := serverlog.New(&logs, slog.LevelDebug)
 	server := httptest.NewServer(newServeHandler(
-		rest, mcpHandler, auth, logger, objectHandler,
+		rest, mcpHandler, auth, logger, objectHandler, nil,
 	))
 	t.Cleanup(server.Close)
 	return server, &logs, result
@@ -282,12 +282,12 @@ func TestServeReservedRoutesMatchRegisteredRoutes(t *testing.T) {
 			t.Errorf("OpenAPI route %q is not a reserved serve route", route)
 		}
 	}
-	for _, route := range []string{"/healthz", "/openapi.yaml", "/mcp"} {
+	for _, route := range []string{"/healthz", "/openapi.yaml", "/mcp", "/ui", "/ui/"} {
 		if !reservedServeRoute(route) {
 			t.Errorf("server route %q is not a reserved serve route", route)
 		}
 	}
-	for _, route := range []string{"/apix", "/health", "/mcpx"} {
+	for _, route := range []string{"/apix", "/health", "/mcpx", "/uix"} {
 		if reservedServeRoute(route) {
 			t.Errorf("%q is treated as a reserved route", route)
 		}

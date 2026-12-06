@@ -302,6 +302,7 @@ func unsetServerEnvironment(t *testing.T) {
 		"AIRPLAN_SERVER_TOKEN_FILE",
 		"AIRPLAN_SERVER_ALLOWED_ORIGINS",
 		"AIRPLAN_SERVER_TEMP_DIR",
+		"AIRPLAN_SERVER_UI",
 	} {
 		value, exists := os.LookupEnv(name)
 		if err := os.Unsetenv(name); err != nil {
@@ -400,7 +401,7 @@ func TestServeHandlerAuthenticatesRESTAndHostedMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(newServeHandler(
-		rest, mcpHandler, auth, logger, nil,
+		rest, mcpHandler, auth, logger, nil, nil,
 	))
 	t.Cleanup(server.Close)
 
@@ -500,7 +501,7 @@ func TestServeHostedMCPAuthRejectsBeforeDownstream(t *testing.T) {
 				downstreamCalls++
 			})
 			handler := newServeHandler(
-				http.NotFoundHandler(), mcpHandler, auth, logger, nil,
+				http.NotFoundHandler(), mcpHandler, auth, logger, nil, nil,
 			)
 			body := &serveRecordingBody{
 				Reader: strings.NewReader(bodySentinel),

@@ -30,6 +30,7 @@ type serveOptions struct {
 	tempDir          string
 	logLevel         string
 	allowNonLoopback bool
+	ui               bool
 	maxFiles         int
 }
 
@@ -64,6 +65,8 @@ func newServeCmdWithOptions(opts *serveOptions) *cobra.Command {
 		"server log level: error, warn, info, debug, or trace (default: info)")
 	flags.BoolVar(&opts.allowNonLoopback, "allow-non-loopback", false,
 		"acknowledge non-loopback serving requires trusted reverse-proxy TLS")
+	flags.BoolVar(&opts.ui, "ui", false,
+		"serve the embedded management web UI at /ui/")
 	flags.IntVar(&opts.maxFiles, "max-files", airplan.DefaultMaxFiles,
 		"document bundle item and collection file count limit; must be positive")
 	return cmd
@@ -146,7 +149,13 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 	if err != nil {
 		return fmt.Errorf("airplan: construct MCP authentication: %w", err)
 	}
-	handler := newServeHandler(rest, mcpHandler, auth, logger, objects)
+	var uiHandler http.Handler
+	if opts.ui {
+		uiHandler = airplan.NewUIHandler()
+	}
+	handler := newServeHandler(
+		rest, mcpHandler, auth, logger, objects, uiHandler,
+	)
 
 	listener, err := net.Listen("tcp", opts.listen)
 	if err != nil {
@@ -231,6 +240,16 @@ func resolveServeOptions(cmd *cobra.Command, opts *serveOptions) error {
 	if !flags.Changed("temp-dir") {
 		opts.tempDir = os.Getenv("AIRPLAN_SERVER_TEMP_DIR")
 	}
+	if !flags.Changed("ui") {
+		value, ok := os.LookupEnv("AIRPLAN_SERVER_UI")
+		if ok {
+			parsed, err := parseServerBool("AIRPLAN_SERVER_UI", value)
+			if err != nil {
+				return err
+			}
+			opts.ui = parsed
+		}
+	}
 	return nil
 }
 
@@ -301,12 +320,12 @@ func serveLogLevel(cmd *cobra.Command, flagValue string) (slog.Level, error) {
 
 // newServeHandler builds the serve handler. objects serves stored objects for
 // a local profile and is nil otherwise, in which case the serve mux answers
-// every path as before.
+// every path as before. ui serves the optional embedded management UI when non-nil.
 func newServeHandler(
 	rest, mcpHandler http.Handler,
 	auth *httpapi.BearerAuth,
 	logger *slog.Logger,
-	objects http.Handler,
+	objects, ui http.Handler,
 ) http.Handler {
 	mux := http.NewServeMux()
 	mcpRoute := auth.WrapWithLogger(mcpHandler, logger, "mcp")
@@ -316,6 +335,11 @@ func newServeHandler(
 	mux.Handle("/mcp/", serverlog.HTTPMiddleware(
 		logger, "mcp", func(*http.Request) string { return "/mcp" }, mcpRoute,
 	))
+	if ui != nil {
+		uiRoute := serverlog.HTTPMiddleware(logger, "ui", safeUILogPath, ui)
+		mux.Handle("/ui", uiRoute)
+		mux.Handle("/ui/", uiRoute)
+	}
 	mux.Handle("/", serverlog.HTTPMiddleware(
 		logger, "rest", safeRESTLogPath, rest,
 	))
@@ -403,6 +427,15 @@ func safeRESTLogPath(request *http.Request) string {
 		"/api/v1/sync",
 		"/api/v1/purge/preview",
 		"/api/v1/purge":
+		return request.URL.Path
+	default:
+		return "unmatched"
+	}
+}
+
+func safeUILogPath(request *http.Request) string {
+	switch request.URL.Path {
+	case "/ui", "/ui/", "/ui/ui.css", "/ui/ui.js":
 		return request.URL.Path
 	default:
 		return "unmatched"

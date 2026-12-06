@@ -42,10 +42,12 @@ const scriptEntries: Entry[] = [
   { input: "web/src/page.ts", output: "page.js", format: "iife" },
   { input: "web/src/collection.ts", output: "collection.js", format: "iife" },
   { input: "web/src/mermaid.ts", output: "mermaid.js.tmpl", format: "esm" },
+  { input: "web/src/ui.ts", output: "ui.js", format: "iife" },
 ];
 const styleEntries: Entry[] = [
   { input: "web/styles/page.css", output: "page.css" },
   { input: "web/styles/collection.css", output: "collection.css" },
+  { input: "web/styles/ui.css", output: "ui.css" },
 ];
 
 function escapeAttribute(value: string): string {

@@ -38,8 +38,12 @@ describe("generated icons", () => {
       "airplan/assets/collection.html.tmpl",
       "airplan/assets/page.html.tmpl",
       "airplan/assets/theme-toggle.html.tmpl",
+      "airplan/assets/ui.html",
       "web/src/page.ts",
       "web/src/mermaid.ts",
+      "web/src/ui.ts",
+      "web/src/ui-dom.ts",
+      "web/src/ui-logic.ts",
     ];
 
     for (const path of paths) {
@@ -49,15 +53,22 @@ describe("generated icons", () => {
 
   test("bundles only the icons each browser entry imports", async () => {
     const root = resolve(import.meta.dir, "..");
-    const [page, mermaid] = await Promise.all([
+    const [page, mermaid, ui] = await Promise.all([
       readFile(resolve(root, "airplan/assets/generated/readable/page.js"), "utf8"),
       readFile(resolve(root, "airplan/assets/generated/readable/mermaid.js.tmpl"), "utf8"),
+      readFile(resolve(root, "airplan/assets/generated/readable/ui.js"), "utf8"),
     ]);
 
     expect(page).toContain("iconCopy");
     expect(page).not.toContain("iconDiagramOpen");
     expect(mermaid).toContain("iconDiagramOpen");
     expect(mermaid).not.toContain("iconCopy");
+    expect(ui).toContain("iconProtect");
+    expect(ui).toContain("iconDelete");
+    expect(ui).toContain("iconSync");
+    expect(ui).not.toContain("iconDiagramOpen");
+    expect(ui).not.toContain("iconToc");
+    expect(ui).not.toContain("iconPages");
   });
 });
 

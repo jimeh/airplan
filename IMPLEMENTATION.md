@@ -3,7 +3,7 @@
 How _our_ implementation of [SPEC.md](SPEC.md) is built: language,
 dependencies, code structure, repo deliverables, phasing, and
 testing. Behavior is defined exclusively by the spec; nothing here
-may contradict it. Targets spec version 0.65.0.
+may contradict it. Targets spec version 0.66.0.
 
 ---
 
@@ -1062,8 +1062,14 @@ Capabilities advertise bundle support, canonical revision-route support, every
 logical limit, the metadata limit, and the complete request envelope.
 
 `airplan serve` constructs one operation service, readiness-checks storage,
-mounts REST and hosted MCP on one `net/http.Server`, and handles SIGINT/SIGTERM
-with bounded graceful shutdown. It sets header, idle, and header-size limits
+mounts REST, hosted MCP, and the optional embedded management UI (`airplan.NewUIHandler`
+from `airplan/ui.go`, when `--ui` or `AIRPLAN_SERVER_UI=true`) on one
+`net/http.Server`, and handles SIGINT/SIGTERM
+with bounded graceful shutdown. The management UI shell (`airplan/assets/ui.html`)
+and Bun-built `ui.css` / `ui.js` assets are embedded via `go:embed`, served only on
+exact fixed routes with strict CSP/COOP/CORP/no-store headers and `GET`/`HEAD`
+method checks, and keep bearer tokens strictly in browser tab memory without
+`innerHTML`, inline styles, or inline scripts. It sets header, idle, and header-size limits
 but no short whole-request write timeout that would truncate large transfers.
 The process is deliberately single-instance and relies on persistent
 file-backed manifest state.
