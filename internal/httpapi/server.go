@@ -35,6 +35,7 @@ const (
 // conservative defaults; callers cannot disable a server hard limit.
 type Options struct {
 	Token                      string
+	Auth                       Authenticator
 	Logger                     *slog.Logger
 	TempDir                    string
 	OpenAPI                    []byte
@@ -57,7 +58,7 @@ type Options struct {
 // shared Airplan operation service.
 type Server struct {
 	operations Operations
-	auth       *BearerAuth
+	auth       Authenticator
 	options    Options
 	openAPI    []byte
 }
@@ -69,12 +70,19 @@ func NewServer(operations Operations, options Options) (*Server, error) {
 	if operations == nil {
 		return nil, errors.New("airplan HTTP API operations are nil")
 	}
-	auth, err := NewBearerAuth(options.Token)
-	if err != nil {
-		return nil, err
+	if options.Token != "" && options.Auth != nil {
+		return nil, errors.New("airplan HTTP API must configure either Token or Auth, not both")
+	}
+	auth := options.Auth
+	if auth == nil {
+		var err error
+		auth, err = NewBearerAuth(options.Token)
+		if err != nil {
+			return nil, err
+		}
 	}
 	applyOptionDefaults(&options)
-	if err = validateOptions(options); err != nil {
+	if err := validateOptions(options); err != nil {
 		return nil, err
 	}
 	if options.TempDir != "" {

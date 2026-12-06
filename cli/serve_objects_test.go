@@ -109,6 +109,7 @@ func serveRequest(t *testing.T, server *httptest.Server, target string) *http.Re
 }
 
 func TestServeLocalProfileServesObjectsAndKeepsRoutes(t *testing.T) {
+	isolateEnv(t)
 	server, logs, page := newLocalServeServer(t)
 
 	response := serveRequest(t, server, "/"+page)
@@ -161,6 +162,7 @@ func serveCompletedRequests(logs *serveLogBuffer) string {
 }
 
 func TestServeLocalProfileDoesNotRedirectObjectPaths(t *testing.T) {
+	isolateEnv(t)
 	server, _, page := newLocalServeServer(t)
 
 	// A non-canonical object path must not become a redirect to a different
@@ -187,6 +189,7 @@ func TestServeLocalProfileDoesNotRedirectObjectPaths(t *testing.T) {
 func TestServeLocalProfileDoesNotRedirectReservedRouteTraversal(
 	t *testing.T,
 ) {
+	isolateEnv(t)
 	server, _, page := newLocalServeServer(t)
 
 	for _, target := range []string{
@@ -212,6 +215,7 @@ func TestServeLocalProfileDoesNotRedirectReservedRouteTraversal(
 // key_prefix that is a reserved name is served beneath it, while reserved
 // routes at the root keep working.
 func TestServeLocalProfileServesPrintedURLsBeneathABasePath(t *testing.T) {
+	isolateEnv(t)
 	server, _, uploaded := newLocalServeServerWith(
 		t, "https://plans.example.com/team%20plans/", "api",
 	)
@@ -271,6 +275,7 @@ func TestServeRefusesReservedLocalPrefix(t *testing.T) {
 // OpenAPI document without a reserved entry would let a key_prefix place
 // uploads where the server answers a fixed route instead of an object.
 func TestServeReservedRoutesMatchRegisteredRoutes(t *testing.T) {
+	isolateEnv(t)
 	var document struct {
 		Paths map[string]map[string]any `yaml:"paths"`
 	}
@@ -282,14 +287,88 @@ func TestServeReservedRoutesMatchRegisteredRoutes(t *testing.T) {
 			t.Errorf("OpenAPI route %q is not a reserved serve route", route)
 		}
 	}
-	for _, route := range []string{"/healthz", "/openapi.yaml", "/mcp"} {
+	for _, route := range []string{
+		"/healthz", "/openapi.yaml", "/mcp",
+		"/.well-known/oauth-protected-resource",
+		"/.well-known/oauth-protected-resource/mcp",
+	} {
 		if !reservedServeRoute(route) {
 			t.Errorf("server route %q is not a reserved serve route", route)
 		}
 	}
-	for _, route := range []string{"/apix", "/health", "/mcpx"} {
+	for _, route := range []string{"/apix", "/health", "/mcpx", "/well-known", "/.well-knownx"} {
 		if reservedServeRoute(route) {
 			t.Errorf("%q is treated as a reserved route", route)
 		}
+	}
+}
+
+func TestServeLocalProfileServesWellKnownWithoutObjectFallback(t *testing.T) {
+	isolateEnv(t)
+	client, err := airplan.New(context.Background(), &airplan.Config{
+		Backend:       airplan.BackendLocal,
+		StorageDir:    filepath.Join(t.TempDir(), "storage"),
+		PublicBaseURL: "https://plans.example.com",
+		Repository:    "none",
+		ManifestPath:  filepath.Join(t.TempDir(), "manifest.jsonl"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	uploaded, err := client.Upload(context.Background(), airplan.Input{
+		Reader: strings.NewReader("# Plan\n"), Name: "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objectHandler, err := airplan.NewStoredObjectHandler(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	auth, err := httpapi.NewHeaderAuth("Remote-User")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rest, err := httpapi.NewHandler(&airplan.HTTPOperations{
+		Client: client, ServerVersion: "test",
+	}, httpapi.Options{Auth: auth})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mcpHandler, err := airplan.NewMCPHTTPHandlerWithOptions(
+		client, "test", airplan.MCPHTTPOptions{},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := newServeHandlerWithOptions(
+		rest, mcpHandler, auth, nil, objectHandler, serveHandlerOptions{
+			mcpResourceURL:    "https://plans.example.com/mcp",
+			mcpAuthServerURLs: []string{"https://auth.example.com"},
+		},
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	for _, target := range []string{
+		"/.well-known/oauth-protected-resource",
+		"/.well-known/oauth-protected-resource/mcp",
+	} {
+		resp := serveRequest(t, server, target)
+		if resp.StatusCode != http.StatusOK {
+			t.Errorf("GET %q = %d, want 200", target, resp.StatusCode)
+		}
+	}
+	// Other .well-known paths stay reserved (never served from objects) and
+	// traversal beneath .well-known does not redirect.
+	if resp := serveRequest(t, server, "/.well-known/other"); resp.StatusCode != http.StatusNotFound {
+		t.Errorf("GET /.well-known/other = %d, want 404", resp.StatusCode)
+	}
+	resp := serveRequest(t, server, "/.well-known/../"+uploaded.Key)
+	if resp.StatusCode != http.StatusNotFound || resp.Header.Get("Location") != "" {
+		t.Errorf("traversal status=%d location=%q", resp.StatusCode, resp.Header.Get("Location"))
 	}
 }

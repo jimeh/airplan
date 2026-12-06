@@ -756,6 +756,7 @@ func executeRootWithPublicBase(
 func isolateEnv(t *testing.T) {
 	t.Helper()
 
+	unsetServerEnvironment(t)
 	t.Setenv("AIRPLAN_CONFIG", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("AIRPLAN_PROFILE", "")

@@ -983,6 +983,259 @@ func TestOriginGuard(t *testing.T) {
 	}
 }
 
+func TestBearerAuthWrapWithOptionsChallenge(t *testing.T) {
+	auth, err := NewBearerAuth(testToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const challenge = `Bearer resource_metadata="https://plans.example.com/.well-known/oauth-protected-resource/mcp"`
+	handler := requestIDMiddleware(auth.WrapWithOptions(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}),
+		AuthWrapOptions{Challenge: challenge},
+	))
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/mcp", nil))
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", recorder.Code)
+	}
+	if got := recorder.Header().Get("WWW-Authenticate"); got != challenge {
+		t.Fatalf("WWW-Authenticate = %q, want %q", got, challenge)
+	}
+	problem := decodeProblem(t, recorder)
+	if problem.Detail != bearerUnauthorizedDetail {
+		t.Fatalf("problem.Detail = %q, want %q", problem.Detail, bearerUnauthorizedDetail)
+	}
+}
+
+func TestNewHeaderAuthValidation(t *testing.T) {
+	for _, valid := range []string{
+		"Remote-User",
+		"remote-user",
+		"X-Forwarded-User",
+		"X_Custom.Auth!Header~1",
+	} {
+		auth, err := NewHeaderAuth(valid)
+		if err != nil {
+			t.Fatalf("NewHeaderAuth(%q) error = %v", valid, err)
+		}
+		if auth.headerName != textproto.CanonicalMIMEHeaderKey(valid) {
+			t.Fatalf("headerName = %q, want %q",
+				auth.headerName, textproto.CanonicalMIMEHeaderKey(valid))
+		}
+	}
+	for _, invalid := range []string{
+		"",
+		"Remote User",
+		"Remote\tUser",
+		"Remote\nUser",
+		"Remote:User",
+		"Remote/User",
+		"Remote(User)",
+		" Remote-User",
+		"Remote-User ",
+		"X-\x7f-User",
+		"X-Üser",
+	} {
+		if _, err := NewHeaderAuth(invalid); err == nil {
+			t.Errorf("NewHeaderAuth(%q) succeeded, want error", invalid)
+		}
+	}
+}
+
+func TestHeaderAuthRejectsInvalidAndLogsSafely(t *testing.T) {
+	const (
+		headerSentinel = "private-user-sentinel"
+		bodySentinel   = "private-body-sentinel"
+	)
+	auth, err := NewHeaderAuth("x-forwarded-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		values []string
+		reason authFailureReason
+	}{
+		{name: "missing", reason: authMissing},
+		{
+			name:   "duplicate",
+			values: []string{"alice", headerSentinel},
+			reason: authDuplicate,
+		},
+		{name: "empty", values: []string{""}, reason: authMalformed},
+		{name: "leading space", values: []string{" " + headerSentinel}, reason: authMalformed},
+		{name: "trailing space", values: []string{headerSentinel + " "}, reason: authMalformed},
+		{name: "embedded space", values: []string{"alice " + headerSentinel}, reason: authMalformed},
+		{name: "embedded tab", values: []string{"alice\t" + headerSentinel}, reason: authMalformed},
+		{name: "control char 0x00", values: []string{"alice\x00" + headerSentinel}, reason: authMalformed},
+		{name: "control char 0x1f", values: []string{"alice\x1f" + headerSentinel}, reason: authMalformed},
+		{name: "control char 0x7f", values: []string{"alice\x7f" + headerSentinel}, reason: authMalformed},
+	}
+	const challenge = `Bearer resource_metadata="https://plans.example.com/.well-known/oauth-protected-resource"`
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{
+				Level: slog.LevelDebug,
+			}))
+			downstream := false
+			handler := requestIDMiddleware(auth.WrapWithOptions(
+				http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+					downstream = true
+				}),
+				AuthWrapOptions{
+					Logger:    logger,
+					Transport: "mcp",
+					Challenge: challenge,
+				},
+			))
+			body := &recordingBody{Reader: strings.NewReader(bodySentinel)}
+			request := httptest.NewRequest(http.MethodPost, "/mcp", body)
+			request.Body = body
+			for _, value := range test.values {
+				request.Header.Add("X-Forwarded-User", value)
+			}
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401", recorder.Code)
+			}
+			if downstream || body.reads != 0 {
+				t.Fatalf("downstream = %t, body.reads = %d", downstream, body.reads)
+			}
+			if got := recorder.Header().Get("WWW-Authenticate"); got != challenge {
+				t.Fatalf("WWW-Authenticate = %q, want %q", got, challenge)
+			}
+			problem := decodeProblem(t, recorder)
+			if problem.Code != "unauthorized" ||
+				problem.Title != "Unauthorized" ||
+				problem.Detail != headerUnauthorizedDetail ||
+				problem.RequestID == "" {
+				t.Fatalf("unexpected problem: %+v", problem)
+			}
+			if strings.Contains(recorder.Body.String(), headerSentinel) {
+				t.Fatalf("response leaked header value: %s", recorder.Body.String())
+			}
+			output := logs.String()
+			if !strings.Contains(output, "reason="+string(test.reason)) {
+				t.Fatalf("logs missing reason %q: %s", test.reason, output)
+			}
+			if strings.Contains(output, headerSentinel) ||
+				strings.Contains(output, bodySentinel) ||
+				strings.Contains(output, "X-Forwarded-User") {
+				t.Fatalf("logs leaked sensitive value: %s", output)
+			}
+		})
+	}
+}
+
+func TestHeaderAuthAcceptsAndAttachesContextUser(t *testing.T) {
+	if _, ok := AuthenticatedUser(context.Background()); ok {
+		t.Fatal("empty context reported an authenticated user")
+	}
+	if _, ok := AuthenticatedUser(WithAuthenticatedUser(context.Background(), "")); ok {
+		t.Fatal("blank context user reported as authenticated")
+	}
+
+	auth, err := NewHeaderAuth("remote-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range []string{"alice", "alice@example.com", "josé"} {
+		t.Run(user, func(t *testing.T) {
+			var gotUser string
+			var gotOK bool
+			handler := requestIDMiddleware(auth.Wrap(http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					gotUser, gotOK = AuthenticatedUser(r.Context())
+					w.WriteHeader(http.StatusNoContent)
+				},
+			)))
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/capabilities", nil)
+			request.Header.Set("Remote-User", user)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusNoContent {
+				t.Fatalf("status = %d, want 204", recorder.Code)
+			}
+			if !gotOK || gotUser != user {
+				t.Fatalf("AuthenticatedUser = (%q, %t), want (%q, true)", gotUser, gotOK, user)
+			}
+		})
+	}
+}
+
+func TestNewServerAuthOptions(t *testing.T) {
+	auth, err := NewHeaderAuth("Remote-User")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewServer(&stubOperations{}, Options{
+		Token: testToken,
+		Auth:  auth,
+	}); err == nil {
+		t.Fatal("NewServer accepted both Token and Auth")
+	}
+	if _, err := NewServer(&stubOperations{}, Options{}); err == nil {
+		t.Fatal("NewServer accepted neither Token nor Auth")
+	}
+
+	var gotUser string
+	operations := &stubOperations{
+		capabilities: func(ctx context.Context) (Capabilities, error) {
+			gotUser, _ = AuthenticatedUser(ctx)
+			return Capabilities{
+				APIVersion:     "v1",
+				ServerVersion:  "test",
+				Operations:     []string{},
+				UploadFormats:  []CapabilitiesUploadFormats{},
+				Limits:         UploadLimits{},
+				MarkerVersions: []int{},
+			}, nil
+		},
+	}
+	handler, err := NewHandler(operations, Options{Auth: auth})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Public routes stay unauthenticated.
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /healthz = %d, want 200", rec.Code)
+	}
+
+	// API route without header returns 401 with plain Bearer challenge.
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/capabilities", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated /api/v1/capabilities = %d, want 401", rec.Code)
+	}
+	if got := rec.Header().Get("WWW-Authenticate"); got != "Bearer" {
+		t.Fatalf("WWW-Authenticate = %q, want Bearer", got)
+	}
+	if problem := decodeProblem(t, rec); problem.Detail != headerUnauthorizedDetail {
+		t.Fatalf("problem.Detail = %q, want %q", problem.Detail, headerUnauthorizedDetail)
+	}
+
+	// API route with Remote-User succeeds and propagates user into operation context.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/capabilities", nil)
+	req.Header.Set("Remote-User", "alice")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authenticated /api/v1/capabilities = %d, want 200: %s",
+			rec.Code, rec.Body.String())
+	}
+	if gotUser != "alice" {
+		t.Fatalf("operation AuthenticatedUser = %q, want alice", gotUser)
+	}
+}
+
 func TestUnknownJSONFieldsAreRejected(t *testing.T) {
 	const sentinel = "private-validation-detail-sentinel"
 	handler := newTestHandler(t, &stubOperations{}, Options{})

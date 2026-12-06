@@ -68,11 +68,19 @@ func writeProblem(w http.ResponseWriter, r *http.Request, problem Problem) {
 	if problem.Status < 400 || problem.Status > 599 {
 		problem = problemFromError(fmt.Errorf("invalid problem status"))
 	}
-	problem.Detail = safeProblemDetail(problem.Code)
+	problem.Detail = safeProblemDetailForProblem(problem)
 	problem.RequestID = RequestID(r.Context())
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(problem.Status)
 	_ = json.NewEncoder(w).Encode(problem)
+}
+
+func safeProblemDetailForProblem(problem Problem) string {
+	if problem.Code == "unauthorized" &&
+		problem.Detail == headerUnauthorizedDetail {
+		return headerUnauthorizedDetail
+	}
+	return safeProblemDetail(problem.Code)
 }
 
 func safeProblemDetail(code string) string {

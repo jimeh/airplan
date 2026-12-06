@@ -429,7 +429,7 @@ must forward the full request path unchanged. Caddy's `reverse_proxy` does;
 `handle_path` strips the prefix and breaks every link. Every file URL path
 starts with the served prefix: the `public_base_url` path followed by
 `key_prefix`. A `local` profile rejects a served prefix whose first segment is
-one of the server's own routes (`api`, `healthz`, `mcp`, `openapi.yaml`),
+one of the server's own routes (`.well-known`, `api`, `healthz`, `mcp`, `openapi.yaml`),
 because the server could not serve files there. Only that first segment
 counts: `key_prefix = "api"` is rejected with a bare `public_base_url` but is
 valid beneath `https://example.com/plans`.
@@ -442,9 +442,9 @@ header is not on the `--allowed-origin` list. Never add your
 anyway, give it a second hostname on the same server and set `api_url` to it:
 
 ```caddyfile
-# Public pages: everything except the API, MCP, and schema routes.
+# Public pages: everything except the API, MCP, metadata, and schema routes.
 plans.example.com {
-    @api path /api /api/* /mcp /mcp/* /openapi.yaml
+    @api path /.well-known /.well-known/* /api /api/* /mcp /mcp/* /openapi.yaml
     handle @api {
         respond 404
     }
@@ -453,9 +453,9 @@ plans.example.com {
     }
 }
 
-# API clients: only the API, MCP, schema, and health routes.
+# API clients: only the API, MCP, metadata, schema, and health routes.
 api.example.com {
-    @api path /api /api/* /mcp /mcp/* /openapi.yaml /healthz
+    @api path /.well-known /.well-known/* /api /api/* /mcp /mcp/* /openapi.yaml /healthz
     handle @api {
         reverse_proxy 127.0.0.1:8080
     }

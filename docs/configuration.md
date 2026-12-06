@@ -93,7 +93,7 @@ connection settings and API settings are inactive for a `local` profile, and
 serves each file at exactly the path its URL names, a `local` profile rejects
 a `public_base_url` path with empty, `.`, or `..` segments, and rejects a
 served prefix (the `public_base_url` path followed by `key_prefix`) whose first
-segment is `api`, `healthz`, `mcp`, or `openapi.yaml`.
+segment is `.well-known`, `api`, `healthz`, `mcp`, or `openapi.yaml`.
 
 Hosted rendering uses the server's theme configuration. Client-side
 `light_theme`, `dark_theme`, `theme`, `available_themes`, and custom `themes`
@@ -137,39 +137,45 @@ credentials file.
 
 ## Environment variable reference
 
-| Variable                            | Purpose                                       |
-| ----------------------------------- | --------------------------------------------- |
-| `AIRPLAN_CONFIG`                    | Select an alternate config file               |
-| `AIRPLAN_PROFILE`                   | Select a named `[profiles.*]` profile         |
-| `AIRPLAN_BACKEND`                   | Select `s3`, `local`, or `airplan`            |
-| `AIRPLAN_API_URL`                   | Set an Airplan server base URL                |
-| `AIRPLAN_API_TOKEN`                 | Set its bearer token                          |
-| `AIRPLAN_SERVER_HOST`               | Set the `serve` bind host                     |
-| `AIRPLAN_SERVER_PORT`               | Set the decimal `serve` port                  |
-| `AIRPLAN_SERVER_ALLOW_NON_LOOPBACK` | Acknowledge non-loopback serving              |
-| `AIRPLAN_SERVER_TOKEN`              | Provide the static server token               |
-| `AIRPLAN_SERVER_TOKEN_FILE`         | Read the static token from a file             |
-| `AIRPLAN_SERVER_ALLOWED_ORIGINS`    | Set comma-separated hosted MCP origins        |
-| `AIRPLAN_SERVER_TEMP_DIR`           | Set the upload spool directory                |
-| `AIRPLAN_SERVER_LOG_LEVEL`          | Set `serve` logging from `error` to `trace`   |
-| `AIRPLAN_MANIFEST`                  | Select a direct-storage or service manifest   |
-| `AIRPLAN_ENDPOINT`                  | Set the S3-compatible API endpoint            |
-| `AIRPLAN_BUCKET`                    | Set the destination bucket                    |
-| `AIRPLAN_STORAGE_DIR`               | Set the `local` backend storage directory     |
-| `AIRPLAN_REGION`                    | Set the S3 signing region                     |
-| `AIRPLAN_ACCESS_KEY_ID`             | Set the explicit access key ID                |
-| `AIRPLAN_SECRET_ACCESS_KEY`         | Set the matching secret access key            |
-| `AIRPLAN_PUBLIC_BASE_URL`           | Set the base URL used for public links        |
-| `AIRPLAN_KEY_PREFIX`                | Prefix and scope uploaded object keys         |
-| `AIRPLAN_TEMPLATE`                  | Select a custom HTML page template            |
-| `AIRPLAN_COLLECTION_TEMPLATE`       | Select a collection overview template         |
-| `AIRPLAN_LIGHT_THEME`               | Select the default light-mode slot theme      |
-| `AIRPLAN_DARK_THEME`                | Select the default dark-mode slot theme       |
-| `AIRPLAN_THEME`                     | Force one theme and omit theme controls       |
-| `AIRPLAN_NO_EXTERNAL_ASSETS`        | Disable Airplan-managed external loads        |
-| `AIRPLAN_MERMAID_URL`               | Set an alternate HTTPS Mermaid module URL     |
-| `AIRPLAN_REPO`                      | Set `auto`, `none`, or a repository URL       |
-| `AIRPLAN_TIMEOUT`                   | Set a duration such as `30s`; `0` disables it |
+| Variable                             | Purpose                                           |
+| ------------------------------------ | ------------------------------------------------- |
+| `AIRPLAN_CONFIG`                     | Select an alternate config file                   |
+| `AIRPLAN_PROFILE`                    | Select a named `[profiles.*]` profile             |
+| `AIRPLAN_BACKEND`                    | Select `s3`, `local`, or `airplan`                |
+| `AIRPLAN_API_URL`                    | Set an Airplan server base URL                    |
+| `AIRPLAN_API_TOKEN`                  | Set its bearer token                              |
+| `AIRPLAN_SERVER_HOST`                | Set the `serve` bind host                         |
+| `AIRPLAN_SERVER_PORT`                | Set the decimal `serve` port                      |
+| `AIRPLAN_SERVER_ALLOW_NON_LOOPBACK`  | Acknowledge non-loopback serving                  |
+| `AIRPLAN_SERVER_AUTH_MODE`           | Select `bearer` or `header` authentication        |
+| `AIRPLAN_SERVER_TRUST_PROXY_AUTH`    | Acknowledge reverse-proxy trust for header auth   |
+| `AIRPLAN_SERVER_AUTH_USER_HEADER`    | Set the trusted user header name                  |
+| `AIRPLAN_SERVER_TOKEN`               | Provide the static server token                   |
+| `AIRPLAN_SERVER_TOKEN_FILE`          | Read the static token from a file                 |
+| `AIRPLAN_SERVER_ALLOWED_ORIGINS`     | Set comma-separated hosted MCP origins            |
+| `AIRPLAN_SERVER_MCP_RESOURCE_URL`    | Set the RFC 9728 MCP resource URL                 |
+| `AIRPLAN_SERVER_MCP_AUTH_SERVER_URL` | Set comma-separated MCP authorization server URLs |
+| `AIRPLAN_SERVER_MCP_OAUTH_SCOPES`    | Set comma-separated MCP OAuth scopes              |
+| `AIRPLAN_SERVER_TEMP_DIR`            | Set the upload spool directory                    |
+| `AIRPLAN_SERVER_LOG_LEVEL`           | Set `serve` logging from `error` to `trace`       |
+| `AIRPLAN_MANIFEST`                   | Select a direct-storage or service manifest       |
+| `AIRPLAN_ENDPOINT`                   | Set the S3-compatible API endpoint                |
+| `AIRPLAN_BUCKET`                     | Set the destination bucket                        |
+| `AIRPLAN_STORAGE_DIR`                | Set the `local` backend storage directory         |
+| `AIRPLAN_REGION`                     | Set the S3 signing region                         |
+| `AIRPLAN_ACCESS_KEY_ID`              | Set the explicit access key ID                    |
+| `AIRPLAN_SECRET_ACCESS_KEY`          | Set the matching secret access key                |
+| `AIRPLAN_PUBLIC_BASE_URL`            | Set the base URL used for public links            |
+| `AIRPLAN_KEY_PREFIX`                 | Prefix and scope uploaded object keys             |
+| `AIRPLAN_TEMPLATE`                   | Select a custom HTML page template                |
+| `AIRPLAN_COLLECTION_TEMPLATE`        | Select a collection overview template             |
+| `AIRPLAN_LIGHT_THEME`                | Select the default light-mode slot theme          |
+| `AIRPLAN_DARK_THEME`                 | Select the default dark-mode slot theme           |
+| `AIRPLAN_THEME`                      | Force one theme and omit theme controls           |
+| `AIRPLAN_NO_EXTERNAL_ASSETS`         | Disable Airplan-managed external loads            |
+| `AIRPLAN_MERMAID_URL`                | Set an alternate HTTPS Mermaid module URL         |
+| `AIRPLAN_REPO`                       | Set `auto`, `none`, or a repository URL           |
+| `AIRPLAN_TIMEOUT`                    | Set a duration such as `30s`; `0` disables it     |
 
 `no_source` and `indexable` do not have environment variables. Configure them
 in TOML or override them with `--no-source` and `--indexable`.
