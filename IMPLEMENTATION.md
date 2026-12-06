@@ -897,6 +897,14 @@ checks the context between keys. A staged file that a crash leaves in `tmp/`
 is not cleaned up automatically; it is never read, and it is safe to delete
 while no write is running.
 
+The readiness check covers `storage_dir`, `objects/`, and `tmp/`, not the
+shard directories below `objects/`. A shard whose permissions were changed by
+hand so it cannot be written is therefore found only when an upload renames
+into it, after the upload has read and rendered its input. That write fails
+cleanly: the staged file is removed and nothing is published. Probing every
+existing shard before each upload would close the gap at a cost the case does
+not justify.
+
 A write without a precondition is unconditional, as an S3 PUT is: it replaces
 whatever is at the object's path, a corrupt file included, without reading
 it. Every read of an object file, whether a targeted read, a metadata read,
