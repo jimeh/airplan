@@ -2710,19 +2710,33 @@ test("authored disclosures look clickable and keep native behavior", async ({ pa
     .getByRole("group")
     .filter({ has: page.locator(":scope > summary", { hasText: "Collapsed details" }) });
   const frontmatterSummary = summaries.filter({ hasText: "Frontmatter" });
+  // Resolves the active theme's link color for the current media.
+  const linkColor = () =>
+    page.locator("#rendered").evaluate((rendered) => {
+      const probe = document.createElement("span");
+      probe.style.color = "var(--link)";
+      rendered.append(probe);
+      const color = getComputedStyle(probe).color;
+      probe.remove();
+      return color;
+    });
 
+  const screenLink = await linkColor();
   await expect(summary).toHaveCSS("cursor", "pointer");
   await expect(summary).not.toHaveCSS("user-select", "none");
   await expect(summary).toHaveCSS("display", "list-item");
-  const restingBackground = await summary.evaluate(
-    (element) => getComputedStyle(element).backgroundColor,
-  );
+  await expect(summary).toHaveCSS("list-style-type", "disclosure-closed");
+  const restingColor = await summary.evaluate((element) => getComputedStyle(element).color);
+  expect(restingColor).not.toBe(screenLink);
   await summary.hover();
-  await expect(summary).not.toHaveCSS("background-color", restingBackground);
+  await expect(summary).toHaveCSS("color", screenLink);
+  await page.mouse.move(0, 0);
+  await expect(summary).toHaveCSS("color", restingColor);
 
   // A pointer click toggles natively without leaving a keyboard focus ring.
   await summary.click();
   await expect(disclosure).toHaveJSProperty("open", true);
+  await expect(summary).toHaveCSS("list-style-type", "disclosure-open");
   await expect(summary).toBeFocused();
   await expect(summary).toHaveCSS("outline-style", "none");
   await summary.click();
@@ -2734,6 +2748,7 @@ test("authored disclosures look clickable and keep native behavior", async ({ pa
   await expect(summary).toHaveCSS("outline-style", "solid");
   await expect(summary).toHaveCSS("outline-width", "2px");
   await expect(summary).toHaveCSS("outline-offset", "2px");
+  await expect(summary).toHaveCSS("outline-color", screenLink);
   await page.keyboard.press("Enter");
   await expect(disclosure).toHaveJSProperty("open", true);
   await page.keyboard.press("Enter");
@@ -2745,13 +2760,14 @@ test("authored disclosures look clickable and keep native behavior", async ({ pa
   await expect(frontmatterSummary).toHaveCSS("cursor", "pointer");
   await expect(frontmatterSummary).toHaveCSS("outline-style", "solid");
   await expect(frontmatterSummary).toHaveCSS("outline-offset", "-2px");
-  await expect(frontmatterSummary).toHaveCSS("margin-left", "0px");
 
-  // Interaction state never reaches print.
+  // Focus and hover state never reach print.
   await page.keyboard.press("Tab");
   await expect(summary).toBeFocused();
+  await summary.hover();
   await page.emulateMedia({ media: "print" });
   await expect(summary).toHaveCSS("outline-style", "none");
+  await expect(summary).not.toHaveCSS("color", await linkColor());
   await page.emulateMedia({ media: "screen" });
   await expect(summary).toHaveCSS("outline-style", "solid");
 });

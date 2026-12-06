@@ -1319,14 +1319,11 @@ dd {
 .content summary {
   cursor: pointer;
   border-radius: 6px;
-  margin-inline-start: -.35rem;
-  margin-inline-end: -.35rem;
-  padding: .1rem .35rem;
 }
 
-@media (hover: hover) {
+@media screen and (hover: hover) {
   .content summary:hover:not(:has(a:hover)) {
-    background: color-mix(in srgb, currentcolor 8%, transparent);
+    color: var(--link);
   }
 }
 
@@ -1346,8 +1343,6 @@ dd {
   color: var(--muted);
   cursor: pointer;
   user-select: none;
-  border-radius: 0;
-  margin: 0;
   padding: .55rem .75rem;
   font-size: .82rem;
   font-weight: 600;
@@ -2082,8 +2077,7 @@ mark {
     content-visibility: visible !important;
   }
 
-  .content summary {
-    outline: none !important;
-    background: none !important;
+  .content summary:focus-visible {
+    outline: none;
   }
 }
