@@ -337,6 +337,55 @@ func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	newerBuiltinDoc, err := client.Upload(ctx, Input{
+		Reader: strings.NewReader("# Newer builtin\n\nInitial.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setRenderGeneration(newerBuiltinDoc, RendererGeneration+1)
+
+	makeCustomChain := func(seed string) (*Result, *UpdateDocumentResult) {
+		t.Helper()
+		rev1, err := customClient.Upload(ctx, Input{
+			Reader: strings.NewReader("# " + seed + "\n\nFirst.\n"),
+			Name:   "plan.md",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev2, err := customClient.UpdateDocument(ctx, UpdateDocumentInput{
+			Target: rev1.URL,
+			Input: Input{
+				Reader: strings.NewReader("# " + seed + "\n\nSecond.\n"),
+				Name:   "plan.md",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rev1, rev2
+	}
+
+	customChainLatestRev1, customChainLatestRev2 := makeCustomChain("Latest Missing")
+	if err := customClient.st.deleteObject(ctx, customChainLatestRev2.Key); err != nil {
+		t.Fatal(err)
+	}
+
+	customChainPrevRev1, customChainPrevRev2 := makeCustomChain("Prev Missing")
+	if err := customClient.st.deleteObject(ctx, customChainPrevRev1.Key); err != nil {
+		t.Fatal(err)
+	}
+
+	customChainReplicaRev1, customChainReplicaRev2 := makeCustomChain("Prev Replica Missing")
+	if err := customClient.st.deleteObject(ctx, customChainReplicaRev1.Key); err != nil {
+		t.Fatal(err)
+	}
+	if err := customClient.st.deleteObject(ctx, customChainReplicaRev2.ID+"/"+VersionsFilename); err != nil {
+		t.Fatal(err)
+	}
+
 	v3MissingSourceDir := strings.Repeat("v", 26)
 	v3Page := []byte("old")
 	v3Source := []byte("# Plan\n")
@@ -539,6 +588,13 @@ func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
 			olderCustomDoc.URL,
 			damagedOlderCustomDoc.URL,
 			missingPageCustomDoc.URL,
+			newerBuiltinDoc.URL,
+			customChainLatestRev1.URL,
+			customChainLatestRev2.URL,
+			customChainPrevRev1.URL,
+			customChainPrevRev2.URL,
+			customChainReplicaRev1.URL,
+			customChainReplicaRev2.URL,
 		} {
 			_, err := client.CreateDocumentRevision(ctx, newRev(target))
 			assertSentinel(t, "CreateDocumentRevision invalid "+target, err, ErrInvalidTarget, ErrNotFound)

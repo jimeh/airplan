@@ -111,17 +111,8 @@ func (c *Client) createBundleRevision(
 		}
 	}
 	recipe := cloneRenderRecipe(latest.marker.Render)
-	if recipe == nil || !c.upgradeTemplateMatches(recipe) {
-		return nil, &updateRefusalError{
-			kind: updateRefusalInvalidTarget,
-			err:  errors.New("airplan: latest revision's rendering template cannot be reproduced"),
-		}
-	}
-	if !themeRecipeMatches(recipe.Themes, c.cfg.ThemeBundle) {
-		return nil, &updateRefusalError{
-			kind: updateRefusalInvalidTarget,
-			err:  errors.New("airplan: latest revision's themes do not match the configured catalog; run airplan upgrade --force first"),
-		}
+	if err := c.checkRevisionRenderRecipe(recipe); err != nil {
+		return nil, err
 	}
 	// Render once without revision chrome to compare the complete logical input.
 	comparison, err := renderDocumentSpooled(ctx, validatedInput, DocumentRenderOptions{RenderInputOptions: RenderInputOptions{Indexable: recipe.Indexable, IncludeSource: true, NoExternalAssets: recipe.NoExternalAssets, MermaidURL: recipe.MermaidURL, Repository: latest.marker.Repo, Themes: c.cfg.ThemeBundle}, MaxGeneratedPageSize: input.Document.maxGeneratedPageSize}, c.template, c.templateErr)

@@ -610,6 +610,50 @@ func TestAirplanBackendPreservesNotFoundAndInvalidTargetErrors(t *testing.T) {
 	if err := customClient.st.deleteObject(ctx, missingPageCustomDoc.Key); err != nil {
 		t.Fatal(err)
 	}
+	newerBuiltinDoc, err := serverClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Newer builtin\n\nInitial.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	setRenderGeneration(newerBuiltinDoc, RendererGeneration+1)
+	makeCustomChain := func(seed string) (*Result, *UpdateDocumentResult) {
+		t.Helper()
+		rev1, err := customClient.Upload(ctx, Input{
+			Reader: strings.NewReader("# " + seed + "\n\nFirst.\n"),
+			Name:   "plan.md",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		rev2, err := customClient.UpdateDocument(ctx, UpdateDocumentInput{
+			Target: rev1.URL,
+			Input: Input{
+				Reader: strings.NewReader("# " + seed + "\n\nSecond.\n"),
+				Name:   "plan.md",
+			},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rev1, rev2
+	}
+	customChainLatestRev1, customChainLatestRev2 := makeCustomChain("Latest Missing")
+	if err := customClient.st.deleteObject(ctx, customChainLatestRev2.Key); err != nil {
+		t.Fatal(err)
+	}
+	customChainPrevRev1, customChainPrevRev2 := makeCustomChain("Prev Missing")
+	if err := customClient.st.deleteObject(ctx, customChainPrevRev1.Key); err != nil {
+		t.Fatal(err)
+	}
+	customChainReplicaRev1, customChainReplicaRev2 := makeCustomChain("Prev Replica Missing")
+	if err := customClient.st.deleteObject(ctx, customChainReplicaRev1.Key); err != nil {
+		t.Fatal(err)
+	}
+	if err := customClient.st.deleteObject(ctx, customChainReplicaRev2.ID+"/"+VersionsFilename); err != nil {
+		t.Fatal(err)
+	}
 	v3MissingSourceDir := strings.Repeat("v", 26)
 	v3Page := []byte("old")
 	v3Source := []byte("# Plan\n")
@@ -877,6 +921,69 @@ func TestAirplanBackendPreservesNotFoundAndInvalidTargetErrors(t *testing.T) {
 				name:   "missing page custom template",
 				revIn:  newRev(missingPageCustomDoc.URL),
 				legacy: newLegacy(missingPageCustomDoc.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "newer renderer generation builtin",
+				revIn:  newRev(newerBuiltinDoc.URL),
+				legacy: newLegacy(newerBuiltinDoc.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain latest missing page from rev 1",
+				revIn:  newRev(customChainLatestRev1.URL),
+				legacy: newLegacy(customChainLatestRev1.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain latest missing page from rev 2",
+				revIn:  newRev(customChainLatestRev2.URL),
+				legacy: newLegacy(customChainLatestRev2.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain predecessor missing page from rev 1",
+				revIn:  newRev(customChainPrevRev1.URL),
+				legacy: newLegacy(customChainPrevRev1.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain predecessor missing page from rev 2",
+				revIn:  newRev(customChainPrevRev2.URL),
+				legacy: newLegacy(customChainPrevRev2.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain predecessor missing page and rev 2 replica from rev 1",
+				revIn:  newRev(customChainReplicaRev1.URL),
+				legacy: newLegacy(customChainReplicaRev1.URL),
+				want:   ErrInvalidTarget,
+				avoid:  ErrNotFound,
+				status: http.StatusUnprocessableEntity,
+				code:   "invalid_target",
+			},
+			{
+				name:   "custom chain predecessor missing page and rev 2 replica from rev 2",
+				revIn:  newRev(customChainReplicaRev2.URL),
+				legacy: newLegacy(customChainReplicaRev2.URL),
 				want:   ErrInvalidTarget,
 				avoid:  ErrNotFound,
 				status: http.StatusUnprocessableEntity,
