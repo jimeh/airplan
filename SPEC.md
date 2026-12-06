@@ -3541,6 +3541,7 @@ The minimal tool set is:
 | Tool                          | Stdio | HTTP | Effect                                 |
 | ----------------------------- | ----- | ---- | -------------------------------------- |
 | `upload_document`             | yes   | yes  | Upload inline entry, pages, and assets |
+| `upload_collection`           | yes   | yes  | Upload inline UTF-8 or base64 files    |
 | `new_document_revision`       | yes   | yes  | Create a complete document revision    |
 | `update_document`             | yes   | yes  | Compatibility revision name            |
 | `upload_paths`                | yes   | no   | Infer and upload a local file set      |
@@ -3567,18 +3568,32 @@ compatibility tool with the same input schema, output schema, handler, and
 behavior. Its description identifies the canonical name. No removal is
 scheduled.
 
+The `upload_collection` tool accepts ordered `files` (`name`, exactly one non-null
+UTF-8 `content` or strict standard `content_base64` without line breaks, and optional
+`content_type`), optional `title`, `repository_url`, `max_size`,
+`max_total_size`, and `max_files`. Empty `files`, missing, null, or ambiguous
+`content`/`content_base64`, invalid, traversal, reserved, or duplicate
+collection filenames, and invalid base64 fail before the operation runs. Hosted
+calls validate `repository_url` (empty or `none`, or an explicit repository URL;
+`auto` is rejected), clamp `max_size` and `max_total_size` to the default
+collection limits, and redact `bucket` and `warnings` in the returned result.
+
 Upload and revision tools accept `max_files` alongside their size limits. Zero
 selects the default of 1000. Local stdio tools treat a negative value as
 disabling the count check. Hosted tools cap every value, including that
 default, at the server's `--max-files` and cannot disable it; a negative value
-there selects the server's limit.
+there selects the server's limit. Inline `upload_collection` enforces the
+resolved `max_files` limit before decoding payloads.
 
-Inline assets have a 32 MiB decoded aggregate limit. The Streamable HTTP JSON
-body limit remains independently authoritative, so escaped text can reach the
-encoded request ceiling before decoded assets reach their limit. Invalid base64
-fails before the operation service runs. REST or local-file tools are the path
-for larger media. Document tool results contain structured entry, page, and
-asset data; human content leads with the entry URL and summarizes counts.
+Inline document assets and inline `upload_collection` payloads (UTF-8 `content`
+plus decoded `content_base64`) each have a 32 MiB decoded aggregate limit. The
+Streamable HTTP JSON body limit remains independently authoritative, so escaped
+text can reach the encoded request ceiling before decoded payloads reach their
+limit. Invalid base64 fails before the operation service runs. REST or
+local-file tools are the path for larger media. Document tool results contain
+structured entry, page, and asset data; human content leads with the entry URL
+and summarizes counts. Collection tool results contain structured overview and
+ordered member file data; human content leads with the overview URL.
 
 The `upload_document` tool description identifies GFM, highlighted code,
 Mermaid fences, GitHub-style alerts, frontmatter, footnotes, and responsive

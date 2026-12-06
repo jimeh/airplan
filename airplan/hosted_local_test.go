@@ -455,6 +455,9 @@ func TestHostedMCPReportsLocalBucketWithoutStoragePath(t *testing.T) {
 	call("update_document", map[string]any{
 		"url_or_key": uploaded.URL, "content": "# Hosted, updated\n", "name": "hosted.md",
 	}, false)
+	call("upload_collection", map[string]any{
+		"files": []any{map[string]any{"name": "hosted.txt", "content": "hosted"}},
+	}, false)
 	// requireLocal fails for each record of a decoded result whose bucket
 	// is not "local". Decoding into typed results turns an omitted bucket
 	// into "", so every record is checked, not only the first one found.
@@ -573,5 +576,26 @@ func TestHostedMCPReportsLocalBucketWithoutStoragePath(t *testing.T) {
 	}
 	if local.Bucket != fixture.storage {
 		t.Fatalf("stdio bucket = %q, want the storage directory %q", local.Bucket, fixture.storage)
+	}
+
+	collectionResult, err := connect(true).CallTool(ctx, &mcp.CallToolParams{
+		Name: "upload_collection",
+		Arguments: map[string]any{
+			"files": []any{map[string]any{"name": "local.txt", "content": "local"}},
+		},
+	})
+	if err != nil || collectionResult.IsError {
+		t.Fatalf("stdio upload_collection = %+v, %v", collectionResult, err)
+	}
+	collectionStructured, err := json.Marshal(collectionResult.StructuredContent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var localCollection FilesResult
+	if err := json.Unmarshal(collectionStructured, &localCollection); err != nil {
+		t.Fatal(err)
+	}
+	if localCollection.Bucket != fixture.storage {
+		t.Fatalf("stdio collection bucket = %q, want the storage directory %q", localCollection.Bucket, fixture.storage)
 	}
 }

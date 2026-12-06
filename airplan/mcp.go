@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -104,6 +105,100 @@ type mcpRevisionDocumentFilesInput struct {
 }
 
 const maxMCPInlineAssetBytes = int64(32 << 20)
+
+type mcpCollectionFileInput struct {
+	Name          string  `json:"name" jsonschema:"Filename stored in the collection."`
+	Content       *string `json:"content,omitempty" jsonschema:"UTF-8 text file content. Specify exactly one of content or content_base64."`
+	ContentBase64 *string `json:"content_base64,omitempty" jsonschema:"Strict standard base64 file bytes without line breaks. The decoded aggregate limit across all files is 32 MiB."`
+	ContentType   string  `json:"content_type,omitempty"`
+}
+
+func (f *mcpCollectionFileInput) UnmarshalJSON(data []byte) error {
+	type alias mcpCollectionFileInput
+	var raw struct {
+		Name          string          `json:"name"`
+		Content       json.RawMessage `json:"content"`
+		ContentBase64 json.RawMessage `json:"content_base64"`
+	}
+	if err := json.Unmarshal(data, &raw); err != nil {
+		return err
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.Content), []byte("null")) {
+		return fmt.Errorf("airplan: collection file %q content cannot be null", raw.Name)
+	}
+	if bytes.Equal(bytes.TrimSpace(raw.ContentBase64), []byte("null")) {
+		return fmt.Errorf("airplan: collection file %q content_base64 cannot be null", raw.Name)
+	}
+	var decoded alias
+	if err := json.Unmarshal(data, &decoded); err != nil {
+		return err
+	}
+	*f = mcpCollectionFileInput(decoded)
+	return nil
+}
+
+func mcpUploadCollectionInputSchema() json.RawMessage {
+	return json.RawMessage(`{
+		"type": "object",
+		"additionalProperties": false,
+		"required": ["files"],
+		"properties": {
+			"files": {
+				"type": "array",
+				"description": "Files to upload together as one Airplan collection.",
+				"items": {
+					"type": "object",
+					"additionalProperties": false,
+					"required": ["name"],
+					"properties": {
+						"name": {
+							"type": "string",
+							"description": "Filename stored in the collection."
+						},
+						"content": {
+							"type": "string",
+							"description": "UTF-8 text file content. Specify exactly one of content or content_base64."
+						},
+						"content_base64": {
+							"type": "string",
+							"description": "Strict standard base64 file bytes without line breaks. The decoded aggregate limit across all files is 32 MiB."
+						},
+						"content_type": {
+							"type": "string"
+						}
+					},
+					"oneOf": [
+						{
+							"required": ["content"],
+							"not": {"required": ["content_base64"]}
+						},
+						{
+							"required": ["content_base64"],
+							"not": {"required": ["content"]}
+						}
+					]
+				}
+			},
+			"title": {"type": "string"},
+			"repository_url": {"type": "string"},
+			"max_size": {"type": "integer"},
+			"max_total_size": {"type": "integer"},
+			"max_files": {
+				"type": "integer",
+				"description": "Maximum collection file count; 0 uses the default of 1000."
+			}
+		}
+	}`)
+}
+
+type mcpUploadCollectionInput struct {
+	Files         []mcpCollectionFileInput `json:"files" jsonschema:"Files to upload together as one Airplan collection."`
+	Title         string                   `json:"title,omitempty"`
+	RepositoryURL string                   `json:"repository_url,omitempty"`
+	MaxSize       int64                    `json:"max_size,omitempty"`
+	MaxTotalSize  int64                    `json:"max_total_size,omitempty"`
+	MaxFiles      int                      `json:"max_files,omitempty" jsonschema:"Maximum collection file count; 0 uses the default of 1000."`
+}
 
 type mcpUploadFilesInput struct {
 	Paths        []string `json:"paths" jsonschema:"Local file paths to upload as one collection."`
@@ -243,7 +338,7 @@ type MCPServerOptions struct {
 }
 
 // NewMCPServer builds the shared MCP tool server. LocalFiles controls whether
-// upload_files is registered; hosted HTTP MCP never accepts server-local paths.
+// local-path upload tools are registered; hosted HTTP MCP never accepts server-local paths.
 func NewMCPServer(
 	client *Client, version string, localFiles bool,
 ) *mcp.Server {
@@ -349,6 +444,38 @@ func NewMCPServerWithOptions(
 		Name:        "update_document",
 		Description: "Compatibility name for new_document_revision. Creates the same complete linked document revision.",
 	}, revisionHandler)
+
+	mcp.AddTool(server, &mcp.Tool{
+		Name: "upload_collection",
+		Description: "Upload inline UTF-8 or base64-encoded files as one " +
+			"Airplan collection and return its overview and direct member URLs.",
+		InputSchema: mcpUploadCollectionInputSchema(),
+	}, func(ctx context.Context, _ *mcp.CallToolRequest,
+		input mcpUploadCollectionInput,
+	) (*mcp.CallToolResult, FilesResult, error) {
+		ctx, cancel := mcpOperationContext(ctx, client)
+		defer cancel()
+		filesInput, err := mcpInlineCollection(input, !localFiles, options.MaxFiles)
+		if err != nil {
+			return nil, FilesResult{}, err
+		}
+		result, err := client.UploadFiles(ctx, filesInput)
+		if err != nil {
+			return nil, FilesResult{}, mcpOperationError(
+				ctx, err, !localFiles, options.Logger,
+			)
+		}
+		if result == nil {
+			return nil, FilesResult{}, errors.New(
+				"airplan: collection upload returned no result",
+			)
+		}
+		if !localFiles {
+			result.Warnings = serverSafeWarnings(result.Warnings)
+			result.Bucket = serverSafeBucket(client.cfg, result.Bucket)
+		}
+		return uploadToolContent(&result.Result), *result, nil
+	})
 
 	if localFiles {
 		mcp.AddTool(server, &mcp.Tool{
@@ -912,6 +1039,160 @@ func mcpRevisionInlineDocument(input mcpUpdateDocumentInput, hosted bool) (Docum
 	return document, err
 }
 
+func mcpInlineCollection(
+	input mcpUploadCollectionInput, hosted bool, maxFilesCeiling int,
+) (FilesInput, error) {
+	if len(input.Files) == 0 {
+		return FilesInput{}, errors.New("airplan: collection requires at least one file")
+	}
+	maxFiles := mcpFileLimit(input.MaxFiles, hosted, maxFilesCeiling)
+	if effectiveMax := maxFilesLimit(maxFiles); effectiveMax > 0 && len(input.Files) > effectiveMax {
+		return FilesInput{}, fmt.Errorf(
+			"airplan: collection has %d files; maximum is %d",
+			len(input.Files), effectiveMax,
+		)
+	}
+	repository := input.RepositoryURL
+	if hosted {
+		var err error
+		repository, err = hostedRepositoryURL(repository)
+		if err != nil {
+			return FilesInput{}, errors.New(
+				"airplan: repository_url must be none or an explicit repository URL",
+			)
+		}
+	}
+	if err := validateMCPCollectionFiles(input.Files); err != nil {
+		return FilesInput{}, err
+	}
+	files := make([]FileInput, 0, len(input.Files))
+	var actualTotal int64
+	for _, file := range input.Files {
+		decoded, err := decodeMCPCollectionFile(file)
+		if err != nil {
+			return FilesInput{}, err
+		}
+		if decoded.Size > maxMCPInlineAssetBytes-actualTotal {
+			return FilesInput{}, fmt.Errorf(
+				"airplan: inline collection files exceed the decoded aggregate limit of %s",
+				formatSize(maxMCPInlineAssetBytes),
+			)
+		}
+		actualTotal += decoded.Size
+		files = append(files, decoded)
+	}
+	return FilesInput{
+		Files:         files,
+		Title:         input.Title,
+		MaxSize:       mcpHostedLimit(input.MaxSize, hosted, DefaultMaxCollectionFileSize),
+		MaxTotalSize:  mcpHostedLimit(input.MaxTotalSize, hosted, DefaultMaxCollectionTotalSize),
+		MaxFiles:      maxFiles,
+		RepositoryURL: repository,
+	}, nil
+}
+
+func validateMCPCollectionFiles(files []mcpCollectionFileInput) error {
+	seen := make(map[string]bool, len(files))
+	var inlineTotal int64
+	for _, file := range files {
+		if strings.TrimSpace(file.Name) == "" ||
+			filepath.Base(file.Name) != file.Name {
+			return fmt.Errorf("airplan: invalid collection filename %q", file.Name)
+		}
+		if err := validateCollectionName(file.Name); err != nil {
+			return err
+		}
+		if seen[file.Name] {
+			return fmt.Errorf("airplan: duplicate collection filename %q", file.Name)
+		}
+		seen[file.Name] = true
+		hasContent := file.Content != nil
+		hasBase64 := file.ContentBase64 != nil
+		if hasContent == hasBase64 {
+			if hasContent {
+				return fmt.Errorf(
+					"airplan: collection file %q must specify content or content_base64, not both",
+					file.Name,
+				)
+			}
+			return fmt.Errorf(
+				"airplan: collection file %q must specify content or content_base64",
+				file.Name,
+			)
+		}
+		var estimatedBytes int64
+		if hasContent {
+			estimatedBytes = int64(len(*file.Content))
+		} else {
+			var valid bool
+			estimatedBytes, valid = mcpBase64DecodedLen(*file.ContentBase64)
+			if !valid {
+				return fmt.Errorf(
+					"airplan: collection file %q content_base64 is invalid",
+					file.Name,
+				)
+			}
+		}
+		if estimatedBytes > maxMCPInlineAssetBytes-inlineTotal {
+			return fmt.Errorf(
+				"airplan: inline collection files exceed the decoded aggregate limit of %s",
+				formatSize(maxMCPInlineAssetBytes),
+			)
+		}
+		inlineTotal += estimatedBytes
+	}
+	return nil
+}
+
+func mcpBase64DecodedLen(encoded string) (int64, bool) {
+	if strings.ContainsAny(encoded, "\r\n") || len(encoded)%4 != 0 {
+		return 0, false
+	}
+	decodedLen := int64(base64.StdEncoding.DecodedLen(len(encoded)))
+	if strings.HasSuffix(encoded, "==") {
+		decodedLen -= 2
+	} else if strings.HasSuffix(encoded, "=") {
+		decodedLen--
+	}
+	if decodedLen < 0 {
+		return 0, false
+	}
+	return decodedLen, true
+}
+
+func decodeMCPCollectionFile(file mcpCollectionFileInput) (FileInput, error) {
+	var (
+		reader io.ReadSeeker
+		size   int64
+	)
+	if file.Content != nil {
+		size = int64(len(*file.Content))
+		reader = strings.NewReader(*file.Content)
+	} else {
+		if strings.ContainsAny(*file.ContentBase64, "\r\n") {
+			return FileInput{}, fmt.Errorf(
+				"airplan: collection file %q content_base64 is invalid: line breaks are not allowed",
+				file.Name,
+			)
+		}
+		decoded, err := base64.StdEncoding.Strict().DecodeString(*file.ContentBase64)
+		if err != nil {
+			return FileInput{}, fmt.Errorf(
+				"airplan: collection file %q content_base64 is invalid: %w",
+				file.Name, err,
+			)
+		}
+		size = int64(len(decoded))
+		reader = bytes.NewReader(decoded)
+	}
+	return FileInput{
+		Name:        file.Name,
+		Reader:      reader,
+		Size:        size,
+		ContentType: file.ContentType,
+	}, nil
+}
+
 type mcpOpenedDocument struct {
 	input   DocumentInput
 	readers []io.Closer
@@ -1147,7 +1428,7 @@ func safeMCPToolName(request mcp.Request) string {
 		return "unknown"
 	}
 	switch call.Params.Name {
-	case "upload_document", "new_document_revision", "update_document",
+	case "upload_document", "upload_collection", "new_document_revision", "update_document",
 		"upload_paths", "upload_document_files", "new_document_revision_files", "upload_files",
 		"list_uploads", "inspect_upload",
 		"delete_upload", "protect_upload", "unprotect_upload",
