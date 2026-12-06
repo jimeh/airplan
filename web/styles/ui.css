@@ -876,11 +876,23 @@ body {
   background: var(--alert-info-bg);
 }
 
+.dropzone.is-disabled,
+.dropzone.is-disabled:hover {
+  border-color: var(--border);
+  background: var(--surface-subtle);
+  opacity: 0.6;
+  pointer-events: none;
+}
+
 .dropzone-input {
   position: absolute;
   inset: 0;
   opacity: 0;
   cursor: pointer;
+}
+
+.dropzone-input:disabled {
+  cursor: not-allowed;
 }
 
 .dropzone-copy {

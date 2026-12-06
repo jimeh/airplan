@@ -1,6 +1,7 @@
 export type UploadKind = "document" | "collection";
 export type DocumentFormat = "md" | "html" | "txt";
 export type ManifestRecordType = "upload" | "upgrade" | "link" | "delete" | "protect" | "unprotect";
+export type AuthMode = "booting" | "signed-out" | "ambient" | "token";
 
 export interface Problem {
   type: string;
@@ -1100,43 +1101,65 @@ export class AirplanAPIClient {
     metadata: DocumentMetadata,
     fileOrContent: DocumentUploadSource,
   ): Promise<UploadResult> {
-    const form = new FormData();
-    // Append metadata as a plain string part so browsers omit a filename;
-    // the Go server rejects metadata parts that carry a filename.
-    form.append("metadata", JSON.stringify(metadata));
+    const parts: MultipartPart[] = [
+      {
+        name: "metadata",
+        contentType: "application/json",
+        body: JSON.stringify(metadata),
+      },
+    ];
     if (typeof Blob !== "undefined" && fileOrContent instanceof Blob) {
-      const filename =
-        fileOrContent instanceof File
-          ? sanitizeDownloadFilename(fileOrContent.name, metadata.name || "document.md")
-          : sanitizeDownloadFilename(metadata.name, "document.md");
-      form.append("document", fileOrContent, filename);
+      const rawName =
+        fileOrContent instanceof File ? fileOrContent.name || metadata.name : metadata.name;
+      const filename = sanitizeDownloadFilename(rawName, "document.md");
+      parts.push({
+        name: "document",
+        filename,
+        contentType: fileOrContent.type || "application/octet-stream",
+        body: fileOrContent,
+      });
     } else {
       const docSource = fileOrContent as {
         filename: string;
         content: string;
         contentType?: string;
       };
-      const filename = sanitizeDownloadFilename(docSource.filename, "document.md");
-      const blob = new Blob([docSource.content], {
-        type: docSource.contentType ?? "text/plain; charset=utf-8",
+      parts.push({
+        name: "document",
+        filename: sanitizeDownloadFilename(docSource.filename, "document.md"),
+        contentType: docSource.contentType ?? "text/plain; charset=utf-8",
+        body: docSource.content,
       });
-      form.append("document", blob, filename);
     }
+    const multipart = buildMultipartBody(parts);
     return this.requestJSON<UploadResult>("/api/v1/uploads/documents", {
       method: "POST",
-      body: form,
+      headers: { "Content-Type": multipart.contentType },
+      body: multipart.body,
     });
   }
 
   uploadCollection(metadata: CollectionMetadata, files: readonly File[]): Promise<UploadResult> {
-    const form = new FormData();
-    form.append("metadata", JSON.stringify(metadata));
+    const parts: MultipartPart[] = [
+      {
+        name: "metadata",
+        contentType: "application/json",
+        body: JSON.stringify(metadata),
+      },
+    ];
     for (const file of files) {
-      form.append("files", file, sanitizeDownloadFilename(file.name, "file"));
+      parts.push({
+        name: "files",
+        filename: sanitizeDownloadFilename(file.name, "file"),
+        contentType: file.type || "application/octet-stream",
+        body: file,
+      });
     }
+    const multipart = buildMultipartBody(parts);
     return this.requestJSON<UploadResult>("/api/v1/uploads/collections", {
       method: "POST",
-      body: form,
+      headers: { "Content-Type": multipart.contentType },
+      body: multipart.body,
     });
   }
 
@@ -1151,4 +1174,696 @@ export class AirplanAPIClient {
   executePurge(req: PurgeRequest): Promise<PurgeResult> {
     return this.postJSON<PurgeResult>("/api/v1/purge", req);
   }
+}
+
+export type MultipartPart =
+  | {
+      name: string;
+      filename?: undefined;
+      contentType: string;
+      body: string | Uint8Array | Blob;
+    }
+  | {
+      name: string;
+      filename: string;
+      contentType?: string;
+      body: string | Uint8Array | Blob;
+    };
+
+export interface BuiltMultipartBody {
+  body: Blob;
+  contentType: string;
+  boundary: string;
+}
+
+function createMultipartBoundary(): string {
+  const bytes = new Uint8Array(16);
+  if (typeof globalThis.crypto?.getRandomValues === "function") {
+    globalThis.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  let hex = "";
+  for (const byte of bytes) {
+    hex += byte.toString(16).padStart(2, "0");
+  }
+  return `----airplan-${hex}`;
+}
+
+function sanitizeHeaderValue(value: string, fallback: string): string {
+  let out = "";
+  for (let i = 0; i < value.length; i += 1) {
+    const code = value.charCodeAt(i);
+    if (code >= 0x20 && code !== 0x7f) {
+      out += value[i];
+    }
+  }
+  const trimmed = out.trim();
+  return trimmed.length > 0 ? trimmed : fallback;
+}
+
+function escapeQuotedHeaderParam(value: string): string {
+  return sanitizeHeaderValue(value, "").replaceAll("\\", "\\\\").replaceAll('"', '\\"');
+}
+
+export function buildMultipartBody(parts: readonly MultipartPart[]): BuiltMultipartBody {
+  const boundary = createMultipartBoundary();
+  const chunks: BlobPart[] = [];
+
+  for (const part of parts) {
+    const safeName = escapeQuotedHeaderParam(part.name) || "part";
+    let disposition = `Content-Disposition: form-data; name="${safeName}"`;
+    if (part.filename !== undefined) {
+      const safeFile = escapeQuotedHeaderParam(sanitizeDownloadFilename(part.filename, "file"));
+      disposition += `; filename="${safeFile}"`;
+    }
+    const inferredType =
+      part.contentType ??
+      (typeof Blob !== "undefined" && part.body instanceof Blob && part.body.type
+        ? part.body.type
+        : "application/octet-stream");
+    const safeType = sanitizeHeaderValue(inferredType, "application/octet-stream");
+
+    chunks.push(`--${boundary}\r\n${disposition}\r\nContent-Type: ${safeType}\r\n\r\n`);
+    if (part.body instanceof Uint8Array) {
+      chunks.push(new Uint8Array(part.body));
+    } else {
+      chunks.push(part.body);
+    }
+    chunks.push("\r\n");
+  }
+  chunks.push(`--${boundary}--\r\n`);
+
+  const contentType = `multipart/form-data; boundary=${boundary}`;
+  return {
+    body: new Blob(chunks, { type: contentType }),
+    contentType,
+    boundary,
+  };
+}
+
+export interface SessionInspectionGuard {
+  sessionGeneration: number;
+  inspectionGeneration: number;
+}
+
+export function createSessionInspectionGuard(): SessionInspectionGuard {
+  return { sessionGeneration: 0, inspectionGeneration: 0 };
+}
+
+export function bumpSessionGeneration(guard: SessionInspectionGuard): number {
+  guard.sessionGeneration += 1;
+  guard.inspectionGeneration += 1;
+  return guard.sessionGeneration;
+}
+
+export function bumpInspectionGeneration(guard: SessionInspectionGuard): {
+  session: number;
+  inspection: number;
+} {
+  guard.inspectionGeneration += 1;
+  return {
+    session: guard.sessionGeneration,
+    inspection: guard.inspectionGeneration,
+  };
+}
+
+export function isSessionActive(
+  guard: SessionInspectionGuard,
+  capturedSession: number,
+  authMode: AuthMode,
+): boolean {
+  return authMode !== "signed-out" && guard.sessionGeneration === capturedSession;
+}
+
+export function isInspectionCurrent(
+  guard: SessionInspectionGuard,
+  capturedSession: number,
+  capturedInspection: number,
+  authMode: AuthMode,
+): boolean {
+  return (
+    isSessionActive(guard, capturedSession, authMode) &&
+    guard.inspectionGeneration === capturedInspection
+  );
+}
+
+export interface InspectionViewState {
+  targetItem: UploadListItem | null;
+  loading: boolean;
+  error: string;
+  data: UploadInspection | null;
+  notice: string;
+  protectBusy: boolean;
+  downloadingKey: string | null;
+}
+
+export function createInspectionViewState(): InspectionViewState {
+  return {
+    targetItem: null,
+    loading: false,
+    error: "",
+    data: null,
+    notice: "",
+    protectBusy: false,
+    downloadingKey: null,
+  };
+}
+
+export function beginInspectionOpen(
+  state: InspectionViewState,
+  guard: SessionInspectionGuard,
+  item: UploadListItem,
+): { session: number; inspection: number } {
+  const token = bumpInspectionGeneration(guard);
+  state.targetItem = item;
+  state.loading = true;
+  state.error = "";
+  state.data = null;
+  state.notice = "";
+  state.protectBusy = false;
+  state.downloadingKey = null;
+  return token;
+}
+
+export function clearInspectionViewState(
+  state: InspectionViewState,
+  guard: SessionInspectionGuard,
+): void {
+  bumpInspectionGeneration(guard);
+  state.targetItem = null;
+  state.loading = false;
+  state.error = "";
+  state.data = null;
+  state.notice = "";
+  state.protectBusy = false;
+  state.downloadingKey = null;
+}
+
+export function applyInspectionOpenSuccess(
+  state: InspectionViewState,
+  guard: SessionInspectionGuard,
+  capturedSession: number,
+  capturedInspection: number,
+  authMode: AuthMode,
+  data: UploadInspection,
+): boolean {
+  if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+    return false;
+  }
+  state.data = data;
+  return true;
+}
+
+export function applyInspectionOpenError(
+  state: InspectionViewState,
+  guard: SessionInspectionGuard,
+  capturedSession: number,
+  capturedInspection: number,
+  authMode: AuthMode,
+  errorMessage: string,
+): boolean {
+  if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+    return false;
+  }
+  state.error = errorMessage;
+  return true;
+}
+
+export function finishInspectionOpen(
+  state: InspectionViewState,
+  guard: SessionInspectionGuard,
+  capturedSession: number,
+  capturedInspection: number,
+  authMode: AuthMode,
+): boolean {
+  if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+    return false;
+  }
+  state.loading = false;
+  return true;
+}
+
+export function applyProtectionUpdateSuccess(
+  state: InspectionViewState,
+  guard: SessionInspectionGuard,
+  capturedSession: number,
+  capturedInspection: number,
+  authMode: AuthMode,
+  notice: string,
+  refreshed: UploadInspection,
+): boolean {
+  if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+    return false;
+  }
+  state.notice = notice;
+  state.data = refreshed;
+  return true;
+}
+
+export function applyProtectionUpdateError(
+  state: InspectionViewState,
+  guard: SessionInspectionGuard,
+  capturedSession: number,
+  capturedInspection: number,
+  authMode: AuthMode,
+  errorMessage: string,
+): boolean {
+  if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+    return false;
+  }
+  state.error = errorMessage;
+  return true;
+}
+
+export function finishProtectionUpdate(
+  state: InspectionViewState,
+  guard: SessionInspectionGuard,
+  capturedSession: number,
+  capturedInspection: number,
+  authMode: AuthMode,
+): boolean {
+  if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+    return false;
+  }
+  state.protectBusy = false;
+  return true;
+}
+
+export function applyDownloadError(
+  state: InspectionViewState,
+  guard: SessionInspectionGuard,
+  capturedSession: number,
+  capturedInspection: number,
+  authMode: AuthMode,
+  errorMessage: string,
+): boolean {
+  if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+    return false;
+  }
+  state.error = errorMessage;
+  return true;
+}
+
+export function finishDownload(
+  state: InspectionViewState,
+  guard: SessionInspectionGuard,
+  capturedSession: number,
+  capturedInspection: number,
+  authMode: AuthMode,
+): boolean {
+  if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+    return false;
+  }
+  state.downloadingKey = null;
+  return true;
+}
+
+export interface SourceUploadsState {
+  items: UploadListItem[];
+  warnings: string[];
+  loaded: boolean;
+  loading: boolean;
+  error: string;
+  requestGen: number;
+}
+
+export interface UploadsCacheState {
+  manifest: SourceUploadsState;
+  storage: SourceUploadsState;
+  notice: string;
+}
+
+function createSourceUploadsState(): SourceUploadsState {
+  return {
+    items: [],
+    warnings: [],
+    loaded: false,
+    loading: false,
+    error: "",
+    requestGen: 0,
+  };
+}
+
+export function createUploadsCacheState(): UploadsCacheState {
+  return {
+    manifest: createSourceUploadsState(),
+    storage: createSourceUploadsState(),
+    notice: "",
+  };
+}
+
+export function invalidateUploadsCacheState(
+  cache: UploadsCacheState,
+  sources: readonly UploadSourceView[] = ["manifest", "storage"],
+): void {
+  for (const source of sources) {
+    const entry = cache[source];
+    entry.loaded = false;
+    entry.loading = false;
+    entry.requestGen += 1;
+  }
+}
+
+export function resetUploadsCacheState(cache: UploadsCacheState): void {
+  for (const source of ["manifest", "storage"] as const) {
+    const entry = cache[source];
+    entry.items = [];
+    entry.warnings = [];
+    entry.loaded = false;
+    entry.loading = false;
+    entry.error = "";
+    entry.requestGen += 1;
+  }
+  cache.notice = "";
+}
+
+export function beginUploadsLoad(
+  cache: UploadsCacheState,
+  source: UploadSourceView,
+): { requestGen: number } {
+  const entry = cache[source];
+  entry.requestGen += 1;
+  entry.loading = true;
+  entry.error = "";
+  return { requestGen: entry.requestGen };
+}
+
+export function applyUploadsLoadSuccess(
+  cache: UploadsCacheState,
+  guard: SessionInspectionGuard,
+  source: UploadSourceView,
+  capturedGen: number,
+  capturedSession: number,
+  authMode: AuthMode,
+  items: UploadListItem[],
+  warnings: string[],
+): boolean {
+  const entry = cache[source];
+  if (!isSessionActive(guard, capturedSession, authMode) || entry.requestGen !== capturedGen) {
+    return false;
+  }
+  entry.items = items;
+  entry.warnings = warnings;
+  entry.loaded = true;
+  return true;
+}
+
+export function applyUploadsLoadError(
+  cache: UploadsCacheState,
+  guard: SessionInspectionGuard,
+  source: UploadSourceView,
+  capturedGen: number,
+  capturedSession: number,
+  authMode: AuthMode,
+  errorMessage: string,
+): boolean {
+  const entry = cache[source];
+  if (!isSessionActive(guard, capturedSession, authMode) || entry.requestGen !== capturedGen) {
+    return false;
+  }
+  entry.error = errorMessage;
+  return true;
+}
+
+export function finishUploadsLoad(
+  cache: UploadsCacheState,
+  guard: SessionInspectionGuard,
+  source: UploadSourceView,
+  capturedGen: number,
+  capturedSession: number,
+  authMode: AuthMode,
+): boolean {
+  const entry = cache[source];
+  if (!isSessionActive(guard, capturedSession, authMode) || entry.requestGen !== capturedGen) {
+    return false;
+  }
+  entry.loading = false;
+  return true;
+}
+
+export interface ReviewedPurgeSnapshot {
+  preview: PurgePreview;
+  includeVersioned: boolean;
+  selectedIDs: Set<string>;
+}
+
+export interface PurgeExecutionSnapshot {
+  uploadIDs: string[];
+  includeVersioned: boolean;
+}
+
+export interface PurgeFlowState {
+  source: "manifest" | "storage";
+  createdBefore: string;
+  slug: string;
+  all: boolean;
+  includeVersioned: boolean;
+  previewBusy: boolean;
+  executeBusy: boolean;
+  error: string;
+  generation: number;
+  reviewed: ReviewedPurgeSnapshot | null;
+  pendingConfirm: PurgeExecutionSnapshot | null;
+  result: PurgeResult | null;
+}
+
+export function createPurgeFlowState(): PurgeFlowState {
+  return {
+    source: "manifest",
+    createdBefore: "",
+    slug: "",
+    all: false,
+    includeVersioned: false,
+    previewBusy: false,
+    executeBusy: false,
+    error: "",
+    generation: 0,
+    reviewed: null,
+    pendingConfirm: null,
+    result: null,
+  };
+}
+
+export function resetPurgeFlowState(state: PurgeFlowState): void {
+  state.generation += 1;
+  state.previewBusy = false;
+  state.executeBusy = false;
+  state.error = "";
+  state.reviewed = null;
+  state.pendingConfirm = null;
+  state.result = null;
+}
+
+export function invalidatePurgeConfirmation(state: PurgeFlowState): boolean {
+  if (state.pendingConfirm === null) {
+    return false;
+  }
+  state.pendingConfirm = null;
+  return true;
+}
+
+export function beginPurgePreview(state: PurgeFlowState): number {
+  state.generation += 1;
+  state.reviewed = null;
+  state.pendingConfirm = null;
+  state.result = null;
+  state.error = "";
+  return state.generation;
+}
+
+export function applyPurgePreviewSuccess(
+  state: PurgeFlowState,
+  guard: SessionInspectionGuard,
+  capturedGen: number,
+  capturedSession: number,
+  authMode: AuthMode,
+  preview: PurgePreview,
+  reqIncludeVersioned: boolean,
+): boolean {
+  if (!isSessionActive(guard, capturedSession, authMode) || state.generation !== capturedGen) {
+    return false;
+  }
+  state.reviewed = {
+    preview,
+    includeVersioned: reqIncludeVersioned,
+    selectedIDs: new Set(preview.candidates.map((c) => c.upload_id)),
+  };
+  state.pendingConfirm = null;
+  return true;
+}
+
+export function applyPurgePreviewError(
+  state: PurgeFlowState,
+  guard: SessionInspectionGuard,
+  capturedGen: number,
+  capturedSession: number,
+  authMode: AuthMode,
+  errorMessage: string,
+): boolean {
+  if (!isSessionActive(guard, capturedSession, authMode) || state.generation !== capturedGen) {
+    return false;
+  }
+  state.error = errorMessage;
+  return true;
+}
+
+export function finishPurgePreview(
+  state: PurgeFlowState,
+  guard: SessionInspectionGuard,
+  capturedGen: number,
+  capturedSession: number,
+  authMode: AuthMode,
+): boolean {
+  if (!isSessionActive(guard, capturedSession, authMode) || state.generation !== capturedGen) {
+    return false;
+  }
+  state.previewBusy = false;
+  return true;
+}
+
+export function togglePurgeCandidate(
+  state: PurgeFlowState,
+  uploadID: string,
+  checked: boolean,
+): void {
+  if (!state.reviewed || state.previewBusy || state.executeBusy) {
+    return;
+  }
+  if (checked) {
+    state.reviewed.selectedIDs.add(uploadID);
+  } else {
+    state.reviewed.selectedIDs.delete(uploadID);
+  }
+  state.pendingConfirm = null;
+}
+
+export function selectAllPurgeCandidates(state: PurgeFlowState): void {
+  if (!state.reviewed || state.previewBusy || state.executeBusy) {
+    return;
+  }
+  state.reviewed.selectedIDs = new Set(state.reviewed.preview.candidates.map((c) => c.upload_id));
+  state.pendingConfirm = null;
+}
+
+export function clearPurgeCandidates(state: PurgeFlowState): void {
+  if (!state.reviewed || state.previewBusy || state.executeBusy) {
+    return;
+  }
+  state.reviewed.selectedIDs = new Set<string>();
+  state.pendingConfirm = null;
+}
+
+export function stagePurgeConfirmation(state: PurgeFlowState): boolean {
+  if (
+    !state.reviewed ||
+    state.previewBusy ||
+    state.executeBusy ||
+    state.reviewed.selectedIDs.size === 0
+  ) {
+    return false;
+  }
+  state.pendingConfirm = {
+    uploadIDs: Array.from(state.reviewed.selectedIDs),
+    includeVersioned: state.reviewed.includeVersioned,
+  };
+  return true;
+}
+
+export function beginPurgeExecute(
+  state: PurgeFlowState,
+): { generation: number; plan: PurgeExecutionSnapshot } | null {
+  const plan = state.pendingConfirm;
+  if (!plan || plan.uploadIDs.length === 0 || state.previewBusy || state.executeBusy) {
+    return null;
+  }
+  state.generation += 1;
+  state.executeBusy = true;
+  state.error = "";
+  return {
+    generation: state.generation,
+    plan: {
+      uploadIDs: [...plan.uploadIDs],
+      includeVersioned: plan.includeVersioned,
+    },
+  };
+}
+
+export function applyPurgeExecuteSuccess(
+  state: PurgeFlowState,
+  guard: SessionInspectionGuard,
+  capturedGen: number,
+  capturedSession: number,
+  authMode: AuthMode,
+  res: PurgeResult,
+): boolean {
+  if (!isSessionActive(guard, capturedSession, authMode) || state.generation !== capturedGen) {
+    return false;
+  }
+  state.reviewed = null;
+  state.pendingConfirm = null;
+  state.result = res;
+  return true;
+}
+
+export function applyPurgeExecuteError(
+  state: PurgeFlowState,
+  guard: SessionInspectionGuard,
+  capturedGen: number,
+  capturedSession: number,
+  authMode: AuthMode,
+  errorMessage: string,
+): boolean {
+  if (!isSessionActive(guard, capturedSession, authMode) || state.generation !== capturedGen) {
+    return false;
+  }
+  state.error = errorMessage;
+  return true;
+}
+
+export function finishPurgeExecute(
+  state: PurgeFlowState,
+  guard: SessionInspectionGuard,
+  capturedGen: number,
+  capturedSession: number,
+  authMode: AuthMode,
+): boolean {
+  if (!isSessionActive(guard, capturedSession, authMode) || state.generation !== capturedGen) {
+    return false;
+  }
+  state.executeBusy = false;
+  return true;
+}
+
+export interface DocumentDraftSnapshot {
+  inputMode: "write" | "file";
+  content: string;
+  file: File | null;
+}
+
+export function shouldClearDocumentDraft(
+  snapshot: DocumentDraftSnapshot,
+  current: DocumentDraftSnapshot,
+): boolean {
+  if (snapshot.inputMode === "write") {
+    return current.inputMode === "write" && current.content === snapshot.content;
+  }
+  return current.inputMode === "file" && current.file === snapshot.file;
+}
+
+export function shouldClearCollectionDraft(
+  submittedFiles: readonly File[],
+  currentFiles: readonly File[],
+): boolean {
+  if (submittedFiles.length !== currentFiles.length) {
+    return false;
+  }
+  for (let i = 0; i < submittedFiles.length; i += 1) {
+    if (submittedFiles[i] !== currentFiles[i]) {
+      return false;
+    }
+  }
+  return true;
 }

@@ -589,33 +589,59 @@
       return this.postJSON("/api/v1/uploads/delete", payload);
     }
     uploadDocument(metadata, fileOrContent) {
-      const form = new FormData;
-      form.append("metadata", JSON.stringify(metadata));
+      const parts = [
+        {
+          name: "metadata",
+          contentType: "application/json",
+          body: JSON.stringify(metadata)
+        }
+      ];
       if (typeof Blob !== "undefined" && fileOrContent instanceof Blob) {
-        const filename = fileOrContent instanceof File ? sanitizeDownloadFilename(fileOrContent.name, metadata.name || "document.md") : sanitizeDownloadFilename(metadata.name, "document.md");
-        form.append("document", fileOrContent, filename);
+        const rawName = fileOrContent instanceof File ? fileOrContent.name || metadata.name : metadata.name;
+        const filename = sanitizeDownloadFilename(rawName, "document.md");
+        parts.push({
+          name: "document",
+          filename,
+          contentType: fileOrContent.type || "application/octet-stream",
+          body: fileOrContent
+        });
       } else {
         const docSource = fileOrContent;
-        const filename = sanitizeDownloadFilename(docSource.filename, "document.md");
-        const blob = new Blob([docSource.content], {
-          type: docSource.contentType ?? "text/plain; charset=utf-8"
+        parts.push({
+          name: "document",
+          filename: sanitizeDownloadFilename(docSource.filename, "document.md"),
+          contentType: docSource.contentType ?? "text/plain; charset=utf-8",
+          body: docSource.content
         });
-        form.append("document", blob, filename);
       }
+      const multipart = buildMultipartBody(parts);
       return this.requestJSON("/api/v1/uploads/documents", {
         method: "POST",
-        body: form
+        headers: { "Content-Type": multipart.contentType },
+        body: multipart.body
       });
     }
     uploadCollection(metadata, files) {
-      const form = new FormData;
-      form.append("metadata", JSON.stringify(metadata));
+      const parts = [
+        {
+          name: "metadata",
+          contentType: "application/json",
+          body: JSON.stringify(metadata)
+        }
+      ];
       for (const file of files) {
-        form.append("files", file, sanitizeDownloadFilename(file.name, "file"));
+        parts.push({
+          name: "files",
+          filename: sanitizeDownloadFilename(file.name, "file"),
+          contentType: file.type || "application/octet-stream",
+          body: file
+        });
       }
+      const multipart = buildMultipartBody(parts);
       return this.requestJSON("/api/v1/uploads/collections", {
         method: "POST",
-        body: form
+        headers: { "Content-Type": multipart.contentType },
+        body: multipart.body
       });
     }
     sync(req) {
@@ -627,6 +653,406 @@
     executePurge(req) {
       return this.postJSON("/api/v1/purge", req);
     }
+  }
+  function createMultipartBoundary() {
+    const bytes = new Uint8Array(16);
+    if (typeof globalThis.crypto?.getRandomValues === "function") {
+      globalThis.crypto.getRandomValues(bytes);
+    } else {
+      for (let i = 0;i < bytes.length; i += 1) {
+        bytes[i] = Math.floor(Math.random() * 256);
+      }
+    }
+    let hex = "";
+    for (const byte of bytes) {
+      hex += byte.toString(16).padStart(2, "0");
+    }
+    return `----airplan-${hex}`;
+  }
+  function sanitizeHeaderValue(value, fallback) {
+    let out = "";
+    for (let i = 0;i < value.length; i += 1) {
+      const code = value.charCodeAt(i);
+      if (code >= 32 && code !== 127) {
+        out += value[i];
+      }
+    }
+    const trimmed = out.trim();
+    return trimmed.length > 0 ? trimmed : fallback;
+  }
+  function escapeQuotedHeaderParam(value) {
+    return sanitizeHeaderValue(value, "").replaceAll("\\", "\\\\").replaceAll('"', "\\\"");
+  }
+  function buildMultipartBody(parts) {
+    const boundary = createMultipartBoundary();
+    const chunks = [];
+    for (const part of parts) {
+      const safeName = escapeQuotedHeaderParam(part.name) || "part";
+      let disposition = `Content-Disposition: form-data; name="${safeName}"`;
+      if (part.filename !== undefined) {
+        const safeFile = escapeQuotedHeaderParam(sanitizeDownloadFilename(part.filename, "file"));
+        disposition += `; filename="${safeFile}"`;
+      }
+      const inferredType = part.contentType ?? (typeof Blob !== "undefined" && part.body instanceof Blob && part.body.type ? part.body.type : "application/octet-stream");
+      const safeType = sanitizeHeaderValue(inferredType, "application/octet-stream");
+      chunks.push(`--${boundary}\r
+${disposition}\r
+Content-Type: ${safeType}\r
+\r
+`);
+      if (part.body instanceof Uint8Array) {
+        chunks.push(new Uint8Array(part.body));
+      } else {
+        chunks.push(part.body);
+      }
+      chunks.push(`\r
+`);
+    }
+    chunks.push(`--${boundary}--\r
+`);
+    const contentType = `multipart/form-data; boundary=${boundary}`;
+    return {
+      body: new Blob(chunks, { type: contentType }),
+      contentType,
+      boundary
+    };
+  }
+  function createSessionInspectionGuard() {
+    return { sessionGeneration: 0, inspectionGeneration: 0 };
+  }
+  function bumpSessionGeneration(guard) {
+    guard.sessionGeneration += 1;
+    guard.inspectionGeneration += 1;
+    return guard.sessionGeneration;
+  }
+  function bumpInspectionGeneration(guard) {
+    guard.inspectionGeneration += 1;
+    return {
+      session: guard.sessionGeneration,
+      inspection: guard.inspectionGeneration
+    };
+  }
+  function isSessionActive(guard, capturedSession, authMode) {
+    return authMode !== "signed-out" && guard.sessionGeneration === capturedSession;
+  }
+  function isInspectionCurrent(guard, capturedSession, capturedInspection, authMode) {
+    return isSessionActive(guard, capturedSession, authMode) && guard.inspectionGeneration === capturedInspection;
+  }
+  function createInspectionViewState() {
+    return {
+      targetItem: null,
+      loading: false,
+      error: "",
+      data: null,
+      notice: "",
+      protectBusy: false,
+      downloadingKey: null
+    };
+  }
+  function beginInspectionOpen(state, guard, item) {
+    const token = bumpInspectionGeneration(guard);
+    state.targetItem = item;
+    state.loading = true;
+    state.error = "";
+    state.data = null;
+    state.notice = "";
+    state.protectBusy = false;
+    state.downloadingKey = null;
+    return token;
+  }
+  function clearInspectionViewState(state, guard) {
+    bumpInspectionGeneration(guard);
+    state.targetItem = null;
+    state.loading = false;
+    state.error = "";
+    state.data = null;
+    state.notice = "";
+    state.protectBusy = false;
+    state.downloadingKey = null;
+  }
+  function applyInspectionOpenSuccess(state, guard, capturedSession, capturedInspection, authMode, data) {
+    if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+      return false;
+    }
+    state.data = data;
+    return true;
+  }
+  function applyInspectionOpenError(state, guard, capturedSession, capturedInspection, authMode, errorMessage) {
+    if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+      return false;
+    }
+    state.error = errorMessage;
+    return true;
+  }
+  function finishInspectionOpen(state, guard, capturedSession, capturedInspection, authMode) {
+    if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+      return false;
+    }
+    state.loading = false;
+    return true;
+  }
+  function applyProtectionUpdateSuccess(state, guard, capturedSession, capturedInspection, authMode, notice, refreshed) {
+    if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+      return false;
+    }
+    state.notice = notice;
+    state.data = refreshed;
+    return true;
+  }
+  function applyProtectionUpdateError(state, guard, capturedSession, capturedInspection, authMode, errorMessage) {
+    if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+      return false;
+    }
+    state.error = errorMessage;
+    return true;
+  }
+  function finishProtectionUpdate(state, guard, capturedSession, capturedInspection, authMode) {
+    if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+      return false;
+    }
+    state.protectBusy = false;
+    return true;
+  }
+  function applyDownloadError(state, guard, capturedSession, capturedInspection, authMode, errorMessage) {
+    if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+      return false;
+    }
+    state.error = errorMessage;
+    return true;
+  }
+  function finishDownload(state, guard, capturedSession, capturedInspection, authMode) {
+    if (!isInspectionCurrent(guard, capturedSession, capturedInspection, authMode)) {
+      return false;
+    }
+    state.downloadingKey = null;
+    return true;
+  }
+  function createSourceUploadsState() {
+    return {
+      items: [],
+      warnings: [],
+      loaded: false,
+      loading: false,
+      error: "",
+      requestGen: 0
+    };
+  }
+  function createUploadsCacheState() {
+    return {
+      manifest: createSourceUploadsState(),
+      storage: createSourceUploadsState(),
+      notice: ""
+    };
+  }
+  function invalidateUploadsCacheState(cache, sources = ["manifest", "storage"]) {
+    for (const source of sources) {
+      const entry = cache[source];
+      entry.loaded = false;
+      entry.loading = false;
+      entry.requestGen += 1;
+    }
+  }
+  function resetUploadsCacheState(cache) {
+    for (const source of ["manifest", "storage"]) {
+      const entry = cache[source];
+      entry.items = [];
+      entry.warnings = [];
+      entry.loaded = false;
+      entry.loading = false;
+      entry.error = "";
+      entry.requestGen += 1;
+    }
+    cache.notice = "";
+  }
+  function beginUploadsLoad(cache, source) {
+    const entry = cache[source];
+    entry.requestGen += 1;
+    entry.loading = true;
+    entry.error = "";
+    return { requestGen: entry.requestGen };
+  }
+  function applyUploadsLoadSuccess(cache, guard, source, capturedGen, capturedSession, authMode, items, warnings) {
+    const entry = cache[source];
+    if (!isSessionActive(guard, capturedSession, authMode) || entry.requestGen !== capturedGen) {
+      return false;
+    }
+    entry.items = items;
+    entry.warnings = warnings;
+    entry.loaded = true;
+    return true;
+  }
+  function applyUploadsLoadError(cache, guard, source, capturedGen, capturedSession, authMode, errorMessage) {
+    const entry = cache[source];
+    if (!isSessionActive(guard, capturedSession, authMode) || entry.requestGen !== capturedGen) {
+      return false;
+    }
+    entry.error = errorMessage;
+    return true;
+  }
+  function finishUploadsLoad(cache, guard, source, capturedGen, capturedSession, authMode) {
+    const entry = cache[source];
+    if (!isSessionActive(guard, capturedSession, authMode) || entry.requestGen !== capturedGen) {
+      return false;
+    }
+    entry.loading = false;
+    return true;
+  }
+  function createPurgeFlowState() {
+    return {
+      source: "manifest",
+      createdBefore: "",
+      slug: "",
+      all: false,
+      includeVersioned: false,
+      previewBusy: false,
+      executeBusy: false,
+      error: "",
+      generation: 0,
+      reviewed: null,
+      pendingConfirm: null,
+      result: null
+    };
+  }
+  function resetPurgeFlowState(state) {
+    state.generation += 1;
+    state.previewBusy = false;
+    state.executeBusy = false;
+    state.error = "";
+    state.reviewed = null;
+    state.pendingConfirm = null;
+    state.result = null;
+  }
+  function invalidatePurgeConfirmation(state) {
+    if (state.pendingConfirm === null) {
+      return false;
+    }
+    state.pendingConfirm = null;
+    return true;
+  }
+  function beginPurgePreview(state) {
+    state.generation += 1;
+    state.reviewed = null;
+    state.pendingConfirm = null;
+    state.result = null;
+    state.error = "";
+    return state.generation;
+  }
+  function applyPurgePreviewSuccess(state, guard, capturedGen, capturedSession, authMode, preview, reqIncludeVersioned) {
+    if (!isSessionActive(guard, capturedSession, authMode) || state.generation !== capturedGen) {
+      return false;
+    }
+    state.reviewed = {
+      preview,
+      includeVersioned: reqIncludeVersioned,
+      selectedIDs: new Set(preview.candidates.map((c) => c.upload_id))
+    };
+    state.pendingConfirm = null;
+    return true;
+  }
+  function applyPurgePreviewError(state, guard, capturedGen, capturedSession, authMode, errorMessage) {
+    if (!isSessionActive(guard, capturedSession, authMode) || state.generation !== capturedGen) {
+      return false;
+    }
+    state.error = errorMessage;
+    return true;
+  }
+  function finishPurgePreview(state, guard, capturedGen, capturedSession, authMode) {
+    if (!isSessionActive(guard, capturedSession, authMode) || state.generation !== capturedGen) {
+      return false;
+    }
+    state.previewBusy = false;
+    return true;
+  }
+  function togglePurgeCandidate(state, uploadID, checked) {
+    if (!state.reviewed || state.previewBusy || state.executeBusy) {
+      return;
+    }
+    if (checked) {
+      state.reviewed.selectedIDs.add(uploadID);
+    } else {
+      state.reviewed.selectedIDs.delete(uploadID);
+    }
+    state.pendingConfirm = null;
+  }
+  function selectAllPurgeCandidates(state) {
+    if (!state.reviewed || state.previewBusy || state.executeBusy) {
+      return;
+    }
+    state.reviewed.selectedIDs = new Set(state.reviewed.preview.candidates.map((c) => c.upload_id));
+    state.pendingConfirm = null;
+  }
+  function clearPurgeCandidates(state) {
+    if (!state.reviewed || state.previewBusy || state.executeBusy) {
+      return;
+    }
+    state.reviewed.selectedIDs = new Set;
+    state.pendingConfirm = null;
+  }
+  function stagePurgeConfirmation(state) {
+    if (!state.reviewed || state.previewBusy || state.executeBusy || state.reviewed.selectedIDs.size === 0) {
+      return false;
+    }
+    state.pendingConfirm = {
+      uploadIDs: Array.from(state.reviewed.selectedIDs),
+      includeVersioned: state.reviewed.includeVersioned
+    };
+    return true;
+  }
+  function beginPurgeExecute(state) {
+    const plan = state.pendingConfirm;
+    if (!plan || plan.uploadIDs.length === 0 || state.previewBusy || state.executeBusy) {
+      return null;
+    }
+    state.generation += 1;
+    state.executeBusy = true;
+    state.error = "";
+    return {
+      generation: state.generation,
+      plan: {
+        uploadIDs: [...plan.uploadIDs],
+        includeVersioned: plan.includeVersioned
+      }
+    };
+  }
+  function applyPurgeExecuteSuccess(state, guard, capturedGen, capturedSession, authMode, res) {
+    if (!isSessionActive(guard, capturedSession, authMode) || state.generation !== capturedGen) {
+      return false;
+    }
+    state.reviewed = null;
+    state.pendingConfirm = null;
+    state.result = res;
+    return true;
+  }
+  function applyPurgeExecuteError(state, guard, capturedGen, capturedSession, authMode, errorMessage) {
+    if (!isSessionActive(guard, capturedSession, authMode) || state.generation !== capturedGen) {
+      return false;
+    }
+    state.error = errorMessage;
+    return true;
+  }
+  function finishPurgeExecute(state, guard, capturedGen, capturedSession, authMode) {
+    if (!isSessionActive(guard, capturedSession, authMode) || state.generation !== capturedGen) {
+      return false;
+    }
+    state.executeBusy = false;
+    return true;
+  }
+  function shouldClearDocumentDraft(snapshot, current) {
+    if (snapshot.inputMode === "write") {
+      return current.inputMode === "write" && current.content === snapshot.content;
+    }
+    return current.inputMode === "file" && current.file === snapshot.file;
+  }
+  function shouldClearCollectionDraft(submittedFiles, currentFiles) {
+    if (submittedFiles.length !== currentFiles.length) {
+      return false;
+    }
+    for (let i = 0;i < submittedFiles.length; i += 1) {
+      if (submittedFiles[i] !== currentFiles[i]) {
+        return false;
+      }
+    }
+    return true;
   }
 
   // web/src/ui-dom.ts
@@ -806,27 +1232,14 @@
     let signingIn = false;
     let capabilities = null;
     let activeTab = "uploads";
+    const sessionGuard = createSessionInspectionGuard();
     let uploadSource = "manifest";
-    let manifestItems = [];
-    let manifestWarnings = [];
-    let manifestLoaded = false;
-    let storageItems = [];
-    let storageWarnings = [];
-    let storageLoaded = false;
-    let uploadsLoading = false;
-    let uploadsError = "";
-    let uploadsNotice = "";
+    const uploadsCache = createUploadsCacheState();
     let filterQuery = "";
     let filterKind = "all";
     let filterProtectedOnly = false;
     let sortOrder = "newest";
-    let inspectedTargetItem = null;
-    let inspectionLoading = false;
-    let inspectionError = "";
-    let inspectionData = null;
-    let inspectionNotice = "";
-    let protectBusy = false;
-    let downloadingKey = null;
+    const inspectionState = createInspectionViewState();
     let deleteTarget = null;
     let deleteForceChecked = false;
     let deleteBusy = false;
@@ -852,18 +1265,7 @@
     let syncBusy = false;
     let syncError = "";
     let syncResult = null;
-    let purgeSource = "manifest";
-    let purgeCreatedBefore = "";
-    let purgeSlug = "";
-    let purgeAll = false;
-    let purgeIncludeVersioned = false;
-    let purgePreviewBusy = false;
-    let purgeExecuteBusy = false;
-    let purgeConfirmOpen = false;
-    let purgeError = "";
-    let purgePreview = null;
-    let purgeSelectedIDs = new Set;
-    let purgeResult = null;
+    const purgeState = createPurgeFlowState();
     const uploadsListContainer = createEl("div", "uploads-results");
     const api = new AirplanAPIClient({
       onUnauthorized: () => {
@@ -874,23 +1276,15 @@
         render();
       }
     });
+    function invalidateUploadsCache(sources = ["manifest", "storage"]) {
+      invalidateUploadsCacheState(uploadsCache, sources);
+    }
     function resetSessionState() {
+      bumpSessionGeneration(sessionGuard);
       api.clearToken();
       capabilities = null;
-      manifestItems = [];
-      manifestWarnings = [];
-      manifestLoaded = false;
-      storageItems = [];
-      storageWarnings = [];
-      storageLoaded = false;
-      uploadsLoading = false;
-      uploadsError = "";
-      uploadsNotice = "";
-      inspectedTargetItem = null;
-      inspectionLoading = false;
-      inspectionError = "";
-      inspectionData = null;
-      inspectionNotice = "";
+      resetUploadsCacheState(uploadsCache);
+      clearInspectionViewState(inspectionState, sessionGuard);
       deleteTarget = null;
       deleteForceChecked = false;
       deleteBusy = false;
@@ -901,13 +1295,10 @@
       publishBusy = false;
       publishError = "";
       publishResult = null;
+      syncBusy = false;
       syncResult = null;
       syncError = "";
-      purgePreview = null;
-      purgeSelectedIDs = new Set;
-      purgeResult = null;
-      purgeError = "";
-      purgeConfirmOpen = false;
+      resetPurgeFlowState(purgeState);
     }
     function setThemeMode(mode) {
       themeMode = mode;
@@ -939,15 +1330,22 @@
       return group;
     }
     async function boot() {
+      const sess = bumpSessionGeneration(sessionGuard);
       authMode = "booting";
       render();
       try {
         const caps = await api.capabilities(false);
+        if (sessionGuard.sessionGeneration !== sess) {
+          return;
+        }
         capabilities = caps;
         authMode = "ambient";
         render();
         await loadUploadsForSource(uploadSource);
       } catch (err) {
+        if (sessionGuard.sessionGeneration !== sess) {
+          return;
+        }
         if (err instanceof AirplanAPIError && err.status === 401) {
           authMode = "signed-out";
           signInError = "";
@@ -967,6 +1365,7 @@
         render();
         return;
       }
+      const sess = bumpSessionGeneration(sessionGuard);
       signingIn = true;
       signInError = "";
       signInNotice = "";
@@ -974,6 +1373,9 @@
       render();
       try {
         const caps = await api.capabilities(false);
+        if (sessionGuard.sessionGeneration !== sess) {
+          return;
+        }
         capabilities = caps;
         authMode = "token";
         signingIn = false;
@@ -981,6 +1383,9 @@
         render();
         await loadUploadsForSource(uploadSource);
       } catch (err) {
+        if (sessionGuard.sessionGeneration !== sess) {
+          return;
+        }
         api.clearToken();
         signingIn = false;
         authMode = "signed-out";
@@ -1000,108 +1405,96 @@
       render();
     }
     async function loadUploadsForSource(source) {
-      uploadsLoading = true;
-      uploadsError = "";
+      const sess = sessionGuard.sessionGeneration;
+      const { requestGen: gen } = beginUploadsLoad(uploadsCache, source);
       renderUploadsBodyOnly();
       try {
         if (source === "manifest") {
           const res = await api.listManifest();
           const reduced = reduceManifestRecords(res.records);
-          manifestItems = reduced.map(manifestRecordToUploadItem);
-          manifestWarnings = res.warnings;
-          manifestLoaded = true;
+          applyUploadsLoadSuccess(uploadsCache, sessionGuard, source, gen, sess, authMode, reduced.map(manifestRecordToUploadItem), res.warnings);
         } else {
           const res = await api.listStorage();
-          storageItems = res.uploads.map(remoteUploadToUploadItem);
-          storageWarnings = res.warnings;
-          storageLoaded = true;
+          applyUploadsLoadSuccess(uploadsCache, sessionGuard, source, gen, sess, authMode, res.uploads.map(remoteUploadToUploadItem), res.warnings);
         }
       } catch (err) {
-        if (authMode === "signed-out") {
-          return;
-        }
-        uploadsError = formatAPIError(err);
+        applyUploadsLoadError(uploadsCache, sessionGuard, source, gen, sess, authMode, formatAPIError(err));
       } finally {
-        uploadsLoading = false;
-        if (authMode !== "signed-out") {
+        if (finishUploadsLoad(uploadsCache, sessionGuard, source, gen, sess, authMode)) {
           render();
         }
       }
     }
     async function openInspection(item) {
-      inspectedTargetItem = item;
-      inspectionLoading = true;
-      inspectionError = "";
-      inspectionData = null;
-      inspectionNotice = "";
+      const { session: sess, inspection: gen } = beginInspectionOpen(inspectionState, sessionGuard, item);
       render();
       try {
-        inspectionData = await api.inspect(item.target);
+        const data = await api.inspect(item.target);
+        applyInspectionOpenSuccess(inspectionState, sessionGuard, sess, gen, authMode, data);
       } catch (err) {
-        if (authMode === "signed-out") {
-          return;
-        }
-        inspectionError = formatAPIError(err);
+        applyInspectionOpenError(inspectionState, sessionGuard, sess, gen, authMode, formatAPIError(err));
       } finally {
-        inspectionLoading = false;
-        if (authMode !== "signed-out") {
+        if (finishInspectionOpen(inspectionState, sessionGuard, sess, gen, authMode)) {
           render();
         }
       }
     }
     function closeInspection() {
-      inspectedTargetItem = null;
-      inspectionData = null;
-      inspectionError = "";
-      inspectionNotice = "";
+      clearInspectionViewState(inspectionState, sessionGuard);
       render();
     }
     async function runDownload(keyLabel, request) {
-      downloadingKey = keyLabel;
-      inspectionError = "";
+      const sess = sessionGuard.sessionGeneration;
+      const gen = sessionGuard.inspectionGeneration;
+      inspectionState.downloadingKey = keyLabel;
+      inspectionState.error = "";
       render();
       try {
         const result = await api.getUpload(request);
-        triggerBlobDownload(result.blob, result.filename);
-      } catch (err) {
-        if (authMode === "signed-out") {
+        if (!isSessionActive(sessionGuard, sess, authMode)) {
           return;
         }
-        inspectionError = formatAPIError(err);
+        triggerBlobDownload(result.blob, result.filename);
+      } catch (err) {
+        applyDownloadError(inspectionState, sessionGuard, sess, gen, authMode, formatAPIError(err));
       } finally {
-        downloadingKey = null;
-        if (authMode !== "signed-out") {
+        if (finishDownload(inspectionState, sessionGuard, sess, gen, authMode)) {
           render();
         }
       }
     }
     async function toggleProtection(protect, reason) {
-      if (!inspectionData) {
+      if (!inspectionState.data) {
         return;
       }
-      const dirKey = uploadDirectoryKey(inspectionData.marker_key, inspectionData.id);
-      protectBusy = true;
-      inspectionError = "";
-      inspectionNotice = "";
+      const sess = sessionGuard.sessionGeneration;
+      const gen = sessionGuard.inspectionGeneration;
+      const dirKey = uploadDirectoryKey(inspectionState.data.marker_key, inspectionState.data.id);
+      inspectionState.protectBusy = true;
+      inspectionState.error = "";
+      inspectionState.notice = "";
       render();
       try {
         if (protect) {
           await api.protect(dirKey, reason.trim() || undefined);
-          inspectionNotice = "Upload marked as purge-protected.";
         } else {
           await api.unprotect(dirKey);
-          inspectionNotice = "Purge protection removed.";
         }
-        inspectionData = await api.inspect(dirKey);
-        await loadUploadsForSource(uploadSource);
+        if (isSessionActive(sessionGuard, sess, authMode)) {
+          invalidateUploadsCache();
+        }
+        if (isInspectionCurrent(sessionGuard, sess, gen, authMode)) {
+          const refreshed = await api.inspect(dirKey);
+          const notice = protect ? "Upload marked as purge-protected." : "Purge protection removed.";
+          applyProtectionUpdateSuccess(inspectionState, sessionGuard, sess, gen, authMode, notice, refreshed);
+        }
+        if (isSessionActive(sessionGuard, sess, authMode)) {
+          await loadUploadsForSource(uploadSource);
+        }
       } catch (err) {
-        if (authMode === "signed-out") {
-          return;
-        }
-        inspectionError = formatAPIError(err);
+        applyProtectionUpdateError(inspectionState, sessionGuard, sess, gen, authMode, formatAPIError(err));
       } finally {
-        protectBusy = false;
-        if (authMode !== "signed-out") {
+        if (finishProtectionUpdate(inspectionState, sessionGuard, sess, gen, authMode)) {
           render();
         }
       }
@@ -1117,22 +1510,27 @@
       if (!deleteTarget) {
         return;
       }
+      const sess = sessionGuard.sessionGeneration;
       const current = deleteTarget;
+      const force = deleteForceChecked;
       deleteBusy = true;
       deleteError = "";
       render();
       try {
-        await api.deleteUpload(current.target, deleteForceChecked);
+        await api.deleteUpload(current.target, force);
+        if (!isSessionActive(sessionGuard, sess, authMode)) {
+          return;
+        }
         deleteTarget = null;
         deleteForceChecked = false;
-        if (inspectedTargetItem && inspectedTargetItem.target === current.target) {
-          inspectedTargetItem = null;
-          inspectionData = null;
+        if (inspectionState.targetItem && inspectionState.targetItem.target === current.target) {
+          clearInspectionViewState(inspectionState, sessionGuard);
         }
-        uploadsNotice = `Deleted ${current.label}.`;
+        uploadsCache.notice = `Deleted ${current.label}.`;
+        invalidateUploadsCache();
         await loadUploadsForSource(uploadSource);
       } catch (err) {
-        if (authMode === "signed-out") {
+        if (!isSessionActive(sessionGuard, sess, authMode)) {
           return;
         }
         if (err instanceof AirplanAPIError && err.problem?.code === "upload_protected") {
@@ -1146,13 +1544,16 @@
           deleteError = formatAPIError(err);
         }
       } finally {
-        deleteBusy = false;
-        if (authMode !== "signed-out") {
+        if (isSessionActive(sessionGuard, sess, authMode)) {
+          deleteBusy = false;
           render();
         }
       }
     }
     async function submitDocumentUpload() {
+      if (publishBusy) {
+        return;
+      }
       publishError = "";
       publishResult = null;
       if (documentInputMode === "file" && !docFile) {
@@ -1185,35 +1586,54 @@
       if (docRepoURL.trim()) {
         metadata.repository_url = docRepoURL.trim();
       }
+      const sess = sessionGuard.sessionGeneration;
+      const draftSnapshot = {
+        inputMode: documentInputMode,
+        content: docContent,
+        file: docFile
+      };
+      const payload = documentInputMode === "file" ? docFile : {
+        filename: name,
+        content: docContent,
+        contentType: docFormat === "html" ? "text/html; charset=utf-8" : docFormat === "md" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8"
+      };
       publishBusy = true;
       render();
       try {
-        const payload = documentInputMode === "file" ? docFile : {
-          filename: name,
-          content: docContent,
-          contentType: docFormat === "html" ? "text/html; charset=utf-8" : docFormat === "md" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8"
-        };
         const res = await api.uploadDocument(metadata, payload);
-        publishResult = res;
-        if (documentInputMode === "write") {
-          docContent = "";
-        } else {
-          docFile = null;
+        if (!isSessionActive(sessionGuard, sess, authMode)) {
+          return;
         }
+        publishResult = res;
+        if (shouldClearDocumentDraft(draftSnapshot, {
+          inputMode: documentInputMode,
+          content: docContent,
+          file: docFile
+        })) {
+          if (draftSnapshot.inputMode === "write") {
+            docContent = "";
+          } else {
+            docFile = null;
+          }
+        }
+        invalidateUploadsCache();
         await loadUploadsForSource(uploadSource);
       } catch (err) {
-        if (authMode === "signed-out") {
+        if (!isSessionActive(sessionGuard, sess, authMode)) {
           return;
         }
         publishError = formatAPIError(err);
       } finally {
-        publishBusy = false;
-        if (authMode !== "signed-out") {
+        if (isSessionActive(sessionGuard, sess, authMode)) {
+          publishBusy = false;
           render();
         }
       }
     }
     async function submitCollectionUpload() {
+      if (publishBusy) {
+        return;
+      }
       publishError = "";
       publishResult = null;
       if (collectionFiles.length === 0) {
@@ -1228,117 +1648,132 @@
       if (collectionRepoURL.trim()) {
         metadata.repository_url = collectionRepoURL.trim();
       }
+      const sess = sessionGuard.sessionGeneration;
+      const submittedFiles = [...collectionFiles];
       publishBusy = true;
       render();
       try {
-        const res = await api.uploadCollection(metadata, collectionFiles);
+        const res = await api.uploadCollection(metadata, submittedFiles);
+        if (!isSessionActive(sessionGuard, sess, authMode)) {
+          return;
+        }
         publishResult = res;
-        collectionFiles = [];
+        if (shouldClearCollectionDraft(submittedFiles, collectionFiles)) {
+          collectionFiles = [];
+        }
+        invalidateUploadsCache();
         await loadUploadsForSource(uploadSource);
       } catch (err) {
-        if (authMode === "signed-out") {
+        if (!isSessionActive(sessionGuard, sess, authMode)) {
           return;
         }
         publishError = formatAPIError(err);
       } finally {
-        publishBusy = false;
-        if (authMode !== "signed-out") {
+        if (isSessionActive(sessionGuard, sess, authMode)) {
+          publishBusy = false;
           render();
         }
       }
     }
     async function runSync() {
+      if (syncBusy) {
+        return;
+      }
+      const sess = sessionGuard.sessionGeneration;
+      const dryRun = syncDryRun;
       syncBusy = true;
       syncError = "";
       render();
       try {
-        syncResult = await api.sync({
-          dry_run: syncDryRun,
+        const res = await api.sync({
+          dry_run: dryRun,
           prune: syncPrune
         });
-        if (!syncDryRun) {
+        if (!isSessionActive(sessionGuard, sess, authMode)) {
+          return;
+        }
+        syncResult = res;
+        if (!dryRun) {
+          invalidateUploadsCache(["manifest"]);
           await loadUploadsForSource("manifest");
         }
       } catch (err) {
-        if (authMode === "signed-out") {
+        if (!isSessionActive(sessionGuard, sess, authMode)) {
           return;
         }
         syncError = formatAPIError(err);
       } finally {
-        syncBusy = false;
-        if (authMode !== "signed-out") {
+        if (isSessionActive(sessionGuard, sess, authMode)) {
+          syncBusy = false;
           render();
         }
       }
     }
     async function runPurgePreview() {
-      purgeError = "";
-      purgeResult = null;
-      purgeConfirmOpen = false;
+      if (purgeState.executeBusy) {
+        return;
+      }
+      const gen = beginPurgePreview(purgeState);
+      const sess = sessionGuard.sessionGeneration;
       let createdBeforeISO;
-      if (purgeCreatedBefore.trim()) {
-        const parsed = new Date(purgeCreatedBefore.trim());
+      if (purgeState.createdBefore.trim()) {
+        const parsed = new Date(purgeState.createdBefore.trim());
         if (Number.isNaN(parsed.getTime())) {
-          purgeError = "Invalid Created before date/time.";
+          purgeState.error = "Invalid Created before date/time.";
           render();
           return;
         }
         createdBeforeISO = parsed.toISOString();
       }
-      if (!purgeAll && !createdBeforeISO && !purgeSlug.trim()) {
-        purgeError = "Specify Created before, a Slug filter, or check All uploads.";
+      const reqSlug = purgeState.slug.trim() || undefined;
+      const reqAll = purgeState.all;
+      const reqSource = purgeState.source;
+      const reqIncludeVersioned = purgeState.includeVersioned;
+      if (!reqAll && !createdBeforeISO && !reqSlug) {
+        purgeState.error = "Specify Created before, a Slug filter, or check All uploads.";
         render();
         return;
       }
-      purgePreviewBusy = true;
+      purgeState.previewBusy = true;
       render();
       try {
         const preview = await api.previewPurge({
-          source: purgeSource,
+          source: reqSource,
           created_before: createdBeforeISO,
-          slug: purgeSlug.trim() || undefined,
-          all: purgeAll,
-          include_versioned: purgeIncludeVersioned
+          slug: reqSlug,
+          all: reqAll,
+          include_versioned: reqIncludeVersioned
         });
-        purgePreview = preview;
-        purgeSelectedIDs = new Set(preview.candidates.map((c) => c.upload_id));
+        applyPurgePreviewSuccess(purgeState, sessionGuard, gen, sess, authMode, preview, reqIncludeVersioned);
       } catch (err) {
-        if (authMode === "signed-out") {
-          return;
-        }
-        purgeError = formatAPIError(err);
+        applyPurgePreviewError(purgeState, sessionGuard, gen, sess, authMode, formatAPIError(err));
       } finally {
-        purgePreviewBusy = false;
-        if (authMode !== "signed-out") {
+        if (finishPurgePreview(purgeState, sessionGuard, gen, sess, authMode)) {
           render();
         }
       }
     }
     async function runPurgeExecute() {
-      if (purgeSelectedIDs.size === 0) {
+      const sess = sessionGuard.sessionGeneration;
+      const started = beginPurgeExecute(purgeState);
+      if (!started) {
         return;
       }
-      purgeExecuteBusy = true;
-      purgeError = "";
+      const { generation: gen, plan } = started;
       render();
       try {
         const res = await api.executePurge({
-          upload_ids: Array.from(purgeSelectedIDs),
-          include_versioned: purgeIncludeVersioned
+          upload_ids: plan.uploadIDs,
+          include_versioned: plan.includeVersioned
         });
-        purgeResult = res;
-        purgeConfirmOpen = false;
-        purgePreview = null;
-        purgeSelectedIDs = new Set;
-        await loadUploadsForSource(uploadSource);
-      } catch (err) {
-        if (authMode === "signed-out") {
-          return;
+        if (applyPurgeExecuteSuccess(purgeState, sessionGuard, gen, sess, authMode, res)) {
+          invalidateUploadsCache();
+          await loadUploadsForSource(uploadSource);
         }
-        purgeError = formatAPIError(err);
+      } catch (err) {
+        applyPurgeExecuteError(purgeState, sessionGuard, gen, sess, authMode, formatAPIError(err));
       } finally {
-        purgeExecuteBusy = false;
-        if (authMode !== "signed-out") {
+        if (finishPurgeExecute(purgeState, sessionGuard, gen, sess, authMode)) {
           render();
         }
       }
@@ -1355,7 +1790,7 @@
       }
       const shell = createEl("div", "ui-shell");
       shell.append(renderHeader(), renderMainWorkspace());
-      if (inspectedTargetItem !== null) {
+      if (inspectionState.targetItem !== null) {
         shell.append(renderInspectDrawer());
       }
       if (deleteTarget !== null) {
@@ -1446,6 +1881,9 @@
           onClick: () => {
             activeTab = tab.id;
             render();
+            if (tab.id === "uploads" && !uploadsCache[uploadSource].loaded && !uploadsCache[uploadSource].loading) {
+              loadUploadsForSource(uploadSource);
+            }
           }
         });
         if (active) {
@@ -1507,7 +1945,7 @@
             }
             uploadSource = src.id;
             render();
-            if (src.id === "manifest" && !manifestLoaded || src.id === "storage" && !storageLoaded) {
+            if (!uploadsCache[src.id].loaded && !uploadsCache[src.id].loading) {
               loadUploadsForSource(src.id);
             }
           }
@@ -1515,25 +1953,26 @@
         btn.setAttribute("aria-pressed", String(active));
         sourceToggle.append(btn);
       }
+      const activeSourceState = uploadsCache[uploadSource];
       const headerActions = createEl("div", "section-actions");
       headerActions.append(sourceToggle, createButton({
         className: "btn btn-secondary btn-sm",
         icon: iconSync,
-        label: uploadsLoading ? "Refreshing…" : "Refresh",
-        disabled: uploadsLoading,
+        label: activeSourceState.loading ? "Refreshing…" : "Refresh",
+        disabled: activeSourceState.loading,
         onClick: () => {
           loadUploadsForSource(uploadSource);
         }
       }));
       topRow.append(titleWrap, headerActions);
       section.append(topRow);
-      if (uploadsNotice) {
-        section.append(createAlert("success", uploadsNotice, iconInfo));
+      if (uploadsCache.notice) {
+        section.append(createAlert("success", uploadsCache.notice, iconInfo));
       }
-      if (uploadsError) {
-        section.append(createAlert("danger", uploadsError, iconWarning));
+      if (activeSourceState.error) {
+        section.append(createAlert("danger", activeSourceState.error, iconWarning));
       }
-      const warnings = uploadSource === "manifest" ? manifestWarnings : storageWarnings;
+      const warnings = activeSourceState.warnings;
       if (warnings.length > 0) {
         section.append(createAlert("warning", `Warnings (${warnings.length}): ${warnings.join(" | ")}`, iconWarning));
       }
@@ -1605,9 +2044,10 @@
     }
     function renderUploadsBodyOnly() {
       clearElement(uploadsListContainer);
-      const rawItems = uploadSource === "manifest" ? manifestItems : storageItems;
-      const loaded = uploadSource === "manifest" ? manifestLoaded : storageLoaded;
-      if (uploadsLoading && !loaded) {
+      const activeState = uploadsCache[uploadSource];
+      const rawItems = activeState.items;
+      const loaded = activeState.loaded;
+      if (activeState.loading && !loaded) {
         uploadsListContainer.append(createEl("div", "card empty-state", `Loading ${uploadSource} uploads…`));
         return;
       }
@@ -1752,9 +2192,9 @@
       drawer.setAttribute("aria-label", "Upload inspection");
       const header = createEl("div", "drawer-header");
       const titleWrap = createEl("div", "drawer-title-wrap");
-      titleWrap.append(createEl("h2", "drawer-title", inspectedTargetItem?.title || "Inspect upload"));
-      if (inspectedTargetItem) {
-        titleWrap.append(createEl("div", "row-subtext mono", inspectedTargetItem.id));
+      titleWrap.append(createEl("h2", "drawer-title", inspectionState.targetItem?.title || "Inspect upload"));
+      if (inspectionState.targetItem) {
+        titleWrap.append(createEl("div", "row-subtext mono", inspectionState.targetItem.id));
       }
       header.append(titleWrap, createButton({
         className: "btn btn-ghost btn-sm",
@@ -1764,19 +2204,19 @@
       }));
       drawer.append(header);
       const body = createEl("div", "drawer-body");
-      if (inspectionLoading) {
+      if (inspectionState.loading) {
         body.append(createEl("p", "muted-copy", "Inspecting upload marker and objects…"));
-      } else if (inspectionError && !inspectionData) {
-        body.append(createAlert("danger", inspectionError, iconWarning));
-      } else if (inspectionData) {
-        const ins = inspectionData;
+      } else if (inspectionState.error && !inspectionState.data) {
+        body.append(createAlert("danger", inspectionState.error, iconWarning));
+      } else if (inspectionState.data) {
+        const ins = inspectionState.data;
         const dirKey = uploadDirectoryKey(ins.marker_key, ins.id);
-        const primaryURL = inspectedTargetItem?.url || ins.page?.url || "";
-        if (inspectionNotice) {
-          body.append(createAlert("success", inspectionNotice, iconInfo));
+        const primaryURL = inspectionState.targetItem?.url || ins.page?.url || "";
+        if (inspectionState.notice) {
+          body.append(createAlert("success", inspectionState.notice, iconInfo));
         }
-        if (inspectionError) {
-          body.append(createAlert("danger", inspectionError, iconWarning));
+        if (inspectionState.error) {
+          body.append(createAlert("danger", inspectionState.error, iconWarning));
         }
         if (ins.error) {
           body.append(createAlert("danger", `Marker error: ${ins.error}`, iconWarning));
@@ -1800,8 +2240,8 @@
           quickBar.append(createButton({
             className: "btn btn-secondary btn-sm",
             icon: iconDownload,
-            label: downloadingKey === keyId ? "Downloading…" : "Download page",
-            disabled: downloadingKey !== null,
+            label: inspectionState.downloadingKey === keyId ? "Downloading…" : "Download page",
+            disabled: inspectionState.downloadingKey !== null,
             onClick: () => {
               runDownload(keyId, { url_or_key: dirKey });
             }
@@ -1812,8 +2252,8 @@
           quickBar.append(createButton({
             className: "btn btn-secondary btn-sm",
             icon: iconDownload,
-            label: downloadingKey === keyId ? "Downloading…" : "Download source",
-            disabled: downloadingKey !== null,
+            label: inspectionState.downloadingKey === keyId ? "Downloading…" : "Download source",
+            disabled: inspectionState.downloadingKey !== null,
             onClick: () => {
               runDownload(keyId, { url_or_key: dirKey, source: true });
             }
@@ -1824,8 +2264,8 @@
           quickBar.append(createButton({
             className: "btn btn-secondary btn-sm",
             icon: iconDownload,
-            label: downloadingKey === keyId ? "Downloading…" : "Download diff",
-            disabled: downloadingKey !== null,
+            label: inspectionState.downloadingKey === keyId ? "Downloading…" : "Download diff",
+            disabled: inspectionState.downloadingKey !== null,
             onClick: () => {
               runDownload(keyId, { url_or_key: dirKey, diff: true });
             }
@@ -1927,8 +2367,8 @@
           protCard.append(createButton({
             className: "btn btn-secondary btn-sm",
             icon: iconUnprotect,
-            label: protectBusy ? "Updating…" : "Unprotect",
-            disabled: protectBusy,
+            label: inspectionState.protectBusy ? "Updating…" : "Unprotect",
+            disabled: inspectionState.protectBusy,
             onClick: () => {
               toggleProtection(false, "");
             }
@@ -1940,13 +2380,13 @@
           reasonInput.className = "input";
           reasonInput.maxLength = 256;
           reasonInput.placeholder = "Optional protection reason (<= 256 chars)";
-          reasonInput.disabled = protectBusy;
+          reasonInput.disabled = inspectionState.protectBusy;
           protForm.append(reasonInput, createButton({
             type: "submit",
             className: "btn btn-secondary btn-sm",
             icon: iconProtect,
-            label: protectBusy ? "Protecting…" : "Protect",
-            disabled: protectBusy
+            label: inspectionState.protectBusy ? "Protecting…" : "Protect",
+            disabled: inspectionState.protectBusy
           }));
           protForm.addEventListener("submit", (event) => {
             event.preventDefault();
@@ -2009,7 +2449,7 @@
           onClick: () => {
             openDeleteDialog({
               target: dirKey,
-              label: ins.title || inspectedTargetItem?.title || ins.id,
+              label: ins.title || inspectionState.targetItem?.title || ins.id,
               isProtected: Boolean(ins.protected),
               protectReason: ins.protect_reason
             });
@@ -2037,8 +2477,8 @@
         actions.append(createButton({
           className: "btn btn-ghost btn-sm",
           icon: iconDownload,
-          label: downloadingKey === dlId ? "Saving…" : "Get",
-          disabled: downloadingKey !== null,
+          label: inspectionState.downloadingKey === dlId ? "Saving…" : "Get",
+          disabled: inspectionState.downloadingKey !== null,
           onClick: () => {
             runDownload(dlId, downloadReq);
           }
@@ -2115,7 +2555,11 @@
         const btn = createButton({
           className: active ? "active" : undefined,
           label: kind.label,
+          disabled: publishBusy,
           onClick: () => {
+            if (publishBusy) {
+              return;
+            }
             publishKind = kind.id;
             publishError = "";
             render();
@@ -2174,7 +2618,11 @@
         const btn = createButton({
           className: active ? "active" : undefined,
           label: mode.label,
+          disabled: publishBusy,
           onClick: () => {
+            if (publishBusy) {
+              return;
+            }
             documentInputMode = mode.id;
             render();
           }
@@ -2193,6 +2641,7 @@
         nameInput.className = "input";
         nameInput.value = docFilename;
         nameInput.placeholder = "plan.md";
+        nameInput.disabled = publishBusy;
         nameInput.addEventListener("input", () => {
           docFilename = nameInput.value;
         });
@@ -2213,6 +2662,7 @@
           fmtSelect.append(option);
         }
         fmtSelect.value = docFormat;
+        fmtSelect.disabled = publishBusy;
         fmtSelect.addEventListener("change", () => {
           docFormat = fmtSelect.value;
         });
@@ -2228,22 +2678,30 @@
 
 Write or paste Markdown, HTML, or source text…`;
         textarea.value = docContent;
+        textarea.disabled = publishBusy;
         textarea.addEventListener("input", () => {
           docContent = textarea.value;
         });
         contentField.append(textarea);
         form.append(contentField);
       } else {
-        const dropzone = createEl("div", "dropzone");
+        const dropzone = createEl("div", publishBusy ? "dropzone is-disabled" : "dropzone");
         const fileInput = document.createElement("input");
         fileInput.type = "file";
         fileInput.className = "dropzone-input";
+        fileInput.disabled = publishBusy;
         fileInput.addEventListener("change", () => {
+          if (publishBusy) {
+            return;
+          }
           docFile = fileInput.files?.[0] ?? null;
           render();
         });
         dropzone.addEventListener("dragover", (event) => {
           event.preventDefault();
+          if (publishBusy) {
+            return;
+          }
           dropzone.classList.add("is-dragover");
         });
         dropzone.addEventListener("dragleave", () => {
@@ -2252,6 +2710,9 @@ Write or paste Markdown, HTML, or source text…`;
         dropzone.addEventListener("drop", (event) => {
           event.preventDefault();
           dropzone.classList.remove("is-dragover");
+          if (publishBusy) {
+            return;
+          }
           const dropped = event.dataTransfer?.files?.[0];
           if (dropped) {
             docFile = dropped;
@@ -2274,15 +2735,15 @@ Write or paste Markdown, HTML, or source text…`;
       const metaRow1 = createEl("div", "form-row-2");
       metaRow1.append(createTextField("Title (optional)", docTitle, "Custom page title", (val) => {
         docTitle = val;
-      }), createTextField("Slug (optional)", docSlug, "e.g. migration-plan", (val) => {
+      }, "text", publishBusy), createTextField("Slug (optional)", docSlug, "e.g. migration-plan", (val) => {
         docSlug = val;
-      }));
+      }, "text", publishBusy));
       const metaRow2 = createEl("div", "form-row-2");
       metaRow2.append(createTextField("Language (optional)", docLang, "e.g. go, ts, python", (val) => {
         docLang = val;
-      }), createTextField("Repository URL (optional)", docRepoURL, "https://github.com/owner/repo", (val) => {
+      }, "text", publishBusy), createTextField("Repository URL (optional)", docRepoURL, "https://github.com/owner/repo", (val) => {
         docRepoURL = val;
-      }, "url"));
+      }, "url", publishBusy));
       form.append(metaRow1, metaRow2);
       const actions = createEl("div", "form-actions");
       actions.append(createButton({
@@ -2303,13 +2764,14 @@ Write or paste Markdown, HTML, or source text…`;
     function renderCollectionPublishCard() {
       const card = createEl("div", "card form-card");
       const form = createEl("form", "stack-form");
-      const dropzone = createEl("div", "dropzone");
+      const dropzone = createEl("div", publishBusy ? "dropzone is-disabled" : "dropzone");
       const fileInput = document.createElement("input");
       fileInput.type = "file";
       fileInput.multiple = true;
       fileInput.className = "dropzone-input";
+      fileInput.disabled = publishBusy;
       const addFiles = (list) => {
-        if (!list || list.length === 0) {
+        if (publishBusy || !list || list.length === 0) {
           return;
         }
         const existing = new Set(collectionFiles.map((f) => sanitizeDownloadFilename(f.name)));
@@ -2328,6 +2790,9 @@ Write or paste Markdown, HTML, or source text…`;
       fileInput.addEventListener("change", () => addFiles(fileInput.files));
       dropzone.addEventListener("dragover", (event) => {
         event.preventDefault();
+        if (publishBusy) {
+          return;
+        }
         dropzone.classList.add("is-dragover");
       });
       dropzone.addEventListener("dragleave", () => {
@@ -2353,7 +2818,11 @@ Write or paste Markdown, HTML, or source text…`;
         listTop.append(createEl("span", "muted-copy", `${collectionFiles.length} file${collectionFiles.length === 1 ? "" : "s"} · ${formatBytes(totalBytes)}`), createButton({
           className: "btn btn-ghost btn-sm",
           label: "Clear all",
+          disabled: publishBusy,
           onClick: () => {
+            if (publishBusy) {
+              return;
+            }
             collectionFiles = [];
             render();
           }
@@ -2372,7 +2841,11 @@ Write or paste Markdown, HTML, or source text…`;
             className: "btn btn-ghost btn-sm",
             icon: iconClose,
             ariaLabel: `Remove ${file.name}`,
+            disabled: publishBusy,
             onClick: () => {
+              if (publishBusy) {
+                return;
+              }
               collectionFiles = collectionFiles.filter((_, i) => i !== idx);
               render();
             }
@@ -2385,9 +2858,9 @@ Write or paste Markdown, HTML, or source text…`;
       const metaRow = createEl("div", "form-row-2");
       metaRow.append(createTextField("Title (optional)", collectionTitle, "Collection overview title", (val) => {
         collectionTitle = val;
-      }), createTextField("Repository URL (optional)", collectionRepoURL, "https://github.com/owner/repo", (val) => {
+      }, "text", publishBusy), createTextField("Repository URL (optional)", collectionRepoURL, "https://github.com/owner/repo", (val) => {
         collectionRepoURL = val;
-      }, "url"));
+      }, "url", publishBusy));
       form.append(metaRow);
       const actions = createEl("div", "form-actions");
       actions.append(createButton({
@@ -2506,9 +2979,12 @@ Write or paste Markdown, HTML, or source text…`;
         option.textContent = opt.label;
         srcSelect.append(option);
       }
-      srcSelect.value = purgeSource;
+      srcSelect.value = purgeState.source;
       srcSelect.addEventListener("change", () => {
-        purgeSource = srcSelect.value;
+        purgeState.source = srcSelect.value;
+        if (invalidatePurgeConfirmation(purgeState)) {
+          render();
+        }
       });
       srcField.append(srcSelect);
       const beforeField = createEl("label", "field");
@@ -2516,13 +2992,19 @@ Write or paste Markdown, HTML, or source text…`;
       const beforeInput = document.createElement("input");
       beforeInput.type = "datetime-local";
       beforeInput.className = "input";
-      beforeInput.value = purgeCreatedBefore;
+      beforeInput.value = purgeState.createdBefore;
       beforeInput.addEventListener("input", () => {
-        purgeCreatedBefore = beforeInput.value;
+        purgeState.createdBefore = beforeInput.value;
+        if (invalidatePurgeConfirmation(purgeState)) {
+          render();
+        }
       });
       beforeField.append(beforeInput);
-      const slugField = createTextField("Slug glob filter (optional)", purgeSlug, "e.g. draft-*", (val) => {
-        purgeSlug = val;
+      const slugField = createTextField("Slug glob filter (optional)", purgeState.slug, "e.g. draft-*", (val) => {
+        purgeState.slug = val;
+        if (invalidatePurgeConfirmation(purgeState)) {
+          render();
+        }
       });
       row.append(srcField, beforeField, slugField);
       form.append(row);
@@ -2530,17 +3012,23 @@ Write or paste Markdown, HTML, or source text…`;
       const allLabel = createEl("label", "checkbox-label");
       const allBox = document.createElement("input");
       allBox.type = "checkbox";
-      allBox.checked = purgeAll;
+      allBox.checked = purgeState.all;
       allBox.addEventListener("change", () => {
-        purgeAll = allBox.checked;
+        purgeState.all = allBox.checked;
+        if (invalidatePurgeConfirmation(purgeState)) {
+          render();
+        }
       });
       allLabel.append(allBox, createEl("span", undefined, "All uploads"));
       const versionedLabel = createEl("label", "checkbox-label");
       const versionedBox = document.createElement("input");
       versionedBox.type = "checkbox";
-      versionedBox.checked = purgeIncludeVersioned;
+      versionedBox.checked = purgeState.includeVersioned;
       versionedBox.addEventListener("change", () => {
-        purgeIncludeVersioned = versionedBox.checked;
+        purgeState.includeVersioned = versionedBox.checked;
+        if (invalidatePurgeConfirmation(purgeState)) {
+          render();
+        }
       });
       versionedLabel.append(versionedBox, createEl("span", undefined, "Include versioned"));
       checks.append(allLabel, versionedLabel);
@@ -2550,8 +3038,8 @@ Write or paste Markdown, HTML, or source text…`;
         type: "submit",
         className: "btn btn-secondary",
         icon: iconSearch,
-        label: purgePreviewBusy ? "Previewing…" : "Preview purge",
-        disabled: purgePreviewBusy || purgeExecuteBusy
+        label: purgeState.previewBusy ? "Previewing…" : "Preview purge",
+        disabled: purgeState.previewBusy || purgeState.executeBusy
       }));
       form.append(actions);
       form.addEventListener("submit", (event) => {
@@ -2559,18 +3047,20 @@ Write or paste Markdown, HTML, or source text…`;
         runPurgePreview();
       });
       card.append(form);
-      if (purgeError) {
-        card.append(createAlert("danger", purgeError, iconWarning));
+      if (purgeState.error) {
+        card.append(createAlert("danger", purgeState.error, iconWarning));
       }
-      if (purgePreview) {
-        card.append(renderPurgePreviewResults(purgePreview));
+      if (purgeState.reviewed) {
+        card.append(renderPurgePreviewResults(purgeState.reviewed));
       }
-      if (purgeResult) {
-        card.append(renderPurgeExecutionResults(purgeResult));
+      if (purgeState.result) {
+        card.append(renderPurgeExecutionResults(purgeState.result));
       }
       return card;
     }
-    function renderPurgePreviewResults(preview) {
+    function renderPurgePreviewResults(reviewed) {
+      const preview = reviewed.preview;
+      const controlsBusy = purgeState.previewBusy || purgeState.executeBusy;
       const box = createEl("div", "subcard");
       const countsRow = createEl("div", "badge-row");
       countsRow.append(createBadge(`${preview.candidates.length} eligible`, "info"), createBadge(`${preview.protected.length} protected skipped`, "success"), createBadge(`${preview.versioned.length} versioned skipped`, "neutral"), createBadge(`${preview.invalid} invalid`, preview.invalid > 0 ? "warning" : "neutral"));
@@ -2586,16 +3076,17 @@ Write or paste Markdown, HTML, or source text…`;
       selectActions.append(createButton({
         className: "btn btn-ghost btn-sm",
         label: "Select all",
+        disabled: controlsBusy,
         onClick: () => {
-          purgeSelectedIDs = new Set(preview.candidates.map((c) => c.upload_id));
+          selectAllPurgeCandidates(purgeState);
           render();
         }
       }), createButton({
         className: "btn btn-ghost btn-sm",
         label: "Clear selection",
+        disabled: controlsBusy,
         onClick: () => {
-          purgeSelectedIDs = new Set;
-          purgeConfirmOpen = false;
+          clearPurgeCandidates(purgeState);
           render();
         }
       }));
@@ -2606,14 +3097,10 @@ Write or paste Markdown, HTML, or source text…`;
         const label = createEl("label", "checkbox-label");
         const cb = document.createElement("input");
         cb.type = "checkbox";
-        cb.checked = purgeSelectedIDs.has(candidate.upload_id);
-        cb.disabled = purgeExecuteBusy;
+        cb.checked = reviewed.selectedIDs.has(candidate.upload_id);
+        cb.disabled = controlsBusy;
         cb.addEventListener("change", () => {
-          if (cb.checked) {
-            purgeSelectedIDs.add(candidate.upload_id);
-          } else {
-            purgeSelectedIDs.delete(candidate.upload_id);
-          }
+          togglePurgeCandidate(purgeState, candidate.upload_id, cb.checked);
           render();
         });
         const title = candidate.record.title || candidate.record.slug || candidate.record.key || candidate.upload_id;
@@ -2625,35 +3112,38 @@ Write or paste Markdown, HTML, or source text…`;
         list.append(li);
       }
       box.append(list);
-      const selectedCount = purgeSelectedIDs.size;
-      if (!purgeConfirmOpen) {
+      const pending = purgeState.pendingConfirm;
+      const selectedCount = reviewed.selectedIDs.size;
+      if (!pending) {
         box.append(createButton({
           className: "btn btn-danger",
           icon: iconDelete,
           label: `Purge selected (${selectedCount})`,
-          disabled: selectedCount === 0 || purgeExecuteBusy,
+          disabled: selectedCount === 0 || controlsBusy,
           onClick: () => {
-            purgeConfirmOpen = true;
-            render();
+            if (stagePurgeConfirmation(purgeState)) {
+              render();
+            }
           }
         }));
       } else {
+        const confirmCount = pending.uploadIDs.length;
         const confirmBox = createEl("div", "subcard subcard--danger");
-        confirmBox.append(createEl("p", undefined, `Permanently delete ${selectedCount} selected upload${selectedCount === 1 ? "" : "s"}? This cannot be undone.`));
+        confirmBox.append(createEl("p", undefined, `Permanently delete ${confirmCount} selected upload${confirmCount === 1 ? "" : "s"}? This cannot be undone.`));
         const btns = createEl("div", "modal-actions");
         btns.append(createButton({
           className: "btn btn-secondary btn-sm",
           label: "Cancel",
-          disabled: purgeExecuteBusy,
+          disabled: purgeState.executeBusy,
           onClick: () => {
-            purgeConfirmOpen = false;
+            invalidatePurgeConfirmation(purgeState);
             render();
           }
         }), createButton({
           className: "btn btn-danger btn-sm",
           icon: iconDelete,
-          label: purgeExecuteBusy ? "Purging…" : `Confirm purge (${selectedCount})`,
-          disabled: purgeExecuteBusy || selectedCount === 0,
+          label: purgeState.executeBusy ? "Purging…" : `Confirm purge (${confirmCount})`,
+          disabled: controlsBusy || confirmCount === 0,
           onClick: () => {
             runPurgeExecute();
           }
@@ -2740,7 +3230,7 @@ Write or paste Markdown, HTML, or source text…`;
       section.append(apiCard);
       return section;
     }
-    function createTextField(label, value, placeholder, onChange, type = "text") {
+    function createTextField(label, value, placeholder, onChange, type = "text", disabled = false) {
       const field = createEl("label", "field");
       field.append(createEl("span", "field-label", label));
       const input = document.createElement("input");
@@ -2748,6 +3238,7 @@ Write or paste Markdown, HTML, or source text…`;
       input.className = "input";
       input.value = value;
       input.placeholder = placeholder;
+      input.disabled = disabled;
       input.addEventListener("input", () => onChange(input.value));
       field.append(input);
       return field;
@@ -2761,7 +3252,7 @@ Write or paste Markdown, HTML, or source text…`;
         render();
         return;
       }
-      if (inspectedTargetItem !== null) {
+      if (inspectionState.targetItem !== null) {
         closeInspection();
       }
     });

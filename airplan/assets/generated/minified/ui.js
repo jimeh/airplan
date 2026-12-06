@@ -1,328 +1,328 @@
 (() => {
-  var kt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M7.122.392a1.75 1.75 0 0 1 1.756 0l5.003 2.902c.83.481.83 1.68 0 2.162L8.878 8.358a1.75 1.75 0 0 1-1.756 0L2.119 5.456a1.251 1.251 0 0 1 0-2.162ZM8.125 1.69a.248.248 0 0 0-.25 0l-4.63 2.685 4.63 2.685a.248.248 0 0 0 .25 0l4.63-2.685ZM1.601 7.789a.75.75 0 0 1 1.025-.273l5.249 3.044a.248.248 0 0 0 .25 0l5.249-3.044a.75.75 0 0 1 .752 1.298l-5.248 3.044a1.75 1.75 0 0 1-1.756 0L1.874 8.814A.75.75 0 0 1 1.6 7.789Zm0 3.5a.75.75 0 0 1 1.025-.273l5.249 3.044a.248.248 0 0 0 .25 0l5.249-3.044a.75.75 0 0 1 .752 1.298l-5.248 3.044a1.75 1.75 0 0 1-1.756 0l-5.248-3.044a.75.75 0 0 1-.273-1.025Z"/></svg>';
-  var _t = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>', Zt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M4 8H2.5a1 1 0 0 0-1 1v5.25a.75.75 0 0 1-1.5 0V9a2.5 2.5 0 0 1 2.5-2.5H4V5.133a1.75 1.75 0 0 1 1.533-1.737l2.831-.353.76-.913c.332-.4.825-.63 1.344-.63h.782c.966 0 1.75.784 1.75 1.75V4h2.25a.75.75 0 0 1 0 1.5H13v4h2.25a.75.75 0 0 1 0 1.5H13v.75a1.75 1.75 0 0 1-1.75 1.75h-.782c-.519 0-1.012-.23-1.344-.63l-.761-.912-2.83-.354A1.75 1.75 0 0 1 4 9.867Zm6.276-4.91-.95 1.14a.753.753 0 0 1-.483.265l-3.124.39a.25.25 0 0 0-.219.248v4.734c0 .126.094.233.219.249l3.124.39a.752.752 0 0 1 .483.264l.95 1.14a.25.25 0 0 0 .192.09h.782a.25.25 0 0 0 .25-.25v-8.5a.25.25 0 0 0-.25-.25h-.782a.25.25 0 0 0-.192.09Z"/></svg>', Nt = '<svg class="icon icon-check" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>', Bt = '<svg class="icon icon-copy" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>', Ee = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M11 1.75V3h2.25a.75.75 0 0 1 0 1.5H2.75a.75.75 0 0 1 0-1.5H5V1.75C5 .784 5.784 0 6.75 0h2.5C10.216 0 11 .784 11 1.75ZM4.496 6.675l.66 6.6a.25.25 0 0 0 .249.225h5.19a.25.25 0 0 0 .249-.225l.66-6.6a.75.75 0 0 1 1.492.149l-.66 6.6A1.748 1.748 0 0 1 10.595 15h-5.19a1.75 1.75 0 0 1-1.741-1.575l-.66-6.6a.75.75 0 1 1 1.492-.15ZM6.5 1.75V3h3V1.75a.25.25 0 0 0-.25-.25h-2.5a.25.25 0 0 0-.25.25Z"/></svg>';
-  var Be = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z"/><path d="M7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"/></svg>', $t = '<svg class="icon icon-x" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>', Ot = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z"/></svg>', $e = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>', xt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M10.5 0a5.499 5.499 0 1 1-1.288 10.848l-.932.932a.749.749 0 0 1-.53.22H7v.75a.749.749 0 0 1-.22.53l-.5.5a.749.749 0 0 1-.53.22H5v.75a.749.749 0 0 1-.22.53l-.5.5a.749.749 0 0 1-.53.22h-2A1.75 1.75 0 0 1 0 14.25v-2c0-.199.079-.389.22-.53l4.932-4.932A5.5 5.5 0 0 1 10.5 0Zm-4 5.5c-.001.431.069.86.205 1.269a.75.75 0 0 1-.181.768L1.5 12.56v1.69c0 .138.112.25.25.25h1.69l.06-.06v-1.19a.75.75 0 0 1 .75-.75h1.19l.06-.06v-1.19a.75.75 0 0 1 .75-.75h1.19l1.023-1.025a.75.75 0 0 1 .768-.18A4 4 0 1 0 6.5 5.5ZM11 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>', he = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z"/></svg>';
-  var jt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M7.75 2a.75.75 0 0 1 .75.75V7h4.25a.75.75 0 0 1 0 1.5H8.5v4.25a.75.75 0 0 1-1.5 0V8.5H2.75a.75.75 0 0 1 0-1.5H7V2.75A.75.75 0 0 1 7.75 2Z"/></svg>', Ft = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M4 4a4 4 0 0 1 8 0v2h.25c.966 0 1.75.784 1.75 1.75v5.5A1.75 1.75 0 0 1 12.25 15h-8.5A1.75 1.75 0 0 1 2 13.25v-5.5C2 6.784 2.784 6 3.75 6H4Zm8.25 3.5h-8.5a.25.25 0 0 0-.25.25v5.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-5.5a.25.25 0 0 0-.25-.25ZM10.5 6V4a2.5 2.5 0 1 0-5 0v2Z"/></svg>';
-  var wt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>';
-  var ot = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M7.467.133a1.748 1.748 0 0 1 1.066 0l5.25 1.68A1.75 1.75 0 0 1 15 3.48V7c0 1.566-.32 3.182-1.303 4.682-.983 1.498-2.585 2.813-5.032 3.855a1.697 1.697 0 0 1-1.33 0c-2.447-1.042-4.049-2.357-5.032-3.855C1.32 10.182 1 8.566 1 7V3.48a1.75 1.75 0 0 1 1.217-1.667Zm.61 1.429a.25.25 0 0 0-.153 0l-5.25 1.68a.25.25 0 0 0-.174.238V7c0 1.358.275 2.666 1.057 3.86.784 1.194 2.121 2.34 4.366 3.297a.196.196 0 0 0 .154 0c2.245-.956 3.582-2.104 4.366-3.298C13.225 9.666 13.5 8.36 13.5 7V3.48a.251.251 0 0 0-.174-.237l-5.25-1.68ZM8.75 4.75v3a.75.75 0 0 1-1.5 0v-3a.75.75 0 0 1 1.5 0ZM9 10.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/></svg>', Ht = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M2 2.75C2 1.784 2.784 1 3.75 1h2.5a.75.75 0 0 1 0 1.5h-2.5a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h2.5a.75.75 0 0 1 0 1.5h-2.5A1.75 1.75 0 0 1 2 13.25Zm10.44 4.5-1.97-1.97a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215l3.25 3.25a.75.75 0 0 1 0 1.06l-3.25 3.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.97-1.97H6.75a.75.75 0 0 1 0-1.5Z"/></svg>';
-  var rt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg>', Kt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M0 2.75C0 1.784.784 1 1.75 1h12.5c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 14.25 15H1.75A1.75 1.75 0 0 1 0 13.25Zm1.75-.25a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25ZM7.25 8a.749.749 0 0 1-.22.53l-2.25 2.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L5.44 8 3.72 6.28a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215l2.25 2.25c.141.14.22.331.22.53Zm1.5 1.5h3a.75.75 0 0 1 0 1.5h-3a.75.75 0 0 1 0-1.5Z"/></svg>', qt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M9.598 1.591a.749.749 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786Zm1.616 1.945a7 7 0 0 1-7.678 7.678 5.499 5.499 0 1 0 7.678-7.678Z"/></svg>', Vt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm5.657-8.157a.75.75 0 0 1 0 1.061l-1.061 1.06a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.06-1.06a.75.75 0 0 1 1.06 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0ZM8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0ZM3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8Zm13 0a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8Zm-8 5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13Zm3.536-1.464a.75.75 0 0 1 1.06 0l1.061 1.06a.75.75 0 0 1-1.06 1.061l-1.061-1.06a.75.75 0 0 1 0-1.061ZM2.343 2.343a.75.75 0 0 1 1.061 0l1.06 1.061a.751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018l-1.06-1.06a.75.75 0 0 1 0-1.06Z"/></svg>';
-  var zt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M14.25 1c.966 0 1.75.784 1.75 1.75v7.5A1.75 1.75 0 0 1 14.25 12h-3.727c.099 1.041.52 1.872 1.292 2.757A.752.752 0 0 1 11.25 16h-6.5a.75.75 0 0 1-.565-1.243c.772-.885 1.192-1.716 1.292-2.757H1.75A1.75 1.75 0 0 1 0 10.25v-7.5C0 1.784.784 1 1.75 1ZM1.75 2.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25ZM9.018 12H6.982a5.72 5.72 0 0 1-.765 2.5h3.566a5.72 5.72 0 0 1-.765-2.5Z"/></svg>';
-  var Jt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M5.5 4v2h7A1.5 1.5 0 0 1 14 7.5v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 13.5v-6A1.5 1.5 0 0 1 3.499 6H4V4a4 4 0 0 1 7.371-2.154.75.75 0 0 1-1.264.808A2.5 2.5 0 0 0 5.5 4Zm-2 3.5v6h9v-6h-9Z"/></svg>', Ae = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z"/><path d="M11.78 4.72a.749.749 0 1 1-1.06 1.06L8.75 3.811V9.5a.75.75 0 0 1-1.5 0V3.811L5.28 5.78a.749.749 0 1 1-1.06-1.06l3.25-3.25a.749.749 0 0 1 1.06 0l3.25 3.25Z"/></svg>', N = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/></svg>';
+  var nt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M7.122.392a1.75 1.75 0 0 1 1.756 0l5.003 2.902c.83.481.83 1.68 0 2.162L8.878 8.358a1.75 1.75 0 0 1-1.756 0L2.119 5.456a1.251 1.251 0 0 1 0-2.162ZM8.125 1.69a.248.248 0 0 0-.25 0l-4.63 2.685 4.63 2.685a.248.248 0 0 0 .25 0l4.63-2.685ZM1.601 7.789a.75.75 0 0 1 1.025-.273l5.249 3.044a.248.248 0 0 0 .25 0l5.249-3.044a.75.75 0 0 1 .752 1.298l-5.248 3.044a1.75 1.75 0 0 1-1.756 0L1.874 8.814A.75.75 0 0 1 1.6 7.789Zm0 3.5a.75.75 0 0 1 1.025-.273l5.249 3.044a.248.248 0 0 0 .25 0l5.249-3.044a.75.75 0 0 1 .752 1.298l-5.248 3.044a1.75 1.75 0 0 1-1.756 0l-5.248-3.044a.75.75 0 0 1-.273-1.025Z"/></svg>';
+  var ot = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>', yt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M4 8H2.5a1 1 0 0 0-1 1v5.25a.75.75 0 0 1-1.5 0V9a2.5 2.5 0 0 1 2.5-2.5H4V5.133a1.75 1.75 0 0 1 1.533-1.737l2.831-.353.76-.913c.332-.4.825-.63 1.344-.63h.782c.966 0 1.75.784 1.75 1.75V4h2.25a.75.75 0 0 1 0 1.5H13v4h2.25a.75.75 0 0 1 0 1.5H13v.75a1.75 1.75 0 0 1-1.75 1.75h-.782c-.519 0-1.012-.23-1.344-.63l-.761-.912-2.83-.354A1.75 1.75 0 0 1 4 9.867Zm6.276-4.91-.95 1.14a.753.753 0 0 1-.483.265l-3.124.39a.25.25 0 0 0-.219.248v4.734c0 .126.094.233.219.249l3.124.39a.752.752 0 0 1 .483.264l.95 1.14a.25.25 0 0 0 .192.09h.782a.25.25 0 0 0 .25-.25v-8.5a.25.25 0 0 0-.25-.25h-.782a.25.25 0 0 0-.192.09Z"/></svg>', wt = '<svg class="icon icon-check" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>', xt = '<svg class="icon icon-copy" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>', Se = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M11 1.75V3h2.25a.75.75 0 0 1 0 1.5H2.75a.75.75 0 0 1 0-1.5H5V1.75C5 .784 5.784 0 6.75 0h2.5C10.216 0 11 .784 11 1.75ZM4.496 6.675l.66 6.6a.25.25 0 0 0 .249.225h5.19a.25.25 0 0 0 .249-.225l.66-6.6a.75.75 0 0 1 1.492.149l-.66 6.6A1.748 1.748 0 0 1 10.595 15h-5.19a1.75 1.75 0 0 1-1.741-1.575l-.66-6.6a.75.75 0 1 1 1.492-.15ZM6.5 1.75V3h3V1.75a.25.25 0 0 0-.25-.25h-2.5a.25.25 0 0 0-.25.25Z"/></svg>';
+  var Le = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z"/><path d="M7.25 7.689V2a.75.75 0 0 1 1.5 0v5.689l1.97-1.969a.749.749 0 1 1 1.06 1.06l-3.25 3.25a.749.749 0 0 1-1.06 0L4.22 6.78a.749.749 0 1 1 1.06-1.06l1.97 1.969Z"/></svg>', kt = '<svg class="icon icon-x" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>', _t = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M2 1.75C2 .784 2.784 0 3.75 0h6.586c.464 0 .909.184 1.237.513l2.914 2.914c.329.328.513.773.513 1.237v9.586A1.75 1.75 0 0 1 13.25 16h-9.5A1.75 1.75 0 0 1 2 14.25Zm1.75-.25a.25.25 0 0 0-.25.25v12.5c0 .138.112.25.25.25h9.5a.25.25 0 0 0 .25-.25V6h-2.75A1.75 1.75 0 0 1 9 4.25V1.5Zm6.75.062V4.25c0 .138.112.25.25.25h2.688l-.011-.013-2.914-2.914-.013-.011Z"/></svg>', Ue = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M0 8a8 8 0 1 1 16 0A8 8 0 0 1 0 8Zm8-6.5a6.5 6.5 0 1 0 0 13 6.5 6.5 0 0 0 0-13ZM6.5 7.75A.75.75 0 0 1 7.25 7h1a.75.75 0 0 1 .75.75v2.75h.25a.75.75 0 0 1 0 1.5h-2a.75.75 0 0 1 0-1.5h.25v-2h-.25a.75.75 0 0 1-.75-.75ZM8 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>', rt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M10.5 0a5.499 5.499 0 1 1-1.288 10.848l-.932.932a.749.749 0 0 1-.53.22H7v.75a.749.749 0 0 1-.22.53l-.5.5a.749.749 0 0 1-.53.22H5v.75a.749.749 0 0 1-.22.53l-.5.5a.749.749 0 0 1-.53.22h-2A1.75 1.75 0 0 1 0 14.25v-2c0-.199.079-.389.22-.53l4.932-4.932A5.5 5.5 0 0 1 10.5 0Zm-4 5.5c-.001.431.069.86.205 1.269a.75.75 0 0 1-.181.768L1.5 12.56v1.69c0 .138.112.25.25.25h1.69l.06-.06v-1.19a.75.75 0 0 1 .75-.75h1.19l.06-.06v-1.19a.75.75 0 0 1 .75-.75h1.19l1.023-1.025a.75.75 0 0 1 .768-.18A4 4 0 1 0 6.5 5.5ZM11 6a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>', me = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3.75 2h3.5a.75.75 0 0 1 0 1.5h-3.5a.25.25 0 0 0-.25.25v8.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-3.5a.75.75 0 0 1 1.5 0v3.5A1.75 1.75 0 0 1 12.25 14h-8.5A1.75 1.75 0 0 1 2 12.25v-8.5C2 2.784 2.784 2 3.75 2Zm6.854-1h4.146a.25.25 0 0 1 .25.25v4.146a.25.25 0 0 1-.427.177L13.03 4.03 9.28 7.78a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042l3.75-3.75-1.543-1.543A.25.25 0 0 1 10.604 1Z"/></svg>';
+  var Ct = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M7.75 2a.75.75 0 0 1 .75.75V7h4.25a.75.75 0 0 1 0 1.5H8.5v4.25a.75.75 0 0 1-1.5 0V8.5H2.75a.75.75 0 0 1 0-1.5H7V2.75A.75.75 0 0 1 7.75 2Z"/></svg>', St = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M4 4a4 4 0 0 1 8 0v2h.25c.966 0 1.75.784 1.75 1.75v5.5A1.75 1.75 0 0 1 12.25 15h-8.5A1.75 1.75 0 0 1 2 13.25v-5.5C2 6.784 2.784 6 3.75 6H4Zm8.25 3.5h-8.5a.25.25 0 0 0-.25.25v5.5c0 .138.112.25.25.25h8.5a.25.25 0 0 0 .25-.25v-5.5a.25.25 0 0 0-.25-.25ZM10.5 6V4a2.5 2.5 0 1 0-5 0v2Z"/></svg>';
+  var it = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M10.68 11.74a6 6 0 0 1-7.922-8.982 6 6 0 0 1 8.982 7.922l3.04 3.04a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215ZM11.5 7a4.499 4.499 0 1 0-8.997 0A4.499 4.499 0 0 0 11.5 7Z"/></svg>';
+  var Fe = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M7.467.133a1.748 1.748 0 0 1 1.066 0l5.25 1.68A1.75 1.75 0 0 1 15 3.48V7c0 1.566-.32 3.182-1.303 4.682-.983 1.498-2.585 2.813-5.032 3.855a1.697 1.697 0 0 1-1.33 0c-2.447-1.042-4.049-2.357-5.032-3.855C1.32 10.182 1 8.566 1 7V3.48a1.75 1.75 0 0 1 1.217-1.667Zm.61 1.429a.25.25 0 0 0-.153 0l-5.25 1.68a.25.25 0 0 0-.174.238V7c0 1.358.275 2.666 1.057 3.86.784 1.194 2.121 2.34 4.366 3.297a.196.196 0 0 0 .154 0c2.245-.956 3.582-2.104 4.366-3.298C13.225 9.666 13.5 8.36 13.5 7V3.48a.251.251 0 0 0-.174-.237l-5.25-1.68ZM8.75 4.75v3a.75.75 0 0 1-1.5 0v-3a.75.75 0 0 1 1.5 0ZM9 10.5a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/></svg>', Pt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M2 2.75C2 1.784 2.784 1 3.75 1h2.5a.75.75 0 0 1 0 1.5h-2.5a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h2.5a.75.75 0 0 1 0 1.5h-2.5A1.75 1.75 0 0 1 2 13.25Zm10.44 4.5-1.97-1.97a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215l3.25 3.25a.75.75 0 0 1 0 1.06l-3.25 3.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.97-1.97H6.75a.75.75 0 0 1 0-1.5Z"/></svg>';
+  var je = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M1.705 8.005a.75.75 0 0 1 .834.656 5.5 5.5 0 0 0 9.592 2.97l-1.204-1.204a.25.25 0 0 1 .177-.427h3.646a.25.25 0 0 1 .25.25v3.646a.25.25 0 0 1-.427.177l-1.38-1.38A7.002 7.002 0 0 1 1.05 8.84a.75.75 0 0 1 .656-.834ZM8 2.5a5.487 5.487 0 0 0-4.131 1.869l1.204 1.204A.25.25 0 0 1 4.896 6H1.25A.25.25 0 0 1 1 5.75V2.104a.25.25 0 0 1 .427-.177l1.38 1.38A7.002 7.002 0 0 1 14.95 7.16a.75.75 0 0 1-1.49.178A5.5 5.5 0 0 0 8 2.5Z"/></svg>', Mt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M0 2.75C0 1.784.784 1 1.75 1h12.5c.966 0 1.75.784 1.75 1.75v10.5A1.75 1.75 0 0 1 14.25 15H1.75A1.75 1.75 0 0 1 0 13.25Zm1.75-.25a.25.25 0 0 0-.25.25v10.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25V2.75a.25.25 0 0 0-.25-.25ZM7.25 8a.749.749 0 0 1-.22.53l-2.25 2.25a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734L5.44 8 3.72 6.28a.749.749 0 0 1 .326-1.275.749.749 0 0 1 .734.215l2.25 2.25c.141.14.22.331.22.53Zm1.5 1.5h3a.75.75 0 0 1 0 1.5h-3a.75.75 0 0 1 0-1.5Z"/></svg>', Rt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M9.598 1.591a.749.749 0 0 1 .785-.175 7.001 7.001 0 1 1-8.967 8.967.75.75 0 0 1 .961-.96 5.5 5.5 0 0 0 7.046-7.046.75.75 0 0 1 .175-.786Zm1.616 1.945a7 7 0 0 1-7.678 7.678 5.499 5.499 0 1 0 7.678-7.678Z"/></svg>', It = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M8 12a4 4 0 1 1 0-8 4 4 0 0 1 0 8Zm0-1.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5Zm5.657-8.157a.75.75 0 0 1 0 1.061l-1.061 1.06a.749.749 0 0 1-1.275-.326.749.749 0 0 1 .215-.734l1.06-1.06a.75.75 0 0 1 1.06 0Zm-9.193 9.193a.75.75 0 0 1 0 1.06l-1.06 1.061a.75.75 0 1 1-1.061-1.06l1.06-1.061a.75.75 0 0 1 1.061 0ZM8 0a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0V.75A.75.75 0 0 1 8 0ZM3 8a.75.75 0 0 1-.75.75H.75a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 3 8Zm13 0a.75.75 0 0 1-.75.75h-1.5a.75.75 0 0 1 0-1.5h1.5A.75.75 0 0 1 16 8Zm-8 5a.75.75 0 0 1 .75.75v1.5a.75.75 0 0 1-1.5 0v-1.5A.75.75 0 0 1 8 13Zm3.536-1.464a.75.75 0 0 1 1.06 0l1.061 1.06a.75.75 0 0 1-1.06 1.061l-1.061-1.06a.75.75 0 0 1 0-1.061ZM2.343 2.343a.75.75 0 0 1 1.061 0l1.06 1.061a.751.751 0 0 1-.018 1.042.751.751 0 0 1-1.042.018l-1.06-1.06a.75.75 0 0 1 0-1.06Z"/></svg>';
+  var Lt = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M14.25 1c.966 0 1.75.784 1.75 1.75v7.5A1.75 1.75 0 0 1 14.25 12h-3.727c.099 1.041.52 1.872 1.292 2.757A.752.752 0 0 1 11.25 16h-6.5a.75.75 0 0 1-.565-1.243c.772-.885 1.192-1.716 1.292-2.757H1.75A1.75 1.75 0 0 1 0 10.25v-7.5C0 1.784.784 1 1.75 1ZM1.75 2.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h12.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25ZM9.018 12H6.982a5.72 5.72 0 0 1-.765 2.5h3.566a5.72 5.72 0 0 1-.765-2.5Z"/></svg>';
+  var Ut = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M5.5 4v2h7A1.5 1.5 0 0 1 14 7.5v6a1.5 1.5 0 0 1-1.5 1.5h-9A1.5 1.5 0 0 1 2 13.5v-6A1.5 1.5 0 0 1 3.499 6H4V4a4 4 0 0 1 7.371-2.154.75.75 0 0 1-1.264.808A2.5 2.5 0 0 0 5.5 4Zm-2 3.5v6h9v-6h-9Z"/></svg>', Pe = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M2.75 14A1.75 1.75 0 0 1 1 12.25v-2.5a.75.75 0 0 1 1.5 0v2.5c0 .138.112.25.25.25h10.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 1.5 0v2.5A1.75 1.75 0 0 1 13.25 14Z"/><path d="M11.78 4.72a.749.749 0 1 1-1.06 1.06L8.75 3.811V9.5a.75.75 0 0 1-1.5 0V3.811L5.28 5.78a.749.749 0 1 1-1.06-1.06l3.25-3.25a.749.749 0 0 1 1.06 0l3.25 3.25Z"/></svg>', V = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M6.457 1.047c.659-1.234 2.427-1.234 3.086 0l6.082 11.378A1.75 1.75 0 0 1 14.082 15H1.918a1.75 1.75 0 0 1-1.543-2.575Zm1.763.707a.25.25 0 0 0-.44 0L1.698 13.132a.25.25 0 0 0 .22.368h12.164a.25.25 0 0 0 .22-.368Zm.53 3.996v2.5a.75.75 0 0 1-1.5 0v-2.5a.75.75 0 0 1 1.5 0ZM9 11a1 1 0 1 1-2 0 1 1 0 0 1 2 0Z"/></svg>';
 
-  var $n = /^[a-z2-7]{26}$/;
-  function On(t) {
-    return t !== void 0 && Number.isInteger(t) && t >= 1 && t <= 7;
+  var ao = /^[a-z2-7]{26}$/;
+  function so(e) {
+    return e !== void 0 && Number.isInteger(e) && e >= 1 && e <= 7;
   }
-  function Gt(t) {
-    let a = t.split("/");
-    for (let c = a.length - 1;c >= 0; c -= 1)
-      if ($n.test(a[c]))
-        return `${a.slice(0, c + 1).join("/")}/`;
+  function Dt(e) {
+    let n = e.split("/");
+    for (let r = n.length - 1;r >= 0; r -= 1)
+      if (ao.test(n[r]))
+        return `${n.slice(0, r + 1).join("/")}/`;
     return "";
   }
-  function jn(t) {
-    let a = Gt(t);
-    if (!a)
+  function lo(e) {
+    let n = Dt(e);
+    if (!n)
       return "";
-    let c = a.slice(0, -1), i = c.lastIndexOf("/");
-    return i >= 0 ? c.slice(i + 1) : c;
+    let r = n.slice(0, -1), i = r.lastIndexOf("/");
+    return i >= 0 ? r.slice(i + 1) : r;
   }
-  function Yt(t) {
-    if (t.marker_key)
-      return t.marker_key;
-    let a = Gt(t.key);
-    if (!a)
+  function Zt(e) {
+    if (e.marker_key)
+      return e.marker_key;
+    let n = Dt(e.key);
+    if (!n)
       return "";
-    if (t.kind === "collection")
-      return `${a}.airplan-collection.json`;
-    return `${a}.airplan.json`;
+    if (e.kind === "collection")
+      return `${n}.airplan-collection.json`;
+    return `${n}.airplan.json`;
   }
-  function Oe(t) {
-    let a = Yt(t);
-    if (t.bucket && a && (t.type !== "upload" || On(t.marker_version)))
-      return `managed\x00${t.bucket}\x00${a}`;
-    return `legacy\x00${t.key}`;
+  function Te(e) {
+    let n = Zt(e);
+    if (e.bucket && n && (e.type !== "upload" || so(e.marker_version)))
+      return `managed\x00${e.bucket}\x00${n}`;
+    return `legacy\x00${e.key}`;
   }
-  function it(t) {
-    return JSON.stringify([t.profile ?? "", t.bucket ?? "", t.revision_chain_id ?? ""]);
+  function Ve(e) {
+    return JSON.stringify([e.profile ?? "", e.bucket ?? "", e.revision_chain_id ?? ""]);
   }
-  function Wt(t) {
-    return Boolean(t.revision_chain_id) && (t.revision ?? 0) > 0 && (t.latest_revision ?? 0) >= (t.revision ?? 0);
+  function Tt(e) {
+    return Boolean(e.revision_chain_id) && (e.revision ?? 0) > 0 && (e.latest_revision ?? 0) >= (e.revision ?? 0);
   }
-  function Ct(t) {
-    return Boolean(t) && t !== "0001-01-01T00:00:00Z";
+  function at(e) {
+    return Boolean(e) && e !== "0001-01-01T00:00:00Z";
   }
-  function Fn(t) {
-    delete t.protected, delete t.protected_at, delete t.protect_reason;
+  function co(e) {
+    delete e.protected, delete e.protected_at, delete e.protect_reason;
   }
-  function Xt(t) {
-    let a = new Map, c = new Map, i = new Map;
-    for (let _ = 0;_ < t.length; _ += 1) {
-      let x = t[_];
-      switch (x.type) {
+  function Nt(e) {
+    let n = new Map, r = new Map, i = new Map;
+    for (let w = 0;w < e.length; w += 1) {
+      let S = e[w];
+      switch (S.type) {
         case "upload":
         case "upgrade":
         case "link": {
-          let y = it(x);
-          if ((x.revision ?? 0) > 0 && i.get(y)?.has(x.revision))
+          let m = Ve(S);
+          if ((S.revision ?? 0) > 0 && i.get(m)?.has(S.revision))
             continue;
-          let T = { ...x };
-          if (Fn(T), (T.type === "upgrade" || T.type === "link") && Ct(T.created_at))
-            T.time = T.created_at;
-          let xe = Oe(T), de = _;
-          if (T.type === "upgrade" || T.type === "link") {
-            let we = a.get(xe);
+          let P = { ...S };
+          if (co(P), (P.type === "upgrade" || P.type === "link") && at(P.created_at))
+            P.time = P.created_at;
+          let N = Te(P), ye = w;
+          if (P.type === "upgrade" || P.type === "link") {
+            let we = n.get(N);
             if (we)
-              de = we.order;
+              ye = we.order;
           }
-          a.set(xe, { record: T, order: de });
+          n.set(N, { record: P, order: ye });
           break;
         }
         case "delete": {
-          if (x.revision_chain_id && (x.revision ?? 0) > 0) {
-            let y = it(x), T = i.get(y);
-            if (!T)
-              T = new Set, i.set(y, T);
-            T.add(x.revision);
+          if (S.revision_chain_id && (S.revision ?? 0) > 0) {
+            let m = Ve(S), P = i.get(m);
+            if (!P)
+              P = new Set, i.set(m, P);
+            P.add(S.revision);
           }
-          if (x.marker_key && x.bucket) {
-            let y = Oe(x);
-            a.delete(y), c.delete(y);
+          if (S.marker_key && S.bucket) {
+            let m = Te(S);
+            n.delete(m), r.delete(m);
             break;
           }
-          for (let [y, T] of a.entries())
-            if (T.record.key === x.key)
-              a.delete(y), c.delete(y);
+          for (let [m, P] of n.entries())
+            if (P.record.key === S.key)
+              n.delete(m), r.delete(m);
           break;
         }
         case "protect": {
-          c.set(Oe(x), {
-            at: x.time,
-            reason: x.protect_reason ?? ""
+          r.set(Te(S), {
+            at: S.time,
+            reason: S.protect_reason ?? ""
           });
           break;
         }
         case "unprotect": {
-          c.delete(Oe(x));
+          r.delete(Te(S));
           break;
         }
       }
     }
-    let u = Array.from(a.values()).sort((_, x) => _.order - x.order), f = new Map;
-    for (let _ of u)
-      if (Wt(_.record)) {
-        let x = it(_.record), y = _.record.latest_revision ?? 0;
-        if (y > (f.get(x) ?? 0))
-          f.set(x, y);
+    let l = Array.from(n.values()).sort((w, S) => w.order - S.order), f = new Map;
+    for (let w of l)
+      if (Tt(w.record)) {
+        let S = Ve(w.record), m = w.record.latest_revision ?? 0;
+        if (m > (f.get(S) ?? 0))
+          f.set(S, m);
       }
-    for (let [_, x] of f.entries()) {
-      let y = x, T = i.get(_);
-      while (y > 0 && T?.has(y))
-        y -= 1;
-      f.set(_, y);
+    for (let [w, S] of f.entries()) {
+      let m = S, P = i.get(w);
+      while (m > 0 && P?.has(m))
+        m -= 1;
+      f.set(w, m);
     }
-    let E = [];
-    for (let _ of u) {
-      let x = { ..._.record };
-      if (Wt(x)) {
-        let T = f.get(it(x)) ?? 0;
-        if (T > 0)
-          x.latest_revision = T;
+    let R = [];
+    for (let w of l) {
+      let S = { ...w.record };
+      if (Tt(S)) {
+        let P = f.get(Ve(S)) ?? 0;
+        if (P > 0)
+          S.latest_revision = P;
         else
-          delete x.latest_revision;
+          delete S.latest_revision;
       }
-      let y = c.get(Oe(x));
-      if (y) {
-        if (x.protected = !0, Ct(y.at))
-          x.protected_at = y.at;
-        if (y.reason)
-          x.protect_reason = y.reason;
+      let m = r.get(Te(S));
+      if (m) {
+        if (S.protected = !0, at(m.at))
+          S.protected_at = m.at;
+        if (m.reason)
+          S.protect_reason = m.reason;
       }
-      E.push(x);
+      R.push(S);
     }
-    return E;
+    return R;
   }
-  function je(t, a) {
-    if (t) {
-      let c = t.lastIndexOf("/");
-      if (c > 0)
-        return t.slice(0, c);
+  function Ae(e, n) {
+    if (e) {
+      let r = e.lastIndexOf("/");
+      if (r > 0)
+        return e.slice(0, r);
     }
-    return a;
+    return n;
   }
-  function Mt(t) {
-    let a = t.replace(/\/+$/, ""), c = a.lastIndexOf("/");
-    return c >= 0 ? a.slice(c + 1) : a;
+  function st(e) {
+    let n = e.replace(/\/+$/, ""), r = n.lastIndexOf("/");
+    return r >= 0 ? n.slice(r + 1) : n;
   }
-  function Qt(t) {
-    let a = Yt(t), c = jn(a || t.key) || t.key, i = je(a, t.url || t.key), u = t.kind ?? (t.marker_version === void 0 || t.marker_version === 0 ? "document" : void 0), f = u === "collection" ? "" : t.slug ?? "", E = t.title || f || Mt(t.key) || c;
+  function $t(e) {
+    let n = Zt(e), r = lo(n || e.key) || e.key, i = Ae(n, e.url || e.key), l = e.kind ?? (e.marker_version === void 0 || e.marker_version === 0 ? "document" : void 0), f = l === "collection" ? "" : e.slug ?? "", R = e.title || f || st(e.key) || r;
     return {
       source: "manifest",
-      id: c,
-      kind: u,
-      title: E,
+      id: r,
+      kind: l,
+      title: R,
       slug: f,
-      key: t.key,
-      markerKey: a,
-      url: t.url ?? "",
-      target: i || t.url || t.key,
-      bytes: t.total_bytes ?? t.bytes ?? 0,
-      objects: t.objects,
-      time: t.time,
-      protected: Boolean(t.protected),
-      protectReason: t.protect_reason,
+      key: e.key,
+      markerKey: n,
+      url: e.url ?? "",
+      target: i || e.url || e.key,
+      bytes: e.total_bytes ?? e.bytes ?? 0,
+      objects: e.objects,
+      time: e.time,
+      protected: Boolean(e.protected),
+      protectReason: e.protect_reason,
       conflict: !1,
-      format: t.format,
-      revisionChainID: t.revision_chain_id,
-      revision: t.revision,
-      latestRevision: t.latest_revision,
-      manifestRecord: t
+      format: e.format,
+      revisionChainID: e.revision_chain_id,
+      revision: e.revision,
+      latestRevision: e.latest_revision,
+      manifestRecord: e
     };
   }
-  function en(t) {
-    let a = t.key ?? "", c = t.slug ?? "", i = c || (a ? Mt(a) : "") || t.id, u = je(t.marker_key, t.url || a || t.id);
+  function Ot(e) {
+    let n = e.key ?? "", r = e.slug ?? "", i = r || (n ? st(n) : "") || e.id, l = Ae(e.marker_key, e.url || n || e.id);
     return {
       source: "storage",
-      id: t.id,
-      kind: t.kind,
+      id: e.id,
+      kind: e.kind,
       title: i,
-      slug: c,
-      key: a,
-      markerKey: t.marker_key,
-      url: t.url ?? "",
-      target: u,
-      bytes: t.bytes,
-      objects: t.objects,
-      time: t.last_modified,
-      protected: t.protected,
-      conflict: t.conflict,
-      remoteUpload: t
+      slug: r,
+      key: n,
+      markerKey: e.marker_key,
+      url: e.url ?? "",
+      target: l,
+      bytes: e.bytes,
+      objects: e.objects,
+      time: e.last_modified,
+      protected: e.protected,
+      conflict: e.conflict,
+      remoteUpload: e
     };
   }
-  function tn(t, a) {
-    let c = (a.query ?? "").trim().toLowerCase(), i = a.kind ?? "all", u = Boolean(a.protectedOnly);
-    return t.filter((f) => {
+  function Ft(e, n) {
+    let r = (n.query ?? "").trim().toLowerCase(), i = n.kind ?? "all", l = Boolean(n.protectedOnly);
+    return e.filter((f) => {
       if (i !== "all" && f.kind !== i)
         return !1;
-      if (u && !f.protected)
+      if (l && !f.protected)
         return !1;
-      if (!c)
+      if (!r)
         return !0;
       return [f.title, f.slug, f.key, f.url, f.id, f.markerKey].join(`
-`).toLowerCase().includes(c);
+`).toLowerCase().includes(r);
     });
   }
-  function st(t, a) {
-    let c = Date.parse(t), i = Date.parse(a), u = Number.isFinite(c), f = Number.isFinite(i);
-    if (u && f && c !== i)
-      return i - c;
-    if (u !== f)
-      return u ? -1 : 1;
-    return a.localeCompare(t);
+  function Ge(e, n) {
+    let r = Date.parse(e), i = Date.parse(n), l = Number.isFinite(r), f = Number.isFinite(i);
+    if (l && f && r !== i)
+      return i - r;
+    if (l !== f)
+      return l ? -1 : 1;
+    return n.localeCompare(e);
   }
-  function nn(t, a) {
-    let c = [...t];
-    return c.sort((i, u) => {
-      switch (a) {
+  function jt(e, n) {
+    let r = [...e];
+    return r.sort((i, l) => {
+      switch (n) {
         case "newest": {
-          let f = st(i.time, u.time);
-          return f !== 0 ? f : i.markerKey.localeCompare(u.markerKey);
+          let f = Ge(i.time, l.time);
+          return f !== 0 ? f : i.markerKey.localeCompare(l.markerKey);
         }
         case "oldest": {
-          let f = st(u.time, i.time);
-          return f !== 0 ? f : i.markerKey.localeCompare(u.markerKey);
+          let f = Ge(l.time, i.time);
+          return f !== 0 ? f : i.markerKey.localeCompare(l.markerKey);
         }
         case "size": {
-          if (u.bytes !== i.bytes)
-            return u.bytes - i.bytes;
-          return st(i.time, u.time);
+          if (l.bytes !== i.bytes)
+            return l.bytes - i.bytes;
+          return Ge(i.time, l.time);
         }
         case "title": {
-          let f = i.title.localeCompare(u.title, void 0, { sensitivity: "base" });
-          return f !== 0 ? f : st(i.time, u.time);
+          let f = i.title.localeCompare(l.title, void 0, { sensitivity: "base" });
+          return f !== 0 ? f : Ge(i.time, l.time);
         }
       }
-    }), c;
+    }), r;
   }
-  function A(t) {
-    if (t === void 0 || t === null || !Number.isFinite(t) || t < 0)
+  function D(e) {
+    if (e === void 0 || e === null || !Number.isFinite(e) || e < 0)
       return "—";
-    if (t === 0)
+    if (e === 0)
       return "0 B";
-    let a = ["B", "KiB", "MiB", "GiB", "TiB"], c = t, i = 0;
-    while (c >= 1024 && i < a.length - 1)
-      c /= 1024, i += 1;
+    let n = ["B", "KiB", "MiB", "GiB", "TiB"], r = e, i = 0;
+    while (r >= 1024 && i < n.length - 1)
+      r /= 1024, i += 1;
     if (i === 0)
-      return `${Math.round(c)} B`;
-    return `${c >= 100 ? c.toFixed(0) : c >= 10 ? c.toFixed(1) : c.toFixed(2)} ${a[i]}`;
+      return `${Math.round(r)} B`;
+    return `${r >= 100 ? r.toFixed(0) : r >= 10 ? r.toFixed(1) : r.toFixed(2)} ${n[i]}`;
   }
-  function ye(t) {
-    if (!Ct(t))
+  function ge(e) {
+    if (!at(e))
       return "—";
-    let a = Date.parse(t);
-    if (!Number.isFinite(a))
-      return t;
-    let c = new Date(a), i = (u) => String(u).padStart(2, "0");
-    return `${c.getUTCFullYear()}-${i(c.getUTCMonth() + 1)}-${i(c.getUTCDate())} ${i(c.getUTCHours())}:${i(c.getUTCMinutes())} UTC`;
+    let n = Date.parse(e);
+    if (!Number.isFinite(n))
+      return e;
+    let r = new Date(n), i = (l) => String(l).padStart(2, "0");
+    return `${r.getUTCFullYear()}-${i(r.getUTCMonth() + 1)}-${i(r.getUTCDate())} ${i(r.getUTCHours())}:${i(r.getUTCMinutes())} UTC`;
   }
-  function ce(t) {
-    if (!t)
+  function le(e) {
+    if (!e)
       return null;
     try {
-      let a = new URL(t);
-      if (a.protocol !== "http:" && a.protocol !== "https:")
+      let n = new URL(e);
+      if (n.protocol !== "http:" && n.protocol !== "https:")
         return null;
-      return a.href;
+      return n.href;
     } catch {
       return null;
     }
   }
-  function X(t, a = "airplan-download") {
-    if (!t)
-      return a;
-    let i = Array.from(t).filter((f) => {
-      let E = f.codePointAt(0) ?? 0;
-      return E >= 32 && E !== 127;
-    }).join("").split(/[/\\]+/).filter(Boolean), u = i[i.length - 1] ?? "";
-    if (!u || u === "." || u === "..")
-      return a;
-    return u;
+  function te(e, n = "airplan-download") {
+    if (!e)
+      return n;
+    let i = Array.from(e).filter((f) => {
+      let R = f.codePointAt(0) ?? 0;
+      return R >= 32 && R !== 127;
+    }).join("").split(/[/\\]+/).filter(Boolean), l = i[i.length - 1] ?? "";
+    if (!l || l === "." || l === "..")
+      return n;
+    return l;
   }
-  function Hn(t) {
-    if (!t)
+  function po(e) {
+    if (!e)
       return null;
-    let a = t.match(/;\s*filename\*\s*=\s*(?:UTF-8|utf-8)''([^;\r\n]+)/);
-    if (a)
+    let n = e.match(/;\s*filename\*\s*=\s*(?:UTF-8|utf-8)''([^;\r\n]+)/);
+    if (n)
       try {
-        return decodeURIComponent(a[1].trim().replace(/^"(.*)"$/, "$1"));
+        return decodeURIComponent(n[1].trim().replace(/^"(.*)"$/, "$1"));
       } catch {}
-    let c = t.match(/;\s*filename\s*=\s*"((?:\\.|[^"\\])*)"/);
-    if (c)
-      return c[1].replace(/\\(.)/g, "$1");
-    let i = t.match(/;\s*filename\s*=\s*([^;\r\n]+)/);
+    let r = e.match(/;\s*filename\s*=\s*"((?:\\.|[^"\\])*)"/);
+    if (r)
+      return r[1].replace(/\\(.)/g, "$1");
+    let i = e.match(/;\s*filename\s*=\s*([^;\r\n]+)/);
     if (i)
       return i[1].trim();
     return null;
   }
-  function an(t) {
-    let a = t.replace(/\/+$/, "");
+  function Vt(e) {
+    let n = e.replace(/\/+$/, "");
     return [
       "[profiles.server]",
       'backend = "airplan"',
-      `api_url = ${JSON.stringify(a)}`,
+      `api_url = ${JSON.stringify(n)}`,
       'api_token = "<YOUR_API_TOKEN>"'
     ].join(`
 `);
   }
-  function Rt(t) {
-    return `${t.replace(/\/+$/, "")}/mcp`;
+  function lt(e) {
+    return `${e.replace(/\/+$/, "")}/mcp`;
   }
-  function on(t) {
+  function Gt(e) {
     return JSON.stringify({
       mcpServers: {
         airplan: {
           type: "http",
-          url: Rt(t),
+          url: lt(e),
           headers: {
             Authorization: "Bearer <YOUR_API_TOKEN>"
           }
@@ -331,52 +331,52 @@
     }, null, 2);
   }
 
-  class ke extends Error {
+  class be extends Error {
     status;
     problem;
-    constructor(t, a, c) {
-      super(t);
-      this.name = "AirplanAPIError", this.status = a, this.problem = c;
+    constructor(e, n, r) {
+      super(e);
+      this.name = "AirplanAPIError", this.status = n, this.problem = r;
     }
   }
-  function F(t) {
-    if (t instanceof ke) {
-      if (t.problem) {
-        let a = [];
-        if (t.problem.title)
-          a.push(t.problem.title);
-        if (t.problem.detail)
-          a.push(t.problem.detail);
-        if (t.problem.protect_reason)
-          a.push(`Reason: ${t.problem.protect_reason}`);
-        if (a.length > 0)
-          return a.join(" — ");
-        return `${t.problem.code} (HTTP ${t.status})`;
+  function z(e) {
+    if (e instanceof be) {
+      if (e.problem) {
+        let n = [];
+        if (e.problem.title)
+          n.push(e.problem.title);
+        if (e.problem.detail)
+          n.push(e.problem.detail);
+        if (e.problem.protect_reason)
+          n.push(`Reason: ${e.problem.protect_reason}`);
+        if (n.length > 0)
+          return n.join(" — ");
+        return `${e.problem.code} (HTTP ${e.status})`;
       }
-      return t.message;
+      return e.message;
     }
-    if (t instanceof Error)
-      return t.message;
+    if (e instanceof Error)
+      return e.message;
     return "Request failed";
   }
-  function Kn(t) {
-    if (!t || typeof t !== "object")
+  function uo(e) {
+    if (!e || typeof e !== "object")
       return !1;
-    let a = t;
-    return typeof a.code === "string" && typeof a.title === "string" && typeof a.status === "number";
+    let n = e;
+    return typeof n.code === "string" && typeof n.title === "string" && typeof n.status === "number";
   }
 
-  class Lt {
+  class ct {
     token = null;
     baseUrl;
     fetchImpl;
     onUnauthorized;
-    constructor(t = {}) {
-      this.baseUrl = (t.baseUrl ?? "").replace(/\/+$/, ""), this.fetchImpl = t.fetchImpl ?? ((a, c) => globalThis.fetch(a, c)), this.onUnauthorized = t.onUnauthorized;
+    constructor(e = {}) {
+      this.baseUrl = (e.baseUrl ?? "").replace(/\/+$/, ""), this.fetchImpl = e.fetchImpl ?? ((n, r) => globalThis.fetch(n, r)), this.onUnauthorized = e.onUnauthorized;
     }
-    setToken(t) {
-      let a = t?.trim() ?? "";
-      this.token = a.length > 0 ? a : null;
+    setToken(e) {
+      let n = e?.trim() ?? "";
+      this.token = n.length > 0 ? n : null;
     }
     clearToken() {
       this.token = null;
@@ -384,51 +384,51 @@
     hasToken() {
       return this.token !== null;
     }
-    async request(t, a = {}, c = "application/json, application/problem+json", i = !0) {
-      let u = new Headers(a.headers);
-      if (!u.has("Accept"))
-        u.set("Accept", c);
+    async request(e, n = {}, r = "application/json, application/problem+json", i = !0) {
+      let l = new Headers(n.headers);
+      if (!l.has("Accept"))
+        l.set("Accept", r);
       if (this.token !== null)
-        u.set("Authorization", `Bearer ${this.token}`);
-      let f = await this.fetchImpl(`${this.baseUrl}${t}`, {
-        ...a,
-        headers: u,
+        l.set("Authorization", `Bearer ${this.token}`);
+      let f = await this.fetchImpl(`${this.baseUrl}${e}`, {
+        ...n,
+        headers: l,
         credentials: "same-origin"
       });
       if (!f.ok) {
-        let E, _ = `HTTP ${f.status}${f.statusText ? ` ${f.statusText}` : ""}`;
+        let R, w = `HTTP ${f.status}${f.statusText ? ` ${f.statusText}` : ""}`;
         if ((f.headers.get("Content-Type") ?? "").includes("json"))
           try {
-            let y = await f.json();
-            if (Kn(y))
-              E = y, _ = y.detail || y.title || _;
+            let m = await f.json();
+            if (uo(m))
+              R = m, w = m.detail || m.title || w;
           } catch {}
         else
           try {
-            let y = (await f.text()).trim();
-            if (y)
-              _ = y.slice(0, 200);
+            let m = (await f.text()).trim();
+            if (m)
+              w = m.slice(0, 200);
           } catch {}
         if (f.status === 401) {
           if (this.clearToken(), i)
             this.onUnauthorized?.();
         }
-        throw new ke(_, f.status, E);
+        throw new be(w, f.status, R);
       }
       return f;
     }
-    async requestJSON(t, a = {}, c = !0) {
-      return await (await this.request(t, a, "application/json, application/problem+json", c)).json();
+    async requestJSON(e, n = {}, r = !0) {
+      return await (await this.request(e, n, "application/json, application/problem+json", r)).json();
     }
-    postJSON(t, a) {
-      return this.requestJSON(t, {
+    postJSON(e, n) {
+      return this.requestJSON(e, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(a)
+        body: JSON.stringify(n)
       });
     }
-    capabilities(t = !0) {
-      return this.requestJSON("/api/v1/capabilities", { method: "GET" }, t);
+    capabilities(e = !0) {
+      return this.requestJSON("/api/v1/capabilities", { method: "GET" }, e);
     }
     listManifest() {
       return this.requestJSON("/api/v1/uploads", { method: "GET" });
@@ -436,1477 +436,1876 @@
     listStorage() {
       return this.requestJSON("/api/v1/storage/uploads", { method: "GET" });
     }
-    inspect(t) {
-      let a = { url_or_key: t };
-      return this.postJSON("/api/v1/uploads/inspect", a);
+    inspect(e) {
+      let n = { url_or_key: e };
+      return this.postJSON("/api/v1/uploads/inspect", n);
     }
-    async getUpload(t) {
-      let a = await this.request("/api/v1/uploads/get", {
+    async getUpload(e) {
+      let n = await this.request("/api/v1/uploads/get", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(t)
-      }, "application/octet-stream, application/problem+json, */*"), c = await a.blob(), i = a.headers.get("Content-Type") ?? "application/octet-stream", u = a.headers.get("X-Airplan-Object-Key") ?? "", f = Hn(a.headers.get("Content-Disposition")), E = X(f ?? (u ? Mt(u) : void 0));
-      return { blob: c, filename: E, contentType: i, objectKey: u };
+        body: JSON.stringify(e)
+      }, "application/octet-stream, application/problem+json, */*"), r = await n.blob(), i = n.headers.get("Content-Type") ?? "application/octet-stream", l = n.headers.get("X-Airplan-Object-Key") ?? "", f = po(n.headers.get("Content-Disposition")), R = te(f ?? (l ? st(l) : void 0));
+      return { blob: r, filename: R, contentType: i, objectKey: l };
     }
-    protect(t, a) {
-      let c = { url_or_key: t };
-      if (a && a.length > 0)
-        c.reason = a;
-      return this.postJSON("/api/v1/uploads/protect", c);
+    protect(e, n) {
+      let r = { url_or_key: e };
+      if (n && n.length > 0)
+        r.reason = n;
+      return this.postJSON("/api/v1/uploads/protect", r);
     }
-    unprotect(t) {
-      let a = { url_or_key: t };
-      return this.postJSON("/api/v1/uploads/unprotect", a);
+    unprotect(e) {
+      let n = { url_or_key: e };
+      return this.postJSON("/api/v1/uploads/unprotect", n);
     }
-    deleteUpload(t, a = !1) {
-      let c = { url_or_key: t, force: a };
-      return this.postJSON("/api/v1/uploads/delete", c);
+    deleteUpload(e, n = !1) {
+      let r = { url_or_key: e, force: n };
+      return this.postJSON("/api/v1/uploads/delete", r);
     }
-    uploadDocument(t, a) {
-      let c = new FormData;
-      if (c.append("metadata", JSON.stringify(t)), typeof Blob < "u" && a instanceof Blob) {
-        let i = a instanceof File ? X(a.name, t.name || "document.md") : X(t.name, "document.md");
-        c.append("document", a, i);
-      } else {
-        let i = a, u = X(i.filename, "document.md"), f = new Blob([i.content], {
-          type: i.contentType ?? "text/plain; charset=utf-8"
+    uploadDocument(e, n) {
+      let r = [
+        {
+          name: "metadata",
+          contentType: "application/json",
+          body: JSON.stringify(e)
+        }
+      ];
+      if (typeof Blob < "u" && n instanceof Blob) {
+        let l = n instanceof File ? n.name || e.name : e.name, f = te(l, "document.md");
+        r.push({
+          name: "document",
+          filename: f,
+          contentType: n.type || "application/octet-stream",
+          body: n
         });
-        c.append("document", f, u);
+      } else {
+        let l = n;
+        r.push({
+          name: "document",
+          filename: te(l.filename, "document.md"),
+          contentType: l.contentType ?? "text/plain; charset=utf-8",
+          body: l.content
+        });
       }
+      let i = Et(r);
       return this.requestJSON("/api/v1/uploads/documents", {
         method: "POST",
-        body: c
+        headers: { "Content-Type": i.contentType },
+        body: i.body
       });
     }
-    uploadCollection(t, a) {
-      let c = new FormData;
-      c.append("metadata", JSON.stringify(t));
-      for (let i of a)
-        c.append("files", i, X(i.name, "file"));
+    uploadCollection(e, n) {
+      let r = [
+        {
+          name: "metadata",
+          contentType: "application/json",
+          body: JSON.stringify(e)
+        }
+      ];
+      for (let l of n)
+        r.push({
+          name: "files",
+          filename: te(l.name, "file"),
+          contentType: l.type || "application/octet-stream",
+          body: l
+        });
+      let i = Et(r);
       return this.requestJSON("/api/v1/uploads/collections", {
         method: "POST",
-        body: c
+        headers: { "Content-Type": i.contentType },
+        body: i.body
       });
     }
-    sync(t) {
-      return this.postJSON("/api/v1/sync", t);
+    sync(e) {
+      return this.postJSON("/api/v1/sync", e);
     }
-    previewPurge(t) {
-      return this.postJSON("/api/v1/purge/preview", t);
+    previewPurge(e) {
+      return this.postJSON("/api/v1/purge/preview", e);
     }
-    executePurge(t) {
-      return this.postJSON("/api/v1/purge", t);
+    executePurge(e) {
+      return this.postJSON("/api/v1/purge", e);
     }
+  }
+  function fo() {
+    let e = new Uint8Array(16);
+    if (typeof globalThis.crypto?.getRandomValues === "function")
+      globalThis.crypto.getRandomValues(e);
+    else
+      for (let r = 0;r < e.length; r += 1)
+        e[r] = Math.floor(Math.random() * 256);
+    let n = "";
+    for (let r of e)
+      n += r.toString(16).padStart(2, "0");
+    return `----airplan-${n}`;
+  }
+  function Ht(e, n) {
+    let r = "";
+    for (let l = 0;l < e.length; l += 1) {
+      let f = e.charCodeAt(l);
+      if (f >= 32 && f !== 127)
+        r += e[l];
+    }
+    let i = r.trim();
+    return i.length > 0 ? i : n;
+  }
+  function At(e) {
+    return Ht(e, "").replaceAll("\\", "\\\\").replaceAll('"', "\\\"");
+  }
+  function Et(e) {
+    let n = fo(), r = [];
+    for (let l of e) {
+      let R = `Content-Disposition: form-data; name="${At(l.name) || "part"}"`;
+      if (l.filename !== void 0) {
+        let m = At(te(l.filename, "file"));
+        R += `; filename="${m}"`;
+      }
+      let w = l.contentType ?? (typeof Blob < "u" && l.body instanceof Blob && l.body.type ? l.body.type : "application/octet-stream"), S = Ht(w, "application/octet-stream");
+      if (r.push(`--${n}\r
+${R}\r
+Content-Type: ${S}\r
+\r
+`), l.body instanceof Uint8Array)
+        r.push(new Uint8Array(l.body));
+      else
+        r.push(l.body);
+      r.push(`\r
+`);
+    }
+    r.push(`--${n}--\r
+`);
+    let i = `multipart/form-data; boundary=${n}`;
+    return {
+      body: new Blob(r, { type: i }),
+      contentType: i,
+      boundary: n
+    };
+  }
+  function Kt() {
+    return { sessionGeneration: 0, inspectionGeneration: 0 };
+  }
+  function He(e) {
+    return e.sessionGeneration += 1, e.inspectionGeneration += 1, e.sessionGeneration;
+  }
+  function qt(e) {
+    return e.inspectionGeneration += 1, {
+      session: e.sessionGeneration,
+      inspection: e.inspectionGeneration
+    };
+  }
+  function B(e, n, r) {
+    return r !== "signed-out" && e.sessionGeneration === n;
+  }
+  function re(e, n, r, i) {
+    return B(e, n, i) && e.inspectionGeneration === r;
+  }
+  function zt() {
+    return {
+      targetItem: null,
+      loading: !1,
+      error: "",
+      data: null,
+      notice: "",
+      protectBusy: !1,
+      downloadingKey: null
+    };
+  }
+  function Jt(e, n, r) {
+    let i = qt(n);
+    return e.targetItem = r, e.loading = !0, e.error = "", e.data = null, e.notice = "", e.protectBusy = !1, e.downloadingKey = null, i;
+  }
+  function Ke(e, n) {
+    qt(n), e.targetItem = null, e.loading = !1, e.error = "", e.data = null, e.notice = "", e.protectBusy = !1, e.downloadingKey = null;
+  }
+  function Wt(e, n, r, i, l, f) {
+    if (!re(n, r, i, l))
+      return !1;
+    return e.data = f, !0;
+  }
+  function Yt(e, n, r, i, l, f) {
+    if (!re(n, r, i, l))
+      return !1;
+    return e.error = f, !0;
+  }
+  function Xt(e, n, r, i, l) {
+    if (!re(n, r, i, l))
+      return !1;
+    return e.loading = !1, !0;
+  }
+  function Qt(e, n, r, i, l, f, R) {
+    if (!re(n, r, i, l))
+      return !1;
+    return e.notice = f, e.data = R, !0;
+  }
+  function en(e, n, r, i, l, f) {
+    if (!re(n, r, i, l))
+      return !1;
+    return e.error = f, !0;
+  }
+  function tn(e, n, r, i, l) {
+    if (!re(n, r, i, l))
+      return !1;
+    return e.protectBusy = !1, !0;
+  }
+  function nn(e, n, r, i, l, f) {
+    if (!re(n, r, i, l))
+      return !1;
+    return e.error = f, !0;
+  }
+  function on(e, n, r, i, l) {
+    if (!re(n, r, i, l))
+      return !1;
+    return e.downloadingKey = null, !0;
+  }
+  function Bt() {
+    return {
+      items: [],
+      warnings: [],
+      loaded: !1,
+      loading: !1,
+      error: "",
+      requestGen: 0
+    };
+  }
+  function rn() {
+    return {
+      manifest: Bt(),
+      storage: Bt(),
+      notice: ""
+    };
+  }
+  function an(e, n = ["manifest", "storage"]) {
+    for (let r of n) {
+      let i = e[r];
+      i.loaded = !1, i.loading = !1, i.requestGen += 1;
+    }
+  }
+  function sn(e) {
+    for (let n of ["manifest", "storage"]) {
+      let r = e[n];
+      r.items = [], r.warnings = [], r.loaded = !1, r.loading = !1, r.error = "", r.requestGen += 1;
+    }
+    e.notice = "";
+  }
+  function ln(e, n) {
+    let r = e[n];
+    return r.requestGen += 1, r.loading = !0, r.error = "", { requestGen: r.requestGen };
+  }
+  function dt(e, n, r, i, l, f, R, w) {
+    let S = e[r];
+    if (!B(n, l, f) || S.requestGen !== i)
+      return !1;
+    return S.items = R, S.warnings = w, S.loaded = !0, !0;
+  }
+  function cn(e, n, r, i, l, f, R) {
+    let w = e[r];
+    if (!B(n, l, f) || w.requestGen !== i)
+      return !1;
+    return w.error = R, !0;
+  }
+  function dn(e, n, r, i, l, f) {
+    let R = e[r];
+    if (!B(n, l, f) || R.requestGen !== i)
+      return !1;
+    return R.loading = !1, !0;
+  }
+  function pn() {
+    return {
+      source: "manifest",
+      createdBefore: "",
+      slug: "",
+      all: !1,
+      includeVersioned: !1,
+      previewBusy: !1,
+      executeBusy: !1,
+      error: "",
+      generation: 0,
+      reviewed: null,
+      pendingConfirm: null,
+      result: null
+    };
+  }
+  function un(e) {
+    e.generation += 1, e.previewBusy = !1, e.executeBusy = !1, e.error = "", e.reviewed = null, e.pendingConfirm = null, e.result = null;
+  }
+  function ve(e) {
+    if (e.pendingConfirm === null)
+      return !1;
+    return e.pendingConfirm = null, !0;
+  }
+  function fn(e) {
+    return e.generation += 1, e.reviewed = null, e.pendingConfirm = null, e.result = null, e.error = "", e.generation;
+  }
+  function mn(e, n, r, i, l, f, R) {
+    if (!B(n, i, l) || e.generation !== r)
+      return !1;
+    return e.reviewed = {
+      preview: f,
+      includeVersioned: R,
+      selectedIDs: new Set(f.candidates.map((w) => w.upload_id))
+    }, e.pendingConfirm = null, !0;
+  }
+  function gn(e, n, r, i, l, f) {
+    if (!B(n, i, l) || e.generation !== r)
+      return !1;
+    return e.error = f, !0;
+  }
+  function bn(e, n, r, i, l) {
+    if (!B(n, i, l) || e.generation !== r)
+      return !1;
+    return e.previewBusy = !1, !0;
+  }
+  function vn(e, n, r) {
+    if (!e.reviewed || e.previewBusy || e.executeBusy)
+      return;
+    if (r)
+      e.reviewed.selectedIDs.add(n);
+    else
+      e.reviewed.selectedIDs.delete(n);
+    e.pendingConfirm = null;
+  }
+  function hn(e) {
+    if (!e.reviewed || e.previewBusy || e.executeBusy)
+      return;
+    e.reviewed.selectedIDs = new Set(e.reviewed.preview.candidates.map((n) => n.upload_id)), e.pendingConfirm = null;
+  }
+  function yn(e) {
+    if (!e.reviewed || e.previewBusy || e.executeBusy)
+      return;
+    e.reviewed.selectedIDs = new Set, e.pendingConfirm = null;
+  }
+  function wn(e) {
+    if (!e.reviewed || e.previewBusy || e.executeBusy || e.reviewed.selectedIDs.size === 0)
+      return !1;
+    return e.pendingConfirm = {
+      uploadIDs: Array.from(e.reviewed.selectedIDs),
+      includeVersioned: e.reviewed.includeVersioned
+    }, !0;
+  }
+  function xn(e) {
+    let n = e.pendingConfirm;
+    if (!n || n.uploadIDs.length === 0 || e.previewBusy || e.executeBusy)
+      return null;
+    return e.generation += 1, e.executeBusy = !0, e.error = "", {
+      generation: e.generation,
+      plan: {
+        uploadIDs: [...n.uploadIDs],
+        includeVersioned: n.includeVersioned
+      }
+    };
+  }
+  function kn(e, n, r, i, l, f) {
+    if (!B(n, i, l) || e.generation !== r)
+      return !1;
+    return e.reviewed = null, e.pendingConfirm = null, e.result = f, !0;
+  }
+  function _n(e, n, r, i, l, f) {
+    if (!B(n, i, l) || e.generation !== r)
+      return !1;
+    return e.error = f, !0;
+  }
+  function Cn(e, n, r, i, l) {
+    if (!B(n, i, l) || e.generation !== r)
+      return !1;
+    return e.executeBusy = !1, !0;
+  }
+  function Sn(e, n) {
+    if (e.inputMode === "write")
+      return n.inputMode === "write" && n.content === e.content;
+    return n.inputMode === "file" && n.file === e.file;
+  }
+  function Pn(e, n) {
+    if (e.length !== n.length)
+      return !1;
+    for (let r = 0;r < e.length; r += 1)
+      if (e[r] !== n[r])
+        return !1;
+    return !0;
   }
 
-  var rn = new Map, qn = new DOMParser, Pt = new WeakMap;
-  function W(t) {
-    let a = rn.get(t);
-    if (!a)
-      a = qn.parseFromString(t, "image/svg+xml").documentElement, rn.set(t, a);
-    return document.importNode(a, !0);
+  var Mn = new Map, mo = new DOMParser, pt = new WeakMap;
+  function X(e) {
+    let n = Mn.get(e);
+    if (!n)
+      n = mo.parseFromString(e, "image/svg+xml").documentElement, Mn.set(e, n);
+    return document.importNode(n, !0);
   }
-  function Tt(t) {
-    t.replaceChildren();
+  function ut(e) {
+    e.replaceChildren();
   }
-  function e(t, a, c) {
-    let i = document.createElement(t);
-    if (a)
-      i.className = a;
-    if (c !== void 0)
-      i.textContent = c;
+  function t(e, n, r) {
+    let i = document.createElement(e);
+    if (n)
+      i.className = n;
+    if (r !== void 0)
+      i.textContent = r;
     return i;
   }
-  function R(t) {
-    let a = document.createElement("button");
-    if (a.type = t.type ?? "button", t.className)
-      a.className = t.className;
-    if (t.title)
-      a.title = t.title;
-    if (t.ariaLabel)
-      a.setAttribute("aria-label", t.ariaLabel);
-    if (t.disabled)
-      a.disabled = !0;
-    if (t.icon)
-      a.append(W(t.icon));
-    if (t.label !== void 0) {
-      let c = e("span", "btn-label", t.label);
-      a.append(c);
+  function T(e) {
+    let n = document.createElement("button");
+    if (n.type = e.type ?? "button", e.className)
+      n.className = e.className;
+    if (e.title)
+      n.title = e.title;
+    if (e.ariaLabel)
+      n.setAttribute("aria-label", e.ariaLabel);
+    if (e.disabled)
+      n.disabled = !0;
+    if (e.icon)
+      n.append(X(e.icon));
+    if (e.label !== void 0) {
+      let r = t("span", "btn-label", e.label);
+      n.append(r);
     }
-    if (t.onClick)
-      a.addEventListener("click", t.onClick);
-    return a;
+    if (e.onClick)
+      n.addEventListener("click", e.onClick);
+    return n;
   }
-  function _e(t, a = "Copy", c = "Copied", i = "btn btn-ghost btn-sm") {
-    let u = e("button", i);
-    u.type = "button", u.title = a, u.setAttribute("aria-label", a), u.append(W(Bt), W(Nt), W($t));
-    let f = e("span", "btn-label", a);
-    return u.append(f), u.addEventListener("click", () => {
-      Vn(u, f, t(), a, c);
-    }), u;
+  function he(e, n = "Copy", r = "Copied", i = "btn btn-ghost btn-sm") {
+    let l = t("button", i);
+    l.type = "button", l.title = n, l.setAttribute("aria-label", n), l.append(X(xt), X(wt), X(kt));
+    let f = t("span", "btn-label", n);
+    return l.append(f), l.addEventListener("click", () => {
+      go(l, f, e(), n, r);
+    }), l;
   }
-  async function Vn(t, a, c, i, u) {
-    let f = Pt.get(t);
+  async function go(e, n, r, i, l) {
+    let f = pt.get(e);
     if (f !== void 0)
       window.clearTimeout(f);
-    let E = !1;
+    let R = !1;
     if (navigator.clipboard && typeof navigator.clipboard.writeText === "function")
       try {
-        await navigator.clipboard.writeText(c), E = !0;
+        await navigator.clipboard.writeText(r), R = !0;
       } catch {
-        E = !1;
+        R = !1;
       }
-    if (t.classList.remove("is-copied", "is-failed"), E)
-      t.classList.add("is-copied"), a.textContent = u;
+    if (e.classList.remove("is-copied", "is-failed"), R)
+      e.classList.add("is-copied"), n.textContent = l;
     else
-      t.classList.add("is-failed"), a.textContent = "Copy failed";
-    let _ = window.setTimeout(() => {
-      t.classList.remove("is-copied", "is-failed"), a.textContent = i, Pt.delete(t);
+      e.classList.add("is-failed"), n.textContent = "Copy failed";
+    let w = window.setTimeout(() => {
+      e.classList.remove("is-copied", "is-failed"), n.textContent = i, pt.delete(e);
     }, 1500);
-    Pt.set(t, _);
+    pt.set(e, w);
   }
-  function P(t, a = "neutral", c) {
-    let i = e("span", `badge badge--${a}`);
-    if (c)
-      i.append(W(c));
-    return i.append(e("span", void 0, t)), i;
+  function E(e, n = "neutral", r) {
+    let i = t("span", `badge badge--${n}`);
+    if (r)
+      i.append(X(r));
+    return i.append(t("span", void 0, e)), i;
   }
-  function U(t, a, c) {
-    let i = e("div", `alert alert--${t}`);
-    if (i.setAttribute("role", t === "danger" ? "alert" : "status"), c)
-      i.append(W(c));
-    let u = e("div", "alert-body", a);
-    return i.append(u), i;
+  function Z(e, n, r) {
+    let i = t("div", `alert alert--${e}`);
+    if (i.setAttribute("role", e === "danger" ? "alert" : "status"), r)
+      i.append(X(r));
+    let l = t("div", "alert-body", n);
+    return i.append(l), i;
   }
-  function ae(t, a, c = "btn btn-ghost btn-sm", i) {
-    let u = ce(t);
-    if (!u)
+  function ie(e, n, r = "btn btn-ghost btn-sm", i) {
+    let l = le(e);
+    if (!l)
       return null;
     let f = document.createElement("a");
-    if (f.href = u, f.target = "_blank", f.rel = "noopener noreferrer", f.className = c, i)
-      f.append(W(i));
-    return f.append(e("span", void 0, a)), f;
+    if (f.href = l, f.target = "_blank", f.rel = "noopener noreferrer", f.className = r, i)
+      f.append(X(i));
+    return f.append(t("span", void 0, n)), f;
   }
-  function sn(t, a) {
-    let c = X(a), i = URL.createObjectURL(t), u = document.createElement("a");
-    u.href = i, u.download = c, u.hidden = !0, document.body.append(u), u.click(), u.remove(), window.setTimeout(() => {
+  function Rn(e, n) {
+    let r = te(n), i = URL.createObjectURL(e), l = document.createElement("a");
+    l.href = i, l.download = r, l.hidden = !0, document.body.append(l), l.click(), l.remove(), window.setTimeout(() => {
       URL.revokeObjectURL(i);
     }, 1000);
   }
 
-  var cn = "airplan-ui-mode";
-  function zn() {
+  var Ln = "airplan-ui-mode";
+  function bo() {
     try {
-      let t = window.localStorage.getItem(cn);
-      if (t === "light" || t === "dark" || t === "system")
-        return t;
+      let e = window.localStorage.getItem(Ln);
+      if (e === "light" || e === "dark" || e === "system")
+        return e;
     } catch {}
     return "system";
   }
-  function Jn(t) {
+  function vo(e) {
     try {
-      window.localStorage.setItem(cn, t);
+      window.localStorage.setItem(Ln, e);
     } catch {}
   }
-  function ln(t) {
-    document.documentElement.dataset.uiTheme = t;
+  function In(e) {
+    document.documentElement.dataset.uiTheme = e;
   }
-  function Wn() {
-    let t = document.getElementById("app");
-    if (!t)
+  function ho() {
+    let e = document.getElementById("app");
+    if (!e)
       return;
-    let a = t, c = zn();
-    ln(c);
-    let i = "booting", u = "", f = "", E = !1, _ = null, x = "uploads", y = "manifest", T = [], xe = [], de = !1, we = [], lt = [], Fe = !1, Ce = !1, Ue = "", He = "", ct = "", dt = "all", pt = !1, ut = "newest", H = null, Ke = !1, K = "", q = null, se = "", pe = !1, Q = null, V = null, ue = !1, ee = !1, me = "", mt = "document", oe = "write", ft = "plan.md", Me = "", Re = "", te = null, qe = "", Ve = "", ze = "", Je = "", B = [], We = "", Ge = "", re = !1, G = "", fe = null, Ye = !0, gt = !1, Le = !1, Se = "", D = null, bt = "manifest", Xe = "", Qe = "", et = !1, tt = !1, nt = !1, le = !1, ge = !1, ie = "", Ie = null, Y = new Set, De = null, be = e("div", "uploads-results"), S = new Lt({
+    let n = e, r = bo();
+    In(r);
+    let i = "booting", l = "", f = "", R = !1, w = null, S = "uploads", m = Kt(), P = "manifest", N = rn(), ye = "", we = "all", qe = !1, ze = "newest", k = zt(), J = null, ce = !1, ne = !1, de = "", Je = "document", oe = "write", We = "plan.md", xe = "", ae = "", W = null, Ee = "", Be = "", De = "", Ze = "", G = [], Ne = "", $e = "", I = !1, Q = "", pe = null, Ye = !0, Xe = !1, se = !1, Me = "", j = null, x = pn(), ue = t("div", "uploads-results"), O = new ct({
       onUnauthorized: () => {
-        Et(), i = "signed-out", u = "", f = "Session unauthorized or token rejected. Enter a bearer token to continue.", b();
+        ft(), i = "signed-out", l = "", f = "Session unauthorized or token rejected. Enter a bearer token to continue.", h();
       }
     });
-    function Et() {
-      S.clearToken(), _ = null, T = [], xe = [], de = !1, we = [], lt = [], Fe = !1, Ce = !1, Ue = "", He = "", H = null, Ke = !1, K = "", q = null, se = "", V = null, ue = !1, ee = !1, me = "", Re = "", te = null, B = [], re = !1, G = "", fe = null, D = null, Se = "", Ie = null, Y = new Set, De = null, ie = "", ge = !1;
+    function ke(o = ["manifest", "storage"]) {
+      an(N, o);
     }
-    function dn(n) {
-      c = n, ln(n), Jn(n), b();
+    function ft() {
+      He(m), O.clearToken(), w = null, sn(N), Ke(k, m), J = null, ce = !1, ne = !1, de = "", ae = "", W = null, G = [], I = !1, Q = "", pe = null, se = !1, j = null, Me = "", un(x);
     }
-    function vt() {
-      let n = e("div", "mode-toggle");
-      n.setAttribute("role", "group"), n.setAttribute("aria-label", "Theme mode");
-      let r = [
-        { mode: "system", label: "System", icon: zt },
-        { mode: "light", label: "Light", icon: Vt },
-        { mode: "dark", label: "Dark", icon: qt }
+    function Un(o) {
+      r = o, In(o), vo(o), h();
+    }
+    function Qe() {
+      let o = t("div", "mode-toggle");
+      o.setAttribute("role", "group"), o.setAttribute("aria-label", "Theme mode");
+      let a = [
+        { mode: "system", label: "System", icon: Lt },
+        { mode: "light", label: "Light", icon: It },
+        { mode: "dark", label: "Dark", icon: Rt }
       ];
-      for (let l of r) {
-        let m = c === l.mode, p = R({
-          className: m ? "active" : void 0,
-          icon: l.icon,
-          label: l.label,
-          ariaLabel: `${l.label} theme`,
-          onClick: () => dn(l.mode)
+      for (let c of a) {
+        let d = r === c.mode, p = T({
+          className: d ? "active" : void 0,
+          icon: c.icon,
+          label: c.label,
+          ariaLabel: `${c.label} theme`,
+          onClick: () => Un(c.mode)
         });
-        p.setAttribute("aria-pressed", String(m)), n.append(p);
+        p.setAttribute("aria-pressed", String(d)), o.append(p);
       }
-      return n;
+      return o;
     }
-    async function pn() {
-      i = "booting", b();
+    async function Tn() {
+      let o = He(m);
+      i = "booting", h();
       try {
-        _ = await S.capabilities(!1), i = "ambient", b(), await ne(y);
-      } catch (n) {
-        if (n instanceof ke && n.status === 401) {
-          i = "signed-out", u = "", f = "", b();
+        let a = await O.capabilities(!1);
+        if (m.sessionGeneration !== o)
+          return;
+        w = a, i = "ambient", h(), await ee(P);
+      } catch (a) {
+        if (m.sessionGeneration !== o)
+          return;
+        if (a instanceof be && a.status === 401) {
+          i = "signed-out", l = "", f = "", h();
           return;
         }
-        i = "signed-out", u = F(n), b();
+        i = "signed-out", l = z(a), h();
       }
     }
-    async function un(n) {
-      let r = n.trim();
-      if (!r) {
-        u = "Enter a bearer token to continue.", b();
+    async function An(o) {
+      let a = o.trim();
+      if (!a) {
+        l = "Enter a bearer token to continue.", h();
         return;
       }
-      E = !0, u = "", f = "", S.setToken(r), b();
+      let c = He(m);
+      R = !0, l = "", f = "", O.setToken(a), h();
       try {
-        _ = await S.capabilities(!1), i = "token", E = !1, x = "uploads", b(), await ne(y);
-      } catch (l) {
-        if (S.clearToken(), E = !1, i = "signed-out", l instanceof ke && l.status === 401)
-          u = "Bearer token was rejected by the server.";
+        let d = await O.capabilities(!1);
+        if (m.sessionGeneration !== c)
+          return;
+        w = d, i = "token", R = !1, S = "uploads", h(), await ee(P);
+      } catch (d) {
+        if (m.sessionGeneration !== c)
+          return;
+        if (O.clearToken(), R = !1, i = "signed-out", d instanceof be && d.status === 401)
+          l = "Bearer token was rejected by the server.";
         else
-          u = F(l);
-        b();
+          l = z(d);
+        h();
       }
     }
-    function mn() {
-      Et(), i = "signed-out", f = "Signed out. In-memory token and cached state cleared.", u = "", b();
+    function En() {
+      ft(), i = "signed-out", f = "Signed out. In-memory token and cached state cleared.", l = "", h();
     }
-    async function ne(n) {
-      Ce = !0, Ue = "", Pe();
+    async function ee(o) {
+      let a = m.sessionGeneration, { requestGen: c } = ln(N, o);
+      _e();
       try {
-        if (n === "manifest") {
-          let r = await S.listManifest();
-          T = Xt(r.records).map(Qt), xe = r.warnings, de = !0;
+        if (o === "manifest") {
+          let d = await O.listManifest(), p = Nt(d.records);
+          dt(N, m, o, c, a, i, p.map($t), d.warnings);
         } else {
-          let r = await S.listStorage();
-          we = r.uploads.map(en), lt = r.warnings, Fe = !0;
+          let d = await O.listStorage();
+          dt(N, m, o, c, a, i, d.uploads.map(Ot), d.warnings);
         }
-      } catch (r) {
-        if (i === "signed-out")
-          return;
-        Ue = F(r);
+      } catch (d) {
+        cn(N, m, o, c, a, i, z(d));
       } finally {
-        if (Ce = !1, i !== "signed-out")
-          b();
+        if (dn(N, m, o, c, a, i))
+          h();
       }
     }
-    async function At(n) {
-      H = n, Ke = !0, K = "", q = null, se = "", b();
+    async function mt(o) {
+      let { session: a, inspection: c } = Jt(k, m, o);
+      h();
       try {
-        q = await S.inspect(n.target);
-      } catch (r) {
-        if (i === "signed-out")
-          return;
-        K = F(r);
+        let d = await O.inspect(o.target);
+        Wt(k, m, a, c, i, d);
+      } catch (d) {
+        Yt(k, m, a, c, i, z(d));
       } finally {
-        if (Ke = !1, i !== "signed-out")
-          b();
+        if (Xt(k, m, a, c, i))
+          h();
       }
     }
-    function ht() {
-      H = null, q = null, K = "", se = "", b();
+    function et() {
+      Ke(k, m), h();
     }
-    async function at(n, r) {
-      Q = n, K = "", b();
+    async function Oe(o, a) {
+      let { sessionGeneration: c, inspectionGeneration: d } = m;
+      k.downloadingKey = o, k.error = "", h();
       try {
-        let l = await S.getUpload(r);
-        sn(l.blob, l.filename);
-      } catch (l) {
-        if (i === "signed-out")
+        let p = await O.getUpload(a);
+        if (!B(m, c, i))
           return;
-        K = F(l);
+        Rn(p.blob, p.filename);
+      } catch (p) {
+        nn(k, m, c, d, i, z(p));
       } finally {
-        if (Q = null, i !== "signed-out")
-          b();
+        if (on(k, m, c, d, i))
+          h();
       }
     }
-    async function Ut(n, r) {
-      if (!q)
+    async function gt(o, a) {
+      if (!k.data)
         return;
-      let l = je(q.marker_key, q.id);
-      pe = !0, K = "", se = "", b();
+      let { sessionGeneration: c, inspectionGeneration: d } = m, p = Ae(k.data.marker_key, k.data.id);
+      k.protectBusy = !0, k.error = "", k.notice = "", h();
       try {
-        if (n)
-          await S.protect(l, r.trim() || void 0), se = "Upload marked as purge-protected.";
+        if (o)
+          await O.protect(p, a.trim() || void 0);
         else
-          await S.unprotect(l), se = "Purge protection removed.";
-        q = await S.inspect(l), await ne(y);
-      } catch (m) {
-        if (i === "signed-out")
-          return;
-        K = F(m);
+          await O.unprotect(p);
+        if (B(m, c, i))
+          ke();
+        if (re(m, c, d, i)) {
+          let s = await O.inspect(p);
+          Qt(k, m, c, d, i, o ? "Upload marked as purge-protected." : "Purge protection removed.", s);
+        }
+        if (B(m, c, i))
+          await ee(P);
+      } catch (s) {
+        en(k, m, c, d, i, z(s));
       } finally {
-        if (pe = !1, i !== "signed-out")
-          b();
+        if (tn(k, m, c, d, i))
+          h();
       }
     }
-    function St(n) {
-      V = n, ue = !1, ee = !1, me = "", b();
+    function bt(o) {
+      J = o, ce = !1, ne = !1, de = "", h();
     }
-    async function fn() {
-      if (!V)
+    async function Bn() {
+      if (!J)
         return;
-      let n = V;
-      ee = !0, me = "", b();
+      let o = m.sessionGeneration, a = J, c = ce;
+      ne = !0, de = "", h();
       try {
-        if (await S.deleteUpload(n.target, ue), V = null, ue = !1, H && H.target === n.target)
-          H = null, q = null;
-        He = `Deleted ${n.label}.`, await ne(y);
-      } catch (r) {
-        if (i === "signed-out")
+        if (await O.deleteUpload(a.target, c), !B(m, o, i))
           return;
-        if (r instanceof ke && r.problem?.code === "upload_protected")
-          V = {
-            ...n,
+        if (J = null, ce = !1, k.targetItem && k.targetItem.target === a.target)
+          Ke(k, m);
+        N.notice = `Deleted ${a.label}.`, ke(), await ee(P);
+      } catch (d) {
+        if (!B(m, o, i))
+          return;
+        if (d instanceof be && d.problem?.code === "upload_protected")
+          J = {
+            ...a,
             isProtected: !0,
-            protectReason: r.problem.protect_reason ?? n.protectReason
-          }, me = F(r);
+            protectReason: d.problem.protect_reason ?? a.protectReason
+          }, de = z(d);
         else
-          me = F(r);
+          de = z(d);
       } finally {
-        if (ee = !1, i !== "signed-out")
-          b();
+        if (B(m, o, i))
+          ne = !1, h();
       }
     }
-    async function gn() {
-      if (G = "", fe = null, oe === "file" && !te) {
-        G = "Select a document file to upload.", b();
+    async function Dn() {
+      if (I)
+        return;
+      if (Q = "", pe = null, oe === "file" && !W) {
+        Q = "Select a document file to upload.", h();
         return;
       }
-      if (oe === "write" && Re.length === 0) {
-        G = "Enter document content to publish.", b();
+      if (oe === "write" && ae.length === 0) {
+        Q = "Enter document content to publish.", h();
         return;
       }
-      let n = {}, r = oe === "file" ? te.name : ft.trim() || "plan.md";
-      if (r)
-        n.name = r;
-      if (oe === "write" && Me)
-        n.format = Me;
-      if (qe.trim())
-        n.title = qe.trim();
-      if (Ve.trim())
-        n.slug = Ve.trim();
-      if (ze.trim())
-        n.lang = ze.trim();
-      if (Je.trim())
-        n.repository_url = Je.trim();
-      re = !0, b();
+      let o = {}, a = oe === "file" ? W.name : We.trim() || "plan.md";
+      if (a)
+        o.name = a;
+      if (oe === "write" && xe)
+        o.format = xe;
+      if (Ee.trim())
+        o.title = Ee.trim();
+      if (Be.trim())
+        o.slug = Be.trim();
+      if (De.trim())
+        o.lang = De.trim();
+      if (Ze.trim())
+        o.repository_url = Ze.trim();
+      let c = m.sessionGeneration, d = {
+        inputMode: oe,
+        content: ae,
+        file: W
+      }, p = oe === "file" ? W : {
+        filename: a,
+        content: ae,
+        contentType: xe === "html" ? "text/html; charset=utf-8" : xe === "md" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8"
+      };
+      I = !0, h();
       try {
-        let l = oe === "file" ? te : {
-          filename: r,
-          content: Re,
-          contentType: Me === "html" ? "text/html; charset=utf-8" : Me === "md" ? "text/markdown; charset=utf-8" : "text/plain; charset=utf-8"
-        };
-        if (fe = await S.uploadDocument(n, l), oe === "write")
-          Re = "";
-        else
-          te = null;
-        await ne(y);
-      } catch (l) {
-        if (i === "signed-out")
+        let s = await O.uploadDocument(o, p);
+        if (!B(m, c, i))
           return;
-        G = F(l);
+        if (pe = s, Sn(d, {
+          inputMode: oe,
+          content: ae,
+          file: W
+        }))
+          if (d.inputMode === "write")
+            ae = "";
+          else
+            W = null;
+        ke(), await ee(P);
+      } catch (s) {
+        if (!B(m, c, i))
+          return;
+        Q = z(s);
       } finally {
-        if (re = !1, i !== "signed-out")
-          b();
+        if (B(m, c, i))
+          I = !1, h();
       }
     }
-    async function bn() {
-      if (G = "", fe = null, B.length === 0) {
-        G = "Select at least one file for the collection.", b();
+    async function Zn() {
+      if (I)
+        return;
+      if (Q = "", pe = null, G.length === 0) {
+        Q = "Select at least one file for the collection.", h();
         return;
       }
-      let n = {};
-      if (We.trim())
-        n.title = We.trim();
-      if (Ge.trim())
-        n.repository_url = Ge.trim();
-      re = !0, b();
+      let o = {};
+      if (Ne.trim())
+        o.title = Ne.trim();
+      if ($e.trim())
+        o.repository_url = $e.trim();
+      let a = m.sessionGeneration, c = [...G];
+      I = !0, h();
       try {
-        fe = await S.uploadCollection(n, B), B = [], await ne(y);
-      } catch (r) {
-        if (i === "signed-out")
+        let d = await O.uploadCollection(o, c);
+        if (!B(m, a, i))
           return;
-        G = F(r);
+        if (pe = d, Pn(c, G))
+          G = [];
+        ke(), await ee(P);
+      } catch (d) {
+        if (!B(m, a, i))
+          return;
+        Q = z(d);
       } finally {
-        if (re = !1, i !== "signed-out")
-          b();
+        if (B(m, a, i))
+          I = !1, h();
       }
     }
-    async function vn() {
-      Le = !0, Se = "", b();
+    async function Nn() {
+      if (se)
+        return;
+      let o = m.sessionGeneration, a = Ye;
+      se = !0, Me = "", h();
       try {
-        if (D = await S.sync({
-          dry_run: Ye,
-          prune: gt
-        }), !Ye)
-          await ne("manifest");
-      } catch (n) {
-        if (i === "signed-out")
+        let c = await O.sync({
+          dry_run: a,
+          prune: Xe
+        });
+        if (!B(m, o, i))
           return;
-        Se = F(n);
+        if (j = c, !a)
+          ke(["manifest"]), await ee("manifest");
+      } catch (c) {
+        if (!B(m, o, i))
+          return;
+        Me = z(c);
       } finally {
-        if (Le = !1, i !== "signed-out")
-          b();
+        if (B(m, o, i))
+          se = !1, h();
       }
     }
-    async function hn() {
-      ie = "", De = null, ge = !1;
-      let n;
-      if (Xe.trim()) {
-        let r = new Date(Xe.trim());
-        if (Number.isNaN(r.getTime())) {
-          ie = "Invalid Created before date/time.", b();
+    async function $n() {
+      if (x.executeBusy)
+        return;
+      let o = fn(x), a = m.sessionGeneration, c;
+      if (x.createdBefore.trim()) {
+        let b = new Date(x.createdBefore.trim());
+        if (Number.isNaN(b.getTime())) {
+          x.error = "Invalid Created before date/time.", h();
           return;
         }
-        n = r.toISOString();
+        c = b.toISOString();
       }
-      if (!et && !n && !Qe.trim()) {
-        ie = "Specify Created before, a Slug filter, or check All uploads.", b();
+      let d = x.slug.trim() || void 0, { all: p, source: s, includeVersioned: u } = x;
+      if (!p && !c && !d) {
+        x.error = "Specify Created before, a Slug filter, or check All uploads.", h();
         return;
       }
-      nt = !0, b();
+      x.previewBusy = !0, h();
       try {
-        let r = await S.previewPurge({
-          source: bt,
-          created_before: n,
-          slug: Qe.trim() || void 0,
-          all: et,
-          include_versioned: tt
+        let b = await O.previewPurge({
+          source: s,
+          created_before: c,
+          slug: d,
+          all: p,
+          include_versioned: u
         });
-        Ie = r, Y = new Set(r.candidates.map((l) => l.upload_id));
-      } catch (r) {
-        if (i === "signed-out")
-          return;
-        ie = F(r);
+        mn(x, m, o, a, i, b, u);
+      } catch (b) {
+        gn(x, m, o, a, i, z(b));
       } finally {
-        if (nt = !1, i !== "signed-out")
-          b();
+        if (bn(x, m, o, a, i))
+          h();
       }
     }
-    async function yn() {
-      if (Y.size === 0)
+    async function On() {
+      let o = m.sessionGeneration, a = xn(x);
+      if (!a)
         return;
-      le = !0, ie = "", b();
+      let { generation: c, plan: d } = a;
+      h();
       try {
-        De = await S.executePurge({
-          upload_ids: Array.from(Y),
-          include_versioned: tt
-        }), ge = !1, Ie = null, Y = new Set, await ne(y);
-      } catch (n) {
-        if (i === "signed-out")
-          return;
-        ie = F(n);
+        let p = await O.executePurge({
+          upload_ids: d.uploadIDs,
+          include_versioned: d.includeVersioned
+        });
+        if (kn(x, m, c, o, i, p))
+          ke(), await ee(P);
+      } catch (p) {
+        _n(x, m, c, o, i, z(p));
       } finally {
-        if (le = !1, i !== "signed-out")
-          b();
+        if (Cn(x, m, c, o, i))
+          h();
       }
     }
-    function b() {
-      if (Tt(a), i === "booting") {
-        a.append(kn());
+    function h() {
+      if (ut(n), i === "booting") {
+        n.append(Fn());
         return;
       }
       if (i === "signed-out") {
-        a.append(_n());
+        n.append(jn());
         return;
       }
-      let n = e("div", "ui-shell");
-      if (n.append(xn(), wn()), H !== null)
-        n.append(Rn());
-      if (V !== null)
-        n.append(Pn());
-      a.append(n);
+      let o = t("div", "ui-shell");
+      if (o.append(Vn(), Gn()), k.targetItem !== null)
+        o.append(qn());
+      if (J !== null)
+        o.append(Jn());
+      n.append(o);
     }
-    function kn() {
-      let n = e("main", "auth-screen"), r = e("section", "card auth-card"), l = e("div", "auth-card-top");
-      return l.append(e("h1", "brand-title", "Airplan"), vt()), r.append(l, e("p", "muted-copy", "Checking server access…")), n.append(r), n;
+    function Fn() {
+      let o = t("main", "auth-screen"), a = t("section", "card auth-card"), c = t("div", "auth-card-top");
+      return c.append(t("h1", "brand-title", "Airplan"), Qe()), a.append(c, t("p", "muted-copy", "Checking server access…")), o.append(a), o;
     }
-    function _n() {
-      let n = e("main", "auth-screen"), r = e("section", "card auth-card"), l = e("div", "auth-card-top"), m = e("div", "brand-block");
-      if (m.append(e("h1", "brand-title", "Airplan")), m.append(e("p", "muted-copy", "Single-user management interface")), l.append(m, vt()), r.append(l), f)
-        r.append(U("info", f, $e));
-      if (u)
-        r.append(U("danger", u, N));
-      let p = U("info", "Your bearer token is held strictly in memory for this browser tab only. It is never saved in browser storage or cookies, and clears on refresh or sign-out.", xt);
-      r.append(p);
-      let o = e("form", "stack-form"), s = e("label", "field");
-      s.append(e("span", "field-label", "Server bearer token"));
-      let g = document.createElement("input");
-      g.type = "password", g.className = "input", g.autocomplete = "current-password", g.placeholder = "Paste server bearer token", g.required = !0, g.disabled = E, s.append(g), o.append(s);
-      let d = e("div", "form-actions"), v = R({
+    function jn() {
+      let o = t("main", "auth-screen"), a = t("section", "card auth-card"), c = t("div", "auth-card-top"), d = t("div", "brand-block");
+      if (d.append(t("h1", "brand-title", "Airplan")), d.append(t("p", "muted-copy", "Single-user management interface")), c.append(d, Qe()), a.append(c), f)
+        a.append(Z("info", f, Ue));
+      if (l)
+        a.append(Z("danger", l, V));
+      let p = Z("info", "Your bearer token is held strictly in memory for this browser tab only. It is never saved in browser storage or cookies, and clears on refresh or sign-out.", rt);
+      a.append(p);
+      let s = t("form", "stack-form"), u = t("label", "field");
+      u.append(t("span", "field-label", "Server bearer token"));
+      let b = document.createElement("input");
+      b.type = "password", b.className = "input", b.autocomplete = "current-password", b.placeholder = "Paste server bearer token", b.required = !0, b.disabled = R, u.append(b), s.append(u);
+      let g = t("div", "form-actions"), y = T({
         type: "submit",
         className: "btn btn-primary",
-        icon: xt,
-        label: E ? "Signing in…" : "Sign in",
-        disabled: E
+        icon: rt,
+        label: R ? "Signing in…" : "Sign in",
+        disabled: R
       });
-      return d.append(v), o.append(d), o.addEventListener("submit", (h) => {
-        h.preventDefault();
-        let C = g.value;
-        g.value = "", un(C);
-      }), r.append(o), n.append(r), n;
+      return g.append(y), s.append(g), s.addEventListener("submit", (v) => {
+        v.preventDefault();
+        let _ = b.value;
+        b.value = "", An(_);
+      }), a.append(s), o.append(a), o;
     }
-    function xn() {
-      let n = e("header", "top-bar"), r = e("div", "top-bar-inner"), l = e("div", "top-bar-brand");
-      if (l.append(e("span", "brand-name", "Airplan")), _)
-        l.append(P(`v${_.server_version}`, "neutral"));
-      let m = e("nav", "tab-nav");
-      m.setAttribute("aria-label", "Primary navigation");
+    function Vn() {
+      let o = t("header", "top-bar"), a = t("div", "top-bar-inner"), c = t("div", "top-bar-brand");
+      if (c.append(t("span", "brand-name", "Airplan")), w)
+        c.append(E(`v${w.server_version}`, "neutral"));
+      let d = t("nav", "tab-nav");
+      d.setAttribute("aria-label", "Primary navigation");
       let p = [
-        { id: "uploads", label: "Uploads", icon: kt },
-        { id: "publish", label: "Publish", icon: Ae },
-        { id: "maintenance", label: "Maintenance", icon: rt },
-        { id: "connect", label: "Connect", icon: Zt }
+        { id: "uploads", label: "Uploads", icon: nt },
+        { id: "publish", label: "Publish", icon: Pe },
+        { id: "maintenance", label: "Maintenance", icon: je },
+        { id: "connect", label: "Connect", icon: yt }
       ];
-      for (let s of p) {
-        let g = x === s.id, d = R({
-          className: g ? "tab-button active" : "tab-button",
-          icon: s.icon,
-          label: s.label,
+      for (let u of p) {
+        let b = S === u.id, g = T({
+          className: b ? "tab-button active" : "tab-button",
+          icon: u.icon,
+          label: u.label,
           onClick: () => {
-            x = s.id, b();
+            if (S = u.id, h(), u.id === "uploads" && !N[P].loaded && !N[P].loading)
+              ee(P);
           }
         });
-        if (g)
-          d.setAttribute("aria-current", "page");
-        m.append(d);
+        if (b)
+          g.setAttribute("aria-current", "page");
+        d.append(g);
       }
-      let o = e("div", "top-bar-controls");
-      if (o.append(vt()), i === "token")
-        o.append(R({
+      let s = t("div", "top-bar-controls");
+      if (s.append(Qe()), i === "token")
+        s.append(T({
           className: "btn btn-ghost btn-sm",
-          icon: Ht,
+          icon: Pt,
           label: "Sign out",
-          onClick: mn
+          onClick: En
         }));
-      return r.append(l, m, o), n.append(r), n;
+      return a.append(c, d, s), o.append(a), o;
     }
-    function wn() {
-      let n = e("main", "workspace");
-      switch (x) {
+    function Gn() {
+      let o = t("main", "workspace");
+      switch (S) {
         case "uploads":
-          n.append(Cn());
+          o.append(Hn());
           break;
         case "publish":
-          n.append(Tn());
+          o.append(Wn());
           break;
         case "maintenance":
-          n.append(Sn());
+          o.append(eo());
           break;
         case "connect":
-          n.append(Bn());
+          o.append(io());
           break;
       }
-      return n;
+      return o;
     }
-    function Cn() {
-      let n = e("section", "view-section"), r = e("div", "section-header"), l = e("div", "section-heading-group");
-      l.append(e("h1", "section-title", "Uploads"));
-      let m = e("div", "mode-toggle");
-      m.setAttribute("role", "group"), m.setAttribute("aria-label", "Upload listing source");
-      for (let w of [
+    function Hn() {
+      let o = t("section", "view-section"), a = t("div", "section-header"), c = t("div", "section-heading-group");
+      c.append(t("h1", "section-title", "Uploads"));
+      let d = t("div", "mode-toggle");
+      d.setAttribute("role", "group"), d.setAttribute("aria-label", "Upload listing source");
+      for (let U of [
         { id: "manifest", label: "Manifest" },
         { id: "storage", label: "Storage" }
       ]) {
-        let L = y === w.id, Z = R({
-          className: L ? "active" : void 0,
-          label: w.label,
+        let A = P === U.id, H = T({
+          className: A ? "active" : void 0,
+          label: U.label,
           onClick: () => {
-            if (y === w.id)
+            if (P === U.id)
               return;
-            if (y = w.id, b(), w.id === "manifest" && !de || w.id === "storage" && !Fe)
-              ne(w.id);
+            if (P = U.id, h(), !N[U.id].loaded && !N[U.id].loading)
+              ee(U.id);
           }
         });
-        Z.setAttribute("aria-pressed", String(L)), m.append(Z);
+        H.setAttribute("aria-pressed", String(A)), d.append(H);
       }
-      let p = e("div", "section-actions");
-      if (p.append(m, R({
+      let p = N[P], s = t("div", "section-actions");
+      if (s.append(d, T({
         className: "btn btn-secondary btn-sm",
-        icon: rt,
-        label: Ce ? "Refreshing…" : "Refresh",
-        disabled: Ce,
+        icon: je,
+        label: p.loading ? "Refreshing…" : "Refresh",
+        disabled: p.loading,
         onClick: () => {
-          ne(y);
+          ee(P);
         }
-      })), r.append(l, p), n.append(r), He)
-        n.append(U("success", He, $e));
-      if (Ue)
-        n.append(U("danger", Ue, N));
-      let o = y === "manifest" ? xe : lt;
-      if (o.length > 0)
-        n.append(U("warning", `Warnings (${o.length}): ${o.join(" | ")}`, N));
-      let s = e("div", "filter-bar card"), g = e("div", "search-box");
-      g.append(W(wt));
-      let d = document.createElement("input");
-      d.type = "search", d.className = "input input-search", d.placeholder = "Search title, slug, key, ID, or URL…", d.value = ct, d.setAttribute("aria-label", "Filter uploads"), d.addEventListener("input", () => {
-        ct = d.value, Pe();
-      }), g.append(d);
+      })), a.append(c, s), o.append(a), N.notice)
+        o.append(Z("success", N.notice, Ue));
+      if (p.error)
+        o.append(Z("danger", p.error, V));
+      let u = p.warnings;
+      if (u.length > 0)
+        o.append(Z("warning", `Warnings (${u.length}): ${u.join(" | ")}`, V));
+      let b = t("div", "filter-bar card"), g = t("div", "search-box");
+      g.append(X(it));
+      let y = document.createElement("input");
+      y.type = "search", y.className = "input input-search", y.placeholder = "Search title, slug, key, ID, or URL…", y.value = ye, y.setAttribute("aria-label", "Filter uploads"), y.addEventListener("input", () => {
+        ye = y.value, _e();
+      }), g.append(y);
       let v = document.createElement("select");
       v.className = "select", v.setAttribute("aria-label", "Kind filter");
-      for (let w of [
+      for (let U of [
         { value: "all", label: "All kinds" },
         { value: "document", label: "Documents" },
         { value: "collection", label: "Collections" }
       ]) {
-        let L = document.createElement("option");
-        L.value = w.value, L.textContent = w.label, v.append(L);
+        let A = document.createElement("option");
+        A.value = U.value, A.textContent = U.label, v.append(A);
       }
-      v.value = dt, v.addEventListener("change", () => {
-        dt = v.value, Pe();
+      v.value = we, v.addEventListener("change", () => {
+        we = v.value, _e();
       });
-      let h = document.createElement("select");
-      h.className = "select", h.setAttribute("aria-label", "Sort uploads");
-      for (let w of [
+      let _ = document.createElement("select");
+      _.className = "select", _.setAttribute("aria-label", "Sort uploads");
+      for (let U of [
         { value: "newest", label: "Newest first" },
         { value: "oldest", label: "Oldest first" },
         { value: "size", label: "Largest first" },
         { value: "title", label: "Title (A–Z)" }
       ]) {
-        let L = document.createElement("option");
-        L.value = w.value, L.textContent = w.label, h.append(L);
+        let A = document.createElement("option");
+        A.value = U.value, A.textContent = U.label, _.append(A);
       }
-      h.value = ut, h.addEventListener("change", () => {
-        ut = h.value, Pe();
+      _.value = ze, _.addEventListener("change", () => {
+        ze = _.value, _e();
       });
-      let C = e("label", "checkbox-label"), k = document.createElement("input");
-      return k.type = "checkbox", k.checked = pt, k.addEventListener("change", () => {
-        pt = k.checked, Pe();
-      }), C.append(k, e("span", void 0, "Protected only")), s.append(g, v, h, C), n.append(s), Pe(), n.append(be), n;
+      let C = t("label", "checkbox-label"), L = document.createElement("input");
+      return L.type = "checkbox", L.checked = qe, L.addEventListener("change", () => {
+        qe = L.checked, _e();
+      }), C.append(L, t("span", void 0, "Protected only")), b.append(g, v, _, C), o.append(b), _e(), o.append(ue), o;
     }
-    function Pe() {
-      Tt(be);
-      let n = y === "manifest" ? T : we;
-      if (Ce && !(y === "manifest" ? de : Fe)) {
-        be.append(e("div", "card empty-state", `Loading ${y} uploads…`));
+    function _e() {
+      ut(ue);
+      let o = N[P], { items: a, loaded: c } = o;
+      if (o.loading && !c) {
+        ue.append(t("div", "card empty-state", `Loading ${P} uploads…`));
         return;
       }
-      let l = nn(tn(n, {
-        query: ct,
-        kind: dt,
-        protectedOnly: pt
-      }), ut);
-      if (n.length === 0) {
-        let v = e("div", "card empty-state");
-        v.append(e("p", "muted-copy", y === "manifest" ? "No active uploads in the server manifest yet." : "No uploads found in remote storage.")), v.append(R({
+      let d = jt(Ft(a, {
+        query: ye,
+        kind: we,
+        protectedOnly: qe
+      }), ze);
+      if (a.length === 0) {
+        let v = t("div", "card empty-state");
+        v.append(t("p", "muted-copy", P === "manifest" ? "No active uploads in the server manifest yet." : "No uploads found in remote storage.")), v.append(T({
           className: "btn btn-primary btn-sm",
-          icon: jt,
+          icon: Ct,
           label: "Publish upload",
           onClick: () => {
-            x = "publish", b();
+            S = "publish", h();
           }
-        })), be.append(v);
+        })), ue.append(v);
         return;
       }
-      if (l.length === 0) {
-        be.append(e("div", "card empty-state", "No uploads match the current filter criteria."));
+      if (d.length === 0) {
+        ue.append(t("div", "card empty-state", "No uploads match the current filter criteria."));
         return;
       }
-      let m = e("p", "results-summary", `Showing ${l.length} of ${n.length} ${y} upload${n.length === 1 ? "" : "s"}`);
-      be.append(m);
-      let p = e("div", "card table-card"), o = e("table", "uploads-table"), s = document.createElement("thead"), g = document.createElement("tr");
+      let p = t("p", "results-summary", `Showing ${d.length} of ${a.length} ${P} upload${a.length === 1 ? "" : "s"}`);
+      ue.append(p);
+      let s = t("div", "card table-card"), u = t("table", "uploads-table"), b = document.createElement("thead"), g = document.createElement("tr");
       for (let v of ["Upload", "Details", "Size", "Created", "Actions"]) {
-        let h = document.createElement("th");
-        h.textContent = v, g.append(h);
+        let _ = document.createElement("th");
+        _.textContent = v, g.append(_);
       }
-      s.append(g), o.append(s);
-      let d = document.createElement("tbody");
-      for (let v of l)
-        d.append(Mn(v));
-      o.append(d), p.append(o), be.append(p);
+      b.append(g), u.append(b);
+      let y = document.createElement("tbody");
+      for (let v of d)
+        y.append(Kn(v));
+      u.append(y), s.append(u), ue.append(s);
     }
-    function Mn(n) {
-      let r = document.createElement("tr"), l = e("td", "col-upload"), m = R({
+    function Kn(o) {
+      let a = document.createElement("tr"), c = t("td", "col-upload"), d = T({
         className: "row-title-link",
-        label: n.title,
+        label: o.title,
         onClick: () => {
-          At(n);
+          mt(o);
         }
       });
-      l.append(m);
-      let p = [n.id];
-      if (n.slug && n.slug !== n.title)
-        p.unshift(n.slug);
-      l.append(e("div", "row-subtext mono", p.join(" · ")));
-      let o = e("td", "col-details"), s = e("div", "badge-row");
-      if (n.kind === "collection")
-        s.append(P("Collection", "info", kt));
-      else if (n.kind === "document")
-        s.append(P("Document", "neutral", Ot));
+      c.append(d);
+      let p = [o.id];
+      if (o.slug && o.slug !== o.title)
+        p.unshift(o.slug);
+      c.append(t("div", "row-subtext mono", p.join(" · ")));
+      let s = t("td", "col-details"), u = t("div", "badge-row");
+      if (o.kind === "collection")
+        u.append(E("Collection", "info", nt));
+      else if (o.kind === "document")
+        u.append(E("Document", "neutral", _t));
       else
-        s.append(P("Unknown", "neutral"));
-      if (n.format)
-        s.append(P(n.format, "neutral"));
-      if (n.revision !== void 0) {
-        let k = n.latestRevision !== void 0 ? `Rev ${n.revision}/${n.latestRevision}` : `Rev ${n.revision}`;
-        s.append(P(k, "neutral"));
+        u.append(E("Unknown", "neutral"));
+      if (o.format)
+        u.append(E(o.format, "neutral"));
+      if (o.revision !== void 0) {
+        let C = o.latestRevision !== void 0 ? `Rev ${o.revision}/${o.latestRevision}` : `Rev ${o.revision}`;
+        u.append(E(C, "neutral"));
       }
-      if (n.protected) {
-        let k = P("Protected", "success", ot);
-        if (n.protectReason)
-          k.title = n.protectReason;
-        s.append(k);
+      if (o.protected) {
+        let C = E("Protected", "success", Fe);
+        if (o.protectReason)
+          C.title = o.protectReason;
+        u.append(C);
       }
-      if (n.conflict)
-        s.append(P("Conflict", "danger", N));
-      o.append(s);
-      let g = e("td", "col-size");
-      if (g.append(e("span", void 0, A(n.bytes))), n.objects !== void 0 && n.objects > 0)
-        g.append(e("div", "row-subtext", `${n.objects} object${n.objects === 1 ? "" : "s"}`));
-      let d = e("td", "col-time", ye(n.time)), v = e("td", "col-actions"), h = e("div", "row-actions"), C = ae(n.url, "Open", "btn btn-ghost btn-sm", he);
-      if (C)
-        h.append(C);
-      if (ce(n.url))
-        h.append(_e(() => ce(n.url) ?? n.url, "Copy link"));
-      return h.append(R({
+      if (o.conflict)
+        u.append(E("Conflict", "danger", V));
+      s.append(u);
+      let b = t("td", "col-size");
+      if (b.append(t("span", void 0, D(o.bytes))), o.objects !== void 0 && o.objects > 0)
+        b.append(t("div", "row-subtext", `${o.objects} object${o.objects === 1 ? "" : "s"}`));
+      let g = t("td", "col-time", ge(o.time)), y = t("td", "col-actions"), v = t("div", "row-actions"), _ = ie(o.url, "Open", "btn btn-ghost btn-sm", me);
+      if (_)
+        v.append(_);
+      if (le(o.url))
+        v.append(he(() => le(o.url) ?? o.url, "Copy link"));
+      return v.append(T({
         className: "btn btn-ghost btn-sm",
-        icon: $e,
+        icon: Ue,
         label: "Inspect",
         onClick: () => {
-          At(n);
+          mt(o);
         }
-      })), h.append(R({
+      })), v.append(T({
         className: "btn btn-ghost-danger btn-sm",
-        icon: Ee,
+        icon: Se,
         label: "Delete",
         onClick: () => {
-          St({
-            target: n.target,
-            label: n.title,
-            isProtected: n.protected,
-            protectReason: n.protectReason
+          bt({
+            target: o.target,
+            label: o.title,
+            isProtected: o.protected,
+            protectReason: o.protectReason
           });
         }
-      })), v.append(h), r.append(l, o, g, d, v), r;
+      })), y.append(v), a.append(c, s, b, g, y), a;
     }
-    function Rn() {
-      let n = e("div", "drawer-backdrop");
-      n.addEventListener("click", (o) => {
-        if (o.target === n)
-          ht();
+    function qn() {
+      let o = t("div", "drawer-backdrop");
+      o.addEventListener("click", (s) => {
+        if (s.target === o)
+          et();
       });
-      let r = e("aside", "drawer");
-      r.setAttribute("role", "dialog"), r.setAttribute("aria-modal", "true"), r.setAttribute("aria-label", "Upload inspection");
-      let l = e("div", "drawer-header"), m = e("div", "drawer-title-wrap");
-      if (m.append(e("h2", "drawer-title", H?.title || "Inspect upload")), H)
-        m.append(e("div", "row-subtext mono", H.id));
-      l.append(m, R({
+      let a = t("aside", "drawer");
+      a.setAttribute("role", "dialog"), a.setAttribute("aria-modal", "true"), a.setAttribute("aria-label", "Upload inspection");
+      let c = t("div", "drawer-header"), d = t("div", "drawer-title-wrap");
+      if (d.append(t("h2", "drawer-title", k.targetItem?.title || "Inspect upload")), k.targetItem)
+        d.append(t("div", "row-subtext mono", k.targetItem.id));
+      c.append(d, T({
         className: "btn btn-ghost btn-sm",
-        icon: _t,
+        icon: ot,
         ariaLabel: "Close inspection",
-        onClick: ht
-      })), r.append(l);
-      let p = e("div", "drawer-body");
-      if (Ke)
-        p.append(e("p", "muted-copy", "Inspecting upload marker and objects…"));
-      else if (K && !q)
-        p.append(U("danger", K, N));
-      else if (q) {
-        let o = q, s = je(o.marker_key, o.id), g = H?.url || o.page?.url || "";
-        if (se)
-          p.append(U("success", se, $e));
-        if (K)
-          p.append(U("danger", K, N));
-        if (o.error)
-          p.append(U("danger", `Marker error: ${o.error}`, N));
-        if (o.revision_error)
-          p.append(U("warning", `Revision error: ${o.revision_error}`, N));
-        if (o.warnings.length > 0)
-          p.append(U("warning", o.warnings.join(" | "), N));
-        let d = e("div", "drawer-actions"), v = ae(g, "Open page", "btn btn-primary btn-sm", he);
-        if (v)
-          d.append(v);
-        if (ce(g))
-          d.append(_e(() => ce(g) ?? g, "Copy URL", "Copied", "btn btn-secondary btn-sm"));
-        if (o.page) {
-          let M = `page:${s}`;
-          d.append(R({
+        onClick: et
+      })), a.append(c);
+      let p = t("div", "drawer-body");
+      if (k.loading)
+        p.append(t("p", "muted-copy", "Inspecting upload marker and objects…"));
+      else if (k.error && !k.data)
+        p.append(Z("danger", k.error, V));
+      else if (k.data) {
+        let s = k.data, u = Ae(s.marker_key, s.id), b = k.targetItem?.url || s.page?.url || "";
+        if (k.notice)
+          p.append(Z("success", k.notice, Ue));
+        if (k.error)
+          p.append(Z("danger", k.error, V));
+        if (s.error)
+          p.append(Z("danger", `Marker error: ${s.error}`, V));
+        if (s.revision_error)
+          p.append(Z("warning", `Revision error: ${s.revision_error}`, V));
+        if (s.warnings.length > 0)
+          p.append(Z("warning", s.warnings.join(" | "), V));
+        let g = t("div", "drawer-actions"), y = ie(b, "Open page", "btn btn-primary btn-sm", me);
+        if (y)
+          g.append(y);
+        if (le(b))
+          g.append(he(() => le(b) ?? b, "Copy URL", "Copied", "btn btn-secondary btn-sm"));
+        if (s.page) {
+          let M = `page:${u}`;
+          g.append(T({
             className: "btn btn-secondary btn-sm",
-            icon: Be,
-            label: Q === M ? "Downloading…" : "Download page",
-            disabled: Q !== null,
+            icon: Le,
+            label: k.downloadingKey === M ? "Downloading…" : "Download page",
+            disabled: k.downloadingKey !== null,
             onClick: () => {
-              at(M, { url_or_key: s });
+              Oe(M, { url_or_key: u });
             }
           }));
         }
-        if (o.source) {
-          let M = `source:${s}`;
-          d.append(R({
+        if (s.source) {
+          let M = `source:${u}`;
+          g.append(T({
             className: "btn btn-secondary btn-sm",
-            icon: Be,
-            label: Q === M ? "Downloading…" : "Download source",
-            disabled: Q !== null,
+            icon: Le,
+            label: k.downloadingKey === M ? "Downloading…" : "Download source",
+            disabled: k.downloadingKey !== null,
             onClick: () => {
-              at(M, { url_or_key: s, source: !0 });
+              Oe(M, { url_or_key: u, source: !0 });
             }
           }));
         }
-        if (o.diff) {
-          let M = `diff:${s}`;
-          d.append(R({
+        if (s.diff) {
+          let M = `diff:${u}`;
+          g.append(T({
             className: "btn btn-secondary btn-sm",
-            icon: Be,
-            label: Q === M ? "Downloading…" : "Download diff",
-            disabled: Q !== null,
+            icon: Le,
+            label: k.downloadingKey === M ? "Downloading…" : "Download diff",
+            disabled: k.downloadingKey !== null,
             onClick: () => {
-              at(M, { url_or_key: s, diff: !0 });
+              Oe(M, { url_or_key: u, diff: !0 });
             }
           }));
         }
-        p.append(d);
-        let h = e("div", "subcard"), C = e("div", "badge-row"), k = o.state === "complete" ? "success" : o.state === "incomplete" ? "warning" : "danger";
-        if (C.append(P(o.state, k)), o.kind)
-          C.append(P(o.kind, "neutral"));
-        if (o.format)
-          C.append(P(o.format, "neutral"));
-        if (o.protected)
-          C.append(P("Protected", "success", ot));
-        h.append(C);
-        let w = e("dl", "kv-grid"), L = [
-          ["Upload ID", o.id],
-          ["Marker key", o.marker_key],
-          ["Created", ye(o.created_at)],
-          ["Objects", String(o.objects)],
-          ["Total bytes", A(o.bytes)],
-          ["Marker version", o.marker_version !== void 0 ? `v${o.marker_version}` : "—"],
-          ["Producer", o.producer_version || "—"],
-          ["Renderer", o.renderer_version !== void 0 ? `gen ${o.renderer_version}` : "—"]
+        p.append(g);
+        let v = t("div", "subcard"), _ = t("div", "badge-row"), C = s.state === "complete" ? "success" : s.state === "incomplete" ? "warning" : "danger";
+        if (_.append(E(s.state, C)), s.kind)
+          _.append(E(s.kind, "neutral"));
+        if (s.format)
+          _.append(E(s.format, "neutral"));
+        if (s.protected)
+          _.append(E("Protected", "success", Fe));
+        v.append(_);
+        let L = t("dl", "kv-grid"), U = [
+          ["Upload ID", s.id],
+          ["Marker key", s.marker_key],
+          ["Created", ge(s.created_at)],
+          ["Objects", String(s.objects)],
+          ["Total bytes", D(s.bytes)],
+          ["Marker version", s.marker_version !== void 0 ? `v${s.marker_version}` : "—"],
+          ["Producer", s.producer_version || "—"],
+          ["Renderer", s.renderer_version !== void 0 ? `gen ${s.renderer_version}` : "—"]
         ];
-        if (o.revision !== void 0)
-          L.push([
+        if (s.revision !== void 0)
+          U.push([
             "Revision",
-            o.latest_revision !== void 0 ? `${o.revision} of ${o.latest_revision}` : String(o.revision)
+            s.latest_revision !== void 0 ? `${s.revision} of ${s.latest_revision}` : String(s.revision)
           ]);
-        for (let [M, I] of L)
-          w.append(e("dt", void 0, M), e("dd", "mono", I));
-        if (o.repository_url) {
-          let M = ae(o.repository_url, o.repository_url, "inline-link");
-          w.append(e("dt", void 0, "Repository"));
-          let I = e("dd");
-          I.append(M ?? e("span", "mono", o.repository_url)), w.append(I);
+        for (let [M, F] of U)
+          L.append(t("dt", void 0, M), t("dd", "mono", F));
+        if (s.repository_url) {
+          let M = ie(s.repository_url, s.repository_url, "inline-link");
+          L.append(t("dt", void 0, "Repository"));
+          let F = t("dd");
+          F.append(M ?? t("span", "mono", s.repository_url)), L.append(F);
         }
-        if (o.latest_url) {
-          let M = ae(o.latest_url, "Open latest revision", "inline-link");
-          w.append(e("dt", void 0, "Latest revision"));
-          let I = e("dd");
-          I.append(M ?? e("span", "mono", o.latest_url)), w.append(I);
+        if (s.latest_url) {
+          let M = ie(s.latest_url, "Open latest revision", "inline-link");
+          L.append(t("dt", void 0, "Latest revision"));
+          let F = t("dd");
+          F.append(M ?? t("span", "mono", s.latest_url)), L.append(F);
         }
-        if (h.append(w), p.append(h), o.versions && o.versions.revisions.length > 0) {
-          let M = e("div", "subcard");
-          M.append(e("h3", "subcard-title", "Revisions"));
-          let I = e("ul", "object-list");
-          for (let O of o.versions.revisions) {
-            let It = e("li", "object-item"), Dt = e("div", "object-info"), Ze = e("div", "object-name-row");
-            if (Ze.append(e("strong", void 0, `Revision ${O.number}`)), O.number === o.versions.current_revision)
-              Ze.append(P("Current", "info"));
-            if (O.number === o.versions.latest_revision)
-              Ze.append(P("Latest", "success"));
-            if (O.deleted)
-              Ze.append(P("Deleted", "danger"));
-            Dt.append(Ze, e("div", "row-subtext", O.deleted ? `Deleted ${ye(O.deleted_at)}` : `Created ${ye(O.created_at)}`));
-            let yt = e("div", "object-actions");
-            if (!O.deleted && O.url) {
-              let Ne = ae(O.url, "Open", "btn btn-ghost btn-sm", he);
-              if (Ne)
-                yt.append(Ne);
+        if (v.append(L), p.append(v), s.versions && s.versions.revisions.length > 0) {
+          let M = t("div", "subcard");
+          M.append(t("h3", "subcard-title", "Revisions"));
+          let F = t("ul", "object-list");
+          for (let K of s.versions.revisions) {
+            let vt = t("li", "object-item"), ht = t("div", "object-info"), Re = t("div", "object-name-row");
+            if (Re.append(t("strong", void 0, `Revision ${K.number}`)), K.number === s.versions.current_revision)
+              Re.append(E("Current", "info"));
+            if (K.number === s.versions.latest_revision)
+              Re.append(E("Latest", "success"));
+            if (K.deleted)
+              Re.append(E("Deleted", "danger"));
+            ht.append(Re, t("div", "row-subtext", K.deleted ? `Deleted ${ge(K.deleted_at)}` : `Created ${ge(K.created_at)}`));
+            let tt = t("div", "object-actions");
+            if (!K.deleted && K.url) {
+              let Ie = ie(K.url, "Open", "btn btn-ghost btn-sm", me);
+              if (Ie)
+                tt.append(Ie);
             }
-            if (!O.deleted && O.diff_url) {
-              let Ne = ae(O.diff_url, "Diff", "btn btn-ghost btn-sm", he);
-              if (Ne)
-                yt.append(Ne);
+            if (!K.deleted && K.diff_url) {
+              let Ie = ie(K.diff_url, "Diff", "btn btn-ghost btn-sm", me);
+              if (Ie)
+                tt.append(Ie);
             }
-            It.append(Dt, yt), I.append(It);
+            vt.append(ht, tt), F.append(vt);
           }
-          M.append(I), p.append(M);
+          M.append(F), p.append(M);
         }
-        let Z = e("div", "subcard");
-        if (Z.append(e("h3", "subcard-title", "Purge protection")), o.protected)
-          Z.append(e("p", "muted-copy", `Protected${o.protected_at ? ` since ${ye(o.protected_at)}` : ""}.${o.protect_reason ? ` Reason: ${o.protect_reason}` : ""}`)), Z.append(R({
+        let A = t("div", "subcard");
+        if (A.append(t("h3", "subcard-title", "Purge protection")), s.protected)
+          A.append(t("p", "muted-copy", `Protected${s.protected_at ? ` since ${ge(s.protected_at)}` : ""}.${s.protect_reason ? ` Reason: ${s.protect_reason}` : ""}`)), A.append(T({
             className: "btn btn-secondary btn-sm",
-            icon: Jt,
-            label: pe ? "Updating…" : "Unprotect",
-            disabled: pe,
+            icon: Ut,
+            label: k.protectBusy ? "Updating…" : "Unprotect",
+            disabled: k.protectBusy,
             onClick: () => {
-              Ut(!1, "");
+              gt(!1, "");
             }
           }));
         else {
-          let M = e("form", "inline-form"), I = document.createElement("input");
-          I.type = "text", I.className = "input", I.maxLength = 256, I.placeholder = "Optional protection reason (<= 256 chars)", I.disabled = pe, M.append(I, R({
+          let M = t("form", "inline-form"), F = document.createElement("input");
+          F.type = "text", F.className = "input", F.maxLength = 256, F.placeholder = "Optional protection reason (<= 256 chars)", F.disabled = k.protectBusy, M.append(F, T({
             type: "submit",
             className: "btn btn-secondary btn-sm",
-            icon: Ft,
-            label: pe ? "Protecting…" : "Protect",
-            disabled: pe
-          })), M.addEventListener("submit", (O) => {
-            O.preventDefault(), Ut(!0, I.value);
-          }), Z.append(M);
+            icon: St,
+            label: k.protectBusy ? "Protecting…" : "Protect",
+            disabled: k.protectBusy
+          })), M.addEventListener("submit", (K) => {
+            K.preventDefault(), gt(!0, F.value);
+          }), A.append(M);
         }
-        p.append(Z);
-        let z = e("div", "subcard");
-        z.append(e("h3", "subcard-title", "Objects"));
-        let Te = e("ul", "object-list"), j = [];
-        if (o.page)
-          j.push({ obj: o.page, downloadReq: { url_or_key: s } });
-        if (o.source)
-          j.push({ obj: o.source, downloadReq: { url_or_key: s, source: !0 } });
-        if (o.diff)
-          j.push({ obj: o.diff, downloadReq: { url_or_key: s, diff: !0 } });
-        for (let M of o.pages ?? [])
-          if (j.push({
+        p.append(A);
+        let H = t("div", "subcard");
+        H.append(t("h3", "subcard-title", "Objects"));
+        let Ce = t("ul", "object-list"), q = [];
+        if (s.page)
+          q.push({ obj: s.page, downloadReq: { url_or_key: u } });
+        if (s.source)
+          q.push({ obj: s.source, downloadReq: { url_or_key: u, source: !0 } });
+        if (s.diff)
+          q.push({ obj: s.diff, downloadReq: { url_or_key: u, diff: !0 } });
+        for (let M of s.pages ?? [])
+          if (q.push({
             obj: M.page,
-            downloadReq: { url_or_key: s, page: M.path }
+            downloadReq: { url_or_key: u, page: M.path }
           }), M.source)
-            j.push({
+            q.push({
               obj: M.source,
-              downloadReq: { url_or_key: s, page: M.path, source: !0 }
+              downloadReq: { url_or_key: u, page: M.path, source: !0 }
             });
-        for (let M of o.assets ?? [])
-          j.push({
+        for (let M of s.assets ?? [])
+          q.push({
             obj: M,
-            downloadReq: { url_or_key: s, asset: M.name }
+            downloadReq: { url_or_key: u, asset: M.name }
           });
-        for (let M of o.files)
-          j.push({
+        for (let M of s.files)
+          q.push({
             obj: M,
             downloadReq: { url_or_key: M.key }
           });
-        if (j.length === 0)
-          z.append(e("p", "muted-copy", "No declared objects."));
+        if (q.length === 0)
+          H.append(t("p", "muted-copy", "No declared objects."));
         else {
-          for (let M of j)
-            Te.append(Ln(M.obj, M.downloadReq));
-          z.append(Te);
+          for (let M of q)
+            Ce.append(zn(M.obj, M.downloadReq));
+          H.append(Ce);
         }
-        p.append(z);
-        let J = e("div", "subcard subcard--danger");
-        J.append(e("h3", "subcard-title", "Delete upload"), e("p", "muted-copy", "Permanently remove all objects and append a manifest tombstone."), R({
+        p.append(H);
+        let Y = t("div", "subcard subcard--danger");
+        Y.append(t("h3", "subcard-title", "Delete upload"), t("p", "muted-copy", "Permanently remove all objects and append a manifest tombstone."), T({
           className: "btn btn-danger btn-sm",
-          icon: Ee,
+          icon: Se,
           label: "Delete upload",
           onClick: () => {
-            St({
-              target: s,
-              label: o.title || H?.title || o.id,
-              isProtected: Boolean(o.protected),
-              protectReason: o.protect_reason
+            bt({
+              target: u,
+              label: s.title || k.targetItem?.title || s.id,
+              isProtected: Boolean(s.protected),
+              protectReason: s.protect_reason
             });
           }
-        })), p.append(J);
+        })), p.append(Y);
       }
-      return r.append(p), n.append(r), n;
+      return a.append(p), o.append(a), o;
     }
-    function Ln(n, r) {
-      let l = e("li", "object-item"), m = e("div", "object-info"), p = e("div", "object-name-row");
-      p.append(P(n.role, "neutral"), e("span", "mono", n.name), P(n.exists ? "Exists" : "Missing", n.exists ? "success" : "danger")), m.append(p, e("div", "row-subtext mono", `${n.key} · ${A(n.bytes)}${n.expected_known ? ` (expected ${A(n.expected_bytes)})` : ""}`));
-      let o = e("div", "object-actions"), s = ae(n.url, "Open", "btn btn-ghost btn-sm", he);
-      if (s)
-        o.append(s);
-      if (n.exists) {
-        let g = `obj:${n.key}`;
-        o.append(R({
+    function zn(o, a) {
+      let c = t("li", "object-item"), d = t("div", "object-info"), p = t("div", "object-name-row");
+      p.append(E(o.role, "neutral"), t("span", "mono", o.name), E(o.exists ? "Exists" : "Missing", o.exists ? "success" : "danger")), d.append(p, t("div", "row-subtext mono", `${o.key} · ${D(o.bytes)}${o.expected_known ? ` (expected ${D(o.expected_bytes)})` : ""}`));
+      let s = t("div", "object-actions"), u = ie(o.url, "Open", "btn btn-ghost btn-sm", me);
+      if (u)
+        s.append(u);
+      if (o.exists) {
+        let b = `obj:${o.key}`;
+        s.append(T({
           className: "btn btn-ghost btn-sm",
-          icon: Be,
-          label: Q === g ? "Saving…" : "Get",
-          disabled: Q !== null,
+          icon: Le,
+          label: k.downloadingKey === b ? "Saving…" : "Get",
+          disabled: k.downloadingKey !== null,
           onClick: () => {
-            at(g, r);
+            Oe(b, a);
           }
         }));
       }
-      return l.append(m, o), l;
+      return c.append(d, s), c;
     }
-    function Pn() {
-      let n = V, r = e("div", "modal-backdrop");
-      r.addEventListener("click", (p) => {
-        if (p.target === r && !ee)
-          V = null, b();
+    function Jn() {
+      let o = J, a = t("div", "modal-backdrop");
+      a.addEventListener("click", (p) => {
+        if (p.target === a && !ne)
+          J = null, h();
       });
-      let l = e("div", "card modal-dialog");
-      if (l.setAttribute("role", "alertdialog"), l.setAttribute("aria-modal", "true"), l.setAttribute("aria-label", "Confirm upload deletion"), l.append(e("h2", "modal-title", "Delete upload?"), e("p", "muted-copy", `This permanently deletes "${n.label}" (${n.target}) from storage and records a manifest tombstone.`)), n.isProtected) {
-        l.append(U("warning", `This upload is purge-protected.${n.protectReason ? ` Reason: ${n.protectReason}` : ""} Confirm force deletion below to remove it.`, ot));
-        let p = e("label", "checkbox-label"), o = document.createElement("input");
-        o.type = "checkbox", o.checked = ue, o.disabled = ee, o.addEventListener("change", () => {
-          ue = o.checked, b();
-        }), p.append(o, e("span", void 0, "Force delete this protected upload")), l.append(p);
+      let c = t("div", "card modal-dialog");
+      if (c.setAttribute("role", "alertdialog"), c.setAttribute("aria-modal", "true"), c.setAttribute("aria-label", "Confirm upload deletion"), c.append(t("h2", "modal-title", "Delete upload?"), t("p", "muted-copy", `This permanently deletes "${o.label}" (${o.target}) from storage and records a manifest tombstone.`)), o.isProtected) {
+        c.append(Z("warning", `This upload is purge-protected.${o.protectReason ? ` Reason: ${o.protectReason}` : ""} Confirm force deletion below to remove it.`, Fe));
+        let p = t("label", "checkbox-label"), s = document.createElement("input");
+        s.type = "checkbox", s.checked = ce, s.disabled = ne, s.addEventListener("change", () => {
+          ce = s.checked, h();
+        }), p.append(s, t("span", void 0, "Force delete this protected upload")), c.append(p);
       }
-      if (me)
-        l.append(U("danger", me, N));
-      let m = e("div", "modal-actions");
-      return m.append(R({
+      if (de)
+        c.append(Z("danger", de, V));
+      let d = t("div", "modal-actions");
+      return d.append(T({
         className: "btn btn-secondary",
         label: "Cancel",
-        disabled: ee,
+        disabled: ne,
         onClick: () => {
-          V = null, b();
+          J = null, h();
         }
-      }), R({
+      }), T({
         className: "btn btn-danger",
-        icon: Ee,
-        label: ee ? "Deleting…" : "Delete permanently",
-        disabled: ee || n.isProtected && !ue,
+        icon: Se,
+        label: ne ? "Deleting…" : "Delete permanently",
+        disabled: ne || o.isProtected && !ce,
         onClick: () => {
-          fn();
+          Bn();
         }
-      })), l.append(m), r.append(l), r;
+      })), c.append(d), a.append(c), a;
     }
-    function Tn() {
-      let n = e("section", "view-section"), r = e("div", "section-header");
-      r.append(e("h1", "section-title", "Publish"));
-      let l = e("div", "mode-toggle");
-      l.setAttribute("role", "group"), l.setAttribute("aria-label", "Publish kind");
-      for (let m of [
+    function Wn() {
+      let o = t("section", "view-section"), a = t("div", "section-header");
+      a.append(t("h1", "section-title", "Publish"));
+      let c = t("div", "mode-toggle");
+      c.setAttribute("role", "group"), c.setAttribute("aria-label", "Publish kind");
+      for (let d of [
         { id: "document", label: "Document" },
         { id: "collection", label: "Collection" }
       ]) {
-        let p = mt === m.id, o = R({
+        let p = Je === d.id, s = T({
           className: p ? "active" : void 0,
-          label: m.label,
+          label: d.label,
+          disabled: I,
           onClick: () => {
-            mt = m.id, G = "", b();
+            if (I)
+              return;
+            Je = d.id, Q = "", h();
           }
         });
-        o.setAttribute("aria-pressed", String(p)), l.append(o);
+        s.setAttribute("aria-pressed", String(p)), c.append(s);
       }
-      if (r.append(l), n.append(r), G)
-        n.append(U("danger", G, N));
-      if (fe)
-        n.append(En(fe));
-      if (mt === "document")
-        n.append(An());
+      if (a.append(c), o.append(a), Q)
+        o.append(Z("danger", Q, V));
+      if (pe)
+        o.append(Yn(pe));
+      if (Je === "document")
+        o.append(Xn());
       else
-        n.append(Un());
-      return n;
+        o.append(Qn());
+      return o;
     }
-    function En(n) {
-      let r = e("div", "card result-banner"), l = e("div", "result-banner-top");
-      l.append(e("strong", void 0, `Published ${n.kind}: ${n.title || n.slug || n.id}`), P(A(n.bytes), "success")), r.append(l);
-      let m = e("div", "result-url-row"), p = ce(n.url);
+    function Yn(o) {
+      let a = t("div", "card result-banner"), c = t("div", "result-banner-top");
+      c.append(t("strong", void 0, `Published ${o.kind}: ${o.title || o.slug || o.id}`), E(D(o.bytes), "success")), a.append(c);
+      let d = t("div", "result-url-row"), p = le(o.url);
       if (p) {
-        let o = ae(p, p, "inline-link mono");
-        if (o)
-          m.append(o);
-        m.append(_e(() => p, "Copy URL"));
+        let s = ie(p, p, "inline-link mono");
+        if (s)
+          d.append(s);
+        d.append(he(() => p, "Copy URL"));
       } else
-        m.append(e("span", "mono", n.url));
-      if (r.append(m), n.warnings.length > 0)
-        r.append(U("warning", n.warnings.join(" | "), N));
-      return r;
+        d.append(t("span", "mono", o.url));
+      if (a.append(d), o.warnings.length > 0)
+        a.append(Z("warning", o.warnings.join(" | "), V));
+      return a;
     }
-    function An() {
-      let n = e("div", "card form-card"), r = e("div", "mode-toggle");
-      r.setAttribute("role", "group"), r.setAttribute("aria-label", "Document input method");
-      for (let s of [
+    function Xn() {
+      let o = t("div", "card form-card"), a = t("div", "mode-toggle");
+      a.setAttribute("role", "group"), a.setAttribute("aria-label", "Document input method");
+      for (let u of [
         { id: "write", label: "Write / Paste" },
         { id: "file", label: "Upload File" }
       ]) {
-        let g = oe === s.id, d = R({
-          className: g ? "active" : void 0,
-          label: s.label,
+        let b = oe === u.id, g = T({
+          className: b ? "active" : void 0,
+          label: u.label,
+          disabled: I,
           onClick: () => {
-            oe = s.id, b();
+            if (I)
+              return;
+            oe = u.id, h();
           }
         });
-        d.setAttribute("aria-pressed", String(g)), r.append(d);
+        g.setAttribute("aria-pressed", String(b)), a.append(g);
       }
-      let l = e("form", "stack-form");
-      if (l.append(r), oe === "write") {
-        let s = e("div", "form-row-2"), g = e("label", "field");
-        g.append(e("span", "field-label", "Filename"));
-        let d = document.createElement("input");
-        d.type = "text", d.className = "input", d.value = ft, d.placeholder = "plan.md", d.addEventListener("input", () => {
-          ft = d.value;
-        }), g.append(d);
-        let v = e("label", "field");
-        v.append(e("span", "field-label", "Format"));
-        let h = document.createElement("select");
-        h.className = "select";
-        for (let w of [
+      let c = t("form", "stack-form");
+      if (c.append(a), oe === "write") {
+        let u = t("div", "form-row-2"), b = t("label", "field");
+        b.append(t("span", "field-label", "Filename"));
+        let g = document.createElement("input");
+        g.type = "text", g.className = "input", g.value = We, g.placeholder = "plan.md", g.disabled = I, g.addEventListener("input", () => {
+          We = g.value;
+        }), b.append(g);
+        let y = t("label", "field");
+        y.append(t("span", "field-label", "Format"));
+        let v = document.createElement("select");
+        v.className = "select";
+        for (let L of [
           { value: "", label: "Auto-detect from filename" },
           { value: "md", label: "Markdown (md)" },
           { value: "html", label: "HTML (html)" },
           { value: "txt", label: "Text / Code (txt)" }
         ]) {
-          let L = document.createElement("option");
-          L.value = w.value, L.textContent = w.label, h.append(L);
+          let U = document.createElement("option");
+          U.value = L.value, U.textContent = L.label, v.append(U);
         }
-        h.value = Me, h.addEventListener("change", () => {
-          Me = h.value;
-        }), v.append(h), s.append(g, v), l.append(s);
-        let C = e("label", "field");
-        C.append(e("span", "field-label", "Content"));
-        let k = document.createElement("textarea");
-        k.className = "textarea mono", k.rows = 12, k.placeholder = `# Plan
+        v.value = xe, v.disabled = I, v.addEventListener("change", () => {
+          xe = v.value;
+        }), y.append(v), u.append(b, y), c.append(u);
+        let _ = t("label", "field");
+        _.append(t("span", "field-label", "Content"));
+        let C = document.createElement("textarea");
+        C.className = "textarea mono", C.rows = 12, C.placeholder = `# Plan
 
-Write or paste Markdown, HTML, or source text…`, k.value = Re, k.addEventListener("input", () => {
-          Re = k.value;
-        }), C.append(k), l.append(C);
+Write or paste Markdown, HTML, or source text…`, C.value = ae, C.disabled = I, C.addEventListener("input", () => {
+          ae = C.value;
+        }), _.append(C), c.append(_);
       } else {
-        let s = e("div", "dropzone"), g = document.createElement("input");
-        g.type = "file", g.className = "dropzone-input", g.addEventListener("change", () => {
-          te = g.files?.[0] ?? null, b();
-        }), s.addEventListener("dragover", (v) => {
-          v.preventDefault(), s.classList.add("is-dragover");
-        }), s.addEventListener("dragleave", () => {
-          s.classList.remove("is-dragover");
-        }), s.addEventListener("drop", (v) => {
-          v.preventDefault(), s.classList.remove("is-dragover");
-          let h = v.dataTransfer?.files?.[0];
-          if (h)
-            te = h, b();
+        let u = t("div", I ? "dropzone is-disabled" : "dropzone"), b = document.createElement("input");
+        b.type = "file", b.className = "dropzone-input", b.disabled = I, b.addEventListener("change", () => {
+          if (I)
+            return;
+          W = b.files?.[0] ?? null, h();
+        }), u.addEventListener("dragover", (y) => {
+          if (y.preventDefault(), I)
+            return;
+          u.classList.add("is-dragover");
+        }), u.addEventListener("dragleave", () => {
+          u.classList.remove("is-dragover");
+        }), u.addEventListener("drop", (y) => {
+          if (y.preventDefault(), u.classList.remove("is-dragover"), I)
+            return;
+          let v = y.dataTransfer?.files?.[0];
+          if (v)
+            W = v, h();
         });
-        let d = e("div", "dropzone-copy");
-        if (d.append(W(Ae)), te)
-          d.append(e("span", "mono", `${te.name} (${A(te.size)})`));
+        let g = t("div", "dropzone-copy");
+        if (g.append(X(Pe)), W)
+          g.append(t("span", "mono", `${W.name} (${D(W.size)})`));
         else
-          d.append(e("span", void 0, "Drop a document file here or click to choose"));
-        if (_)
-          d.append(e("span", "row-subtext", `Max document size: ${A(_.limits.document_bytes)}`));
-        s.append(g, d), l.append(s);
+          g.append(t("span", void 0, "Drop a document file here or click to choose"));
+        if (w)
+          g.append(t("span", "row-subtext", `Max document size: ${D(w.limits.document_bytes)}`));
+        u.append(b, g), c.append(u);
       }
-      let m = e("div", "form-row-2");
-      m.append(ve("Title (optional)", qe, "Custom page title", (s) => {
-        qe = s;
-      }), ve("Slug (optional)", Ve, "e.g. migration-plan", (s) => {
-        Ve = s;
-      }));
-      let p = e("div", "form-row-2");
-      p.append(ve("Language (optional)", ze, "e.g. go, ts, python", (s) => {
-        ze = s;
-      }), ve("Repository URL (optional)", Je, "https://github.com/owner/repo", (s) => {
-        Je = s;
-      }, "url")), l.append(m, p);
-      let o = e("div", "form-actions");
-      return o.append(R({
+      let d = t("div", "form-row-2");
+      d.append(fe("Title (optional)", Ee, "Custom page title", (u) => {
+        Ee = u;
+      }, "text", I), fe("Slug (optional)", Be, "e.g. migration-plan", (u) => {
+        Be = u;
+      }, "text", I));
+      let p = t("div", "form-row-2");
+      p.append(fe("Language (optional)", De, "e.g. go, ts, python", (u) => {
+        De = u;
+      }, "text", I), fe("Repository URL (optional)", Ze, "https://github.com/owner/repo", (u) => {
+        Ze = u;
+      }, "url", I)), c.append(d, p);
+      let s = t("div", "form-actions");
+      return s.append(T({
         type: "submit",
         className: "btn btn-primary",
-        icon: Ae,
-        label: re ? "Publishing…" : "Publish document",
-        disabled: re
-      })), l.append(o), l.addEventListener("submit", (s) => {
-        s.preventDefault(), gn();
-      }), n.append(l), n;
+        icon: Pe,
+        label: I ? "Publishing…" : "Publish document",
+        disabled: I
+      })), c.append(s), c.addEventListener("submit", (u) => {
+        u.preventDefault(), Dn();
+      }), o.append(c), o;
     }
-    function Un() {
-      let n = e("div", "card form-card"), r = e("form", "stack-form"), l = e("div", "dropzone"), m = document.createElement("input");
-      m.type = "file", m.multiple = !0, m.className = "dropzone-input";
-      let p = (d) => {
-        if (!d || d.length === 0)
+    function Qn() {
+      let o = t("div", "card form-card"), a = t("form", "stack-form"), c = t("div", I ? "dropzone is-disabled" : "dropzone"), d = document.createElement("input");
+      d.type = "file", d.multiple = !0, d.className = "dropzone-input", d.disabled = I;
+      let p = (g) => {
+        if (I || !g || g.length === 0)
           return;
-        let v = new Set(B.map((C) => X(C.name))), h = [...B];
-        for (let C = 0;C < d.length; C += 1) {
-          let k = d[C], w = X(k.name);
-          if (!v.has(w))
-            v.add(w), h.push(k);
+        let y = new Set(G.map((_) => te(_.name))), v = [...G];
+        for (let _ = 0;_ < g.length; _ += 1) {
+          let C = g[_], L = te(C.name);
+          if (!y.has(L))
+            y.add(L), v.push(C);
         }
-        B = h, b();
+        G = v, h();
       };
-      m.addEventListener("change", () => p(m.files)), l.addEventListener("dragover", (d) => {
-        d.preventDefault(), l.classList.add("is-dragover");
-      }), l.addEventListener("dragleave", () => {
-        l.classList.remove("is-dragover");
-      }), l.addEventListener("drop", (d) => {
-        d.preventDefault(), l.classList.remove("is-dragover"), p(d.dataTransfer?.files);
+      d.addEventListener("change", () => p(d.files)), c.addEventListener("dragover", (g) => {
+        if (g.preventDefault(), I)
+          return;
+        c.classList.add("is-dragover");
+      }), c.addEventListener("dragleave", () => {
+        c.classList.remove("is-dragover");
+      }), c.addEventListener("drop", (g) => {
+        g.preventDefault(), c.classList.remove("is-dragover"), p(g.dataTransfer?.files);
       });
-      let o = e("div", "dropzone-copy");
-      if (o.append(W(Ae)), o.append(e("span", void 0, "Drop collection files here or click to select multiple files")), _)
-        o.append(e("span", "row-subtext", `Per file max ${A(_.limits.collection_file_bytes)} · Total max ${A(_.limits.collection_total_bytes)}`));
-      if (l.append(m, o), r.append(l), B.length > 0) {
-        let d = B.reduce((k, w) => k + w.size, 0), v = e("div", "subcard"), h = e("div", "section-header");
-        h.append(e("span", "muted-copy", `${B.length} file${B.length === 1 ? "" : "s"} · ${A(d)}`), R({
+      let s = t("div", "dropzone-copy");
+      if (s.append(X(Pe)), s.append(t("span", void 0, "Drop collection files here or click to select multiple files")), w)
+        s.append(t("span", "row-subtext", `Per file max ${D(w.limits.collection_file_bytes)} · Total max ${D(w.limits.collection_total_bytes)}`));
+      if (c.append(d, s), a.append(c), G.length > 0) {
+        let g = G.reduce((C, L) => C + L.size, 0), y = t("div", "subcard"), v = t("div", "section-header");
+        v.append(t("span", "muted-copy", `${G.length} file${G.length === 1 ? "" : "s"} · ${D(g)}`), T({
           className: "btn btn-ghost btn-sm",
           label: "Clear all",
+          disabled: I,
           onClick: () => {
-            B = [], b();
+            if (I)
+              return;
+            G = [], h();
           }
-        })), v.append(h);
-        let C = e("ul", "object-list");
-        B.forEach((k, w) => {
-          let L = e("li", "object-item"), Z = _ !== null && k.size > _.limits.collection_file_bytes, z = e("div", "object-info");
-          if (z.append(e("span", "mono", X(k.name)), e("span", "row-subtext", A(k.size))), Z)
-            z.append(P("Exceeds limit", "danger"));
-          L.append(z, R({
+        })), y.append(v);
+        let _ = t("ul", "object-list");
+        G.forEach((C, L) => {
+          let U = t("li", "object-item"), A = w !== null && C.size > w.limits.collection_file_bytes, H = t("div", "object-info");
+          if (H.append(t("span", "mono", te(C.name)), t("span", "row-subtext", D(C.size))), A)
+            H.append(E("Exceeds limit", "danger"));
+          U.append(H, T({
             className: "btn btn-ghost btn-sm",
-            icon: _t,
-            ariaLabel: `Remove ${k.name}`,
+            icon: ot,
+            ariaLabel: `Remove ${C.name}`,
+            disabled: I,
             onClick: () => {
-              B = B.filter((Te, j) => j !== w), b();
+              if (I)
+                return;
+              G = G.filter((Ce, q) => q !== L), h();
             }
-          })), C.append(L);
-        }), v.append(C), r.append(v);
+          })), _.append(U);
+        }), y.append(_), a.append(y);
       }
-      let s = e("div", "form-row-2");
-      s.append(ve("Title (optional)", We, "Collection overview title", (d) => {
-        We = d;
-      }), ve("Repository URL (optional)", Ge, "https://github.com/owner/repo", (d) => {
-        Ge = d;
-      }, "url")), r.append(s);
-      let g = e("div", "form-actions");
-      return g.append(R({
+      let u = t("div", "form-row-2");
+      u.append(fe("Title (optional)", Ne, "Collection overview title", (g) => {
+        Ne = g;
+      }, "text", I), fe("Repository URL (optional)", $e, "https://github.com/owner/repo", (g) => {
+        $e = g;
+      }, "url", I)), a.append(u);
+      let b = t("div", "form-actions");
+      return b.append(T({
         type: "submit",
         className: "btn btn-primary",
-        icon: Ae,
-        label: re ? "Publishing…" : "Publish collection",
-        disabled: re
-      })), r.append(g), r.addEventListener("submit", (d) => {
-        d.preventDefault(), bn();
-      }), n.append(r), n;
+        icon: Pe,
+        label: I ? "Publishing…" : "Publish collection",
+        disabled: I
+      })), a.append(b), a.addEventListener("submit", (g) => {
+        g.preventDefault(), Zn();
+      }), o.append(a), o;
     }
-    function Sn() {
-      let n = e("section", "view-section");
-      return n.append(e("h1", "section-title", "Maintenance")), n.append(In(), Dn()), n;
+    function eo() {
+      let o = t("section", "view-section");
+      return o.append(t("h1", "section-title", "Maintenance")), o.append(to(), no()), o;
     }
-    function In() {
-      let n = e("div", "card");
-      n.append(e("h2", "card-title", "Manifest sync"), e("p", "muted-copy", "Reconcile remote storage ownership markers into the server manifest."));
-      let r = e("form", "stack-form"), l = e("div", "checkbox-row"), m = e("label", "checkbox-label"), p = document.createElement("input");
-      p.type = "checkbox", p.checked = Ye, p.disabled = Le, p.addEventListener("change", () => {
+    function to() {
+      let o = t("div", "card");
+      o.append(t("h2", "card-title", "Manifest sync"), t("p", "muted-copy", "Reconcile remote storage ownership markers into the server manifest."));
+      let a = t("form", "stack-form"), c = t("div", "checkbox-row"), d = t("label", "checkbox-label"), p = document.createElement("input");
+      p.type = "checkbox", p.checked = Ye, p.disabled = se, p.addEventListener("change", () => {
         Ye = p.checked;
-      }), m.append(p, e("span", void 0, "Dry run (no manifest writes)"));
-      let o = e("label", "checkbox-label"), s = document.createElement("input");
-      if (s.type = "checkbox", s.checked = gt, s.disabled = Le, s.addEventListener("change", () => {
-        gt = s.checked;
-      }), o.append(s, e("span", void 0, "Prune missing (tombstone absent uploads)")), l.append(m, o), r.append(l), r.append(e("div", "form-actions")), r.lastElementChild.append(R({
+      }), d.append(p, t("span", void 0, "Dry run (no manifest writes)"));
+      let s = t("label", "checkbox-label"), u = document.createElement("input");
+      if (u.type = "checkbox", u.checked = Xe, u.disabled = se, u.addEventListener("change", () => {
+        Xe = u.checked;
+      }), s.append(u, t("span", void 0, "Prune missing (tombstone absent uploads)")), c.append(d, s), a.append(c), a.append(t("div", "form-actions")), a.lastElementChild.append(T({
         type: "submit",
         className: "btn btn-primary",
-        icon: rt,
-        label: Le ? "Running sync…" : "Run sync",
-        disabled: Le
-      })), r.addEventListener("submit", (d) => {
-        d.preventDefault(), vn();
-      }), n.append(r), Se)
-        n.append(U("danger", Se, N));
-      if (D) {
-        let d = e("div", "subcard"), v = e("dl", "kv-grid"), h = [
-          ["Added", String(D.added_records.length)],
-          ["Enriched", String(D.enriched_records.length)],
-          ["Tombstones", String(D.tombstone_records.length)],
-          ["Protection updates", String(D.protection_records.length)],
-          ["Unchanged", String(D.unchanged)],
-          ["Deferred", String(D.deferred)],
-          ["Incomplete", String(D.incomplete)],
-          ["Invalid", String(D.invalid)],
-          ["Retained", String(D.retained)],
-          ["Failures", String(D.failures.length)]
+        icon: je,
+        label: se ? "Running sync…" : "Run sync",
+        disabled: se
+      })), a.addEventListener("submit", (g) => {
+        g.preventDefault(), Nn();
+      }), o.append(a), Me)
+        o.append(Z("danger", Me, V));
+      if (j) {
+        let g = t("div", "subcard"), y = t("dl", "kv-grid"), v = [
+          ["Added", String(j.added_records.length)],
+          ["Enriched", String(j.enriched_records.length)],
+          ["Tombstones", String(j.tombstone_records.length)],
+          ["Protection updates", String(j.protection_records.length)],
+          ["Unchanged", String(j.unchanged)],
+          ["Deferred", String(j.deferred)],
+          ["Incomplete", String(j.incomplete)],
+          ["Invalid", String(j.invalid)],
+          ["Retained", String(j.retained)],
+          ["Failures", String(j.failures.length)]
         ];
-        for (let [C, k] of h)
-          v.append(e("dt", void 0, C), e("dd", "mono", k));
-        if (d.append(v), D.warnings.length > 0)
-          d.append(U("warning", D.warnings.join(" | "), N));
-        if (D.failures.length > 0) {
-          let C = e("ul", "object-list");
-          for (let k of D.failures) {
-            let w = e("li", "object-item");
-            w.append(e("span", "mono", `${k.operation}: ${k.marker_key}`), e("span", "muted-copy", k.error)), C.append(w);
+        for (let [_, C] of v)
+          y.append(t("dt", void 0, _), t("dd", "mono", C));
+        if (g.append(y), j.warnings.length > 0)
+          g.append(Z("warning", j.warnings.join(" | "), V));
+        if (j.failures.length > 0) {
+          let _ = t("ul", "object-list");
+          for (let C of j.failures) {
+            let L = t("li", "object-item");
+            L.append(t("span", "mono", `${C.operation}: ${C.marker_key}`), t("span", "muted-copy", C.error)), _.append(L);
           }
-          d.append(C);
+          g.append(_);
         }
-        n.append(d);
+        o.append(g);
       }
-      return n;
+      return o;
     }
-    function Dn() {
-      let n = e("div", "card");
-      n.append(e("h2", "card-title", "Two-phase purge"), e("p", "muted-copy", "Preview eligible uploads before confirming deletion by explicit upload ID."));
-      let r = e("form", "stack-form"), l = e("div", "form-row-3"), m = e("label", "field");
-      m.append(e("span", "field-label", "Source"));
+    function no() {
+      let o = t("div", "card");
+      o.append(t("h2", "card-title", "Two-phase purge"), t("p", "muted-copy", "Preview eligible uploads before confirming deletion by explicit upload ID."));
+      let a = t("form", "stack-form"), c = t("div", "form-row-3"), d = t("label", "field");
+      d.append(t("span", "field-label", "Source"));
       let p = document.createElement("select");
       p.className = "select";
-      for (let L of [
+      for (let U of [
         { value: "manifest", label: "Manifest" },
         { value: "storage", label: "Storage" }
       ]) {
-        let Z = document.createElement("option");
-        Z.value = L.value, Z.textContent = L.label, p.append(Z);
+        let A = document.createElement("option");
+        A.value = U.value, A.textContent = U.label, p.append(A);
       }
-      p.value = bt, p.addEventListener("change", () => {
-        bt = p.value;
-      }), m.append(p);
-      let o = e("label", "field");
-      o.append(e("span", "field-label", "Created before (local time / RFC 3339)"));
-      let s = document.createElement("input");
-      s.type = "datetime-local", s.className = "input", s.value = Xe, s.addEventListener("input", () => {
-        Xe = s.value;
-      }), o.append(s);
-      let g = ve("Slug glob filter (optional)", Qe, "e.g. draft-*", (L) => {
-        Qe = L;
+      p.value = x.source, p.addEventListener("change", () => {
+        if (x.source = p.value, ve(x))
+          h();
+      }), d.append(p);
+      let s = t("label", "field");
+      s.append(t("span", "field-label", "Created before (local time / RFC 3339)"));
+      let u = document.createElement("input");
+      u.type = "datetime-local", u.className = "input", u.value = x.createdBefore, u.addEventListener("input", () => {
+        if (x.createdBefore = u.value, ve(x))
+          h();
+      }), s.append(u);
+      let b = fe("Slug glob filter (optional)", x.slug, "e.g. draft-*", (U) => {
+        if (x.slug = U, ve(x))
+          h();
       });
-      l.append(m, o, g), r.append(l);
-      let d = e("div", "checkbox-row"), v = e("label", "checkbox-label"), h = document.createElement("input");
-      h.type = "checkbox", h.checked = et, h.addEventListener("change", () => {
-        et = h.checked;
-      }), v.append(h, e("span", void 0, "All uploads"));
-      let C = e("label", "checkbox-label"), k = document.createElement("input");
-      k.type = "checkbox", k.checked = tt, k.addEventListener("change", () => {
-        tt = k.checked;
-      }), C.append(k, e("span", void 0, "Include versioned")), d.append(v, C), r.append(d);
-      let w = e("div", "form-actions");
-      if (w.append(R({
+      c.append(d, s, b), a.append(c);
+      let g = t("div", "checkbox-row"), y = t("label", "checkbox-label"), v = document.createElement("input");
+      v.type = "checkbox", v.checked = x.all, v.addEventListener("change", () => {
+        if (x.all = v.checked, ve(x))
+          h();
+      }), y.append(v, t("span", void 0, "All uploads"));
+      let _ = t("label", "checkbox-label"), C = document.createElement("input");
+      C.type = "checkbox", C.checked = x.includeVersioned, C.addEventListener("change", () => {
+        if (x.includeVersioned = C.checked, ve(x))
+          h();
+      }), _.append(C, t("span", void 0, "Include versioned")), g.append(y, _), a.append(g);
+      let L = t("div", "form-actions");
+      if (L.append(T({
         type: "submit",
         className: "btn btn-secondary",
-        icon: wt,
-        label: nt ? "Previewing…" : "Preview purge",
-        disabled: nt || le
-      })), r.append(w), r.addEventListener("submit", (L) => {
-        L.preventDefault(), hn();
-      }), n.append(r), ie)
-        n.append(U("danger", ie, N));
-      if (Ie)
-        n.append(Zn(Ie));
-      if (De)
-        n.append(Nn(De));
-      return n;
+        icon: it,
+        label: x.previewBusy ? "Previewing…" : "Preview purge",
+        disabled: x.previewBusy || x.executeBusy
+      })), a.append(L), a.addEventListener("submit", (U) => {
+        U.preventDefault(), $n();
+      }), o.append(a), x.error)
+        o.append(Z("danger", x.error, V));
+      if (x.reviewed)
+        o.append(oo(x.reviewed));
+      if (x.result)
+        o.append(ro(x.result));
+      return o;
     }
-    function Zn(n) {
-      let r = e("div", "subcard"), l = e("div", "badge-row");
-      if (l.append(P(`${n.candidates.length} eligible`, "info"), P(`${n.protected.length} protected skipped`, "success"), P(`${n.versioned.length} versioned skipped`, "neutral"), P(`${n.invalid} invalid`, n.invalid > 0 ? "warning" : "neutral")), r.append(l), n.warnings.length > 0)
-        r.append(U("warning", n.warnings.join(" | "), N));
-      if (n.candidates.length === 0)
-        return r.append(e("p", "muted-copy", "No eligible purge candidates matched.")), r;
-      let m = e("div", "section-actions");
-      m.append(R({
+    function oo(o) {
+      let a = o.preview, c = x.previewBusy || x.executeBusy, d = t("div", "subcard"), p = t("div", "badge-row");
+      if (p.append(E(`${a.candidates.length} eligible`, "info"), E(`${a.protected.length} protected skipped`, "success"), E(`${a.versioned.length} versioned skipped`, "neutral"), E(`${a.invalid} invalid`, a.invalid > 0 ? "warning" : "neutral")), d.append(p), a.warnings.length > 0)
+        d.append(Z("warning", a.warnings.join(" | "), V));
+      if (a.candidates.length === 0)
+        return d.append(t("p", "muted-copy", "No eligible purge candidates matched.")), d;
+      let s = t("div", "section-actions");
+      s.append(T({
         className: "btn btn-ghost btn-sm",
         label: "Select all",
+        disabled: c,
         onClick: () => {
-          Y = new Set(n.candidates.map((s) => s.upload_id)), b();
+          hn(x), h();
         }
-      }), R({
+      }), T({
         className: "btn btn-ghost btn-sm",
         label: "Clear selection",
+        disabled: c,
         onClick: () => {
-          Y = new Set, ge = !1, b();
+          yn(x), h();
         }
-      })), r.append(m);
-      let p = e("ul", "object-list");
-      for (let s of n.candidates) {
-        let g = e("li", "object-item"), d = e("label", "checkbox-label"), v = document.createElement("input");
-        v.type = "checkbox", v.checked = Y.has(s.upload_id), v.disabled = le, v.addEventListener("change", () => {
-          if (v.checked)
-            Y.add(s.upload_id);
-          else
-            Y.delete(s.upload_id);
-          b();
+      })), d.append(s);
+      let u = t("ul", "object-list");
+      for (let y of a.candidates) {
+        let v = t("li", "object-item"), _ = t("label", "checkbox-label"), C = document.createElement("input");
+        C.type = "checkbox", C.checked = o.selectedIDs.has(y.upload_id), C.disabled = c, C.addEventListener("change", () => {
+          vn(x, y.upload_id, C.checked), h();
         });
-        let h = s.record.title || s.record.slug || s.record.key || s.upload_id, C = `${s.upload_id} · ${ye(s.record.time)} · ${A(s.record.total_bytes ?? s.record.bytes)}`, k = e("div", "object-info");
-        k.append(e("span", void 0, h), e("span", "row-subtext mono", C)), d.append(v, k), g.append(d), p.append(g);
+        let L = y.record.title || y.record.slug || y.record.key || y.upload_id, U = `${y.upload_id} · ${ge(y.record.time)} · ${D(y.record.total_bytes ?? y.record.bytes)}`, A = t("div", "object-info");
+        A.append(t("span", void 0, L), t("span", "row-subtext mono", U)), _.append(C, A), v.append(_), u.append(v);
       }
-      r.append(p);
-      let o = Y.size;
-      if (!ge)
-        r.append(R({
+      d.append(u);
+      let b = x.pendingConfirm, g = o.selectedIDs.size;
+      if (!b)
+        d.append(T({
           className: "btn btn-danger",
-          icon: Ee,
-          label: `Purge selected (${o})`,
-          disabled: o === 0 || le,
+          icon: Se,
+          label: `Purge selected (${g})`,
+          disabled: g === 0 || c,
           onClick: () => {
-            ge = !0, b();
+            if (wn(x))
+              h();
           }
         }));
       else {
-        let s = e("div", "subcard subcard--danger");
-        s.append(e("p", void 0, `Permanently delete ${o} selected upload${o === 1 ? "" : "s"}? This cannot be undone.`));
-        let g = e("div", "modal-actions");
-        g.append(R({
+        let y = b.uploadIDs.length, v = t("div", "subcard subcard--danger");
+        v.append(t("p", void 0, `Permanently delete ${y} selected upload${y === 1 ? "" : "s"}? This cannot be undone.`));
+        let _ = t("div", "modal-actions");
+        _.append(T({
           className: "btn btn-secondary btn-sm",
           label: "Cancel",
-          disabled: le,
+          disabled: x.executeBusy,
           onClick: () => {
-            ge = !1, b();
+            ve(x), h();
           }
-        }), R({
+        }), T({
           className: "btn btn-danger btn-sm",
-          icon: Ee,
-          label: le ? "Purging…" : `Confirm purge (${o})`,
-          disabled: le || o === 0,
+          icon: Se,
+          label: x.executeBusy ? "Purging…" : `Confirm purge (${y})`,
+          disabled: c || y === 0,
           onClick: () => {
-            yn();
+            On();
           }
-        })), s.append(g), r.append(s);
+        })), v.append(_), d.append(v);
       }
-      return r;
+      return d;
     }
-    function Nn(n) {
-      let r = e("div", "subcard");
-      r.append(e("h3", "subcard-title", "Purge results"));
-      let l = e("ul", "object-list");
-      for (let m of n.items) {
-        let p = e("li", "object-item"), o = m.deleted ? P("Deleted", "success") : m.protected ? P("Protected skipped", "warning") : m.versioned ? P("Versioned skipped", "neutral") : P("Failed", "danger");
-        if (p.append(e("span", "mono", m.upload_id), o), m.error)
-          p.append(e("span", "muted-copy", m.error));
-        l.append(p);
+    function ro(o) {
+      let a = t("div", "subcard");
+      a.append(t("h3", "subcard-title", "Purge results"));
+      let c = t("ul", "object-list");
+      for (let d of o.items) {
+        let p = t("li", "object-item"), s = d.deleted ? E("Deleted", "success") : d.protected ? E("Protected skipped", "warning") : d.versioned ? E("Versioned skipped", "neutral") : E("Failed", "danger");
+        if (p.append(t("span", "mono", d.upload_id), s), d.error)
+          p.append(t("span", "muted-copy", d.error));
+        c.append(p);
       }
-      return r.append(l), r;
+      return a.append(c), a;
     }
-    function Bn() {
-      let n = e("section", "view-section");
-      n.append(e("h1", "section-title", "Connect"));
-      let r = window.location.origin;
-      if (_) {
-        let z = e("div", "card");
-        z.append(e("h2", "card-title", "Server capabilities & limits"));
-        let Te = e("dl", "kv-grid"), j = [
-          ["Server version", _.server_version],
-          ["API version", _.api_version],
-          ["Upload formats", _.upload_formats.join(", ")],
-          ["Marker versions", _.marker_versions.join(", ")],
-          ["Document limit", A(_.limits.document_bytes)],
-          ["Collection file limit", A(_.limits.collection_file_bytes)],
-          ["Collection total limit", A(_.limits.collection_total_bytes)]
+    function io() {
+      let o = t("section", "view-section");
+      o.append(t("h1", "section-title", "Connect"));
+      let a = window.location.origin;
+      if (w) {
+        let H = t("div", "card");
+        H.append(t("h2", "card-title", "Server capabilities & limits"));
+        let Ce = t("dl", "kv-grid"), q = [
+          ["Server version", w.server_version],
+          ["API version", w.api_version],
+          ["Upload formats", w.upload_formats.join(", ")],
+          ["Marker versions", w.marker_versions.join(", ")],
+          ["Document limit", D(w.limits.document_bytes)],
+          ["Collection file limit", D(w.limits.collection_file_bytes)],
+          ["Collection total limit", D(w.limits.collection_total_bytes)]
         ];
-        if (_.document_bundle) {
-          let J = _.document_bundle;
-          j.push(["Max items per upload", String(J.max_items)], ["Max total page bytes", A(J.max_total_page_bytes)], ["Max generated page bytes", A(J.max_generated_page_bytes)], ["Max asset bytes", A(J.max_asset_bytes)], ["Max total asset bytes", A(J.max_total_asset_bytes)], ["Max metadata bytes", A(J.max_metadata_bytes)], ["Max request bytes", A(J.max_request_bytes)]);
+        if (w.document_bundle) {
+          let Y = w.document_bundle;
+          q.push(["Max items per upload", String(Y.max_items)], ["Max total page bytes", D(Y.max_total_page_bytes)], ["Max generated page bytes", D(Y.max_generated_page_bytes)], ["Max asset bytes", D(Y.max_asset_bytes)], ["Max total asset bytes", D(Y.max_total_asset_bytes)], ["Max metadata bytes", D(Y.max_metadata_bytes)], ["Max request bytes", D(Y.max_request_bytes)]);
         }
-        for (let [J, M] of j)
-          Te.append(e("dt", void 0, J), e("dd", "mono", M));
-        z.append(Te), n.append(z);
+        for (let [Y, M] of q)
+          Ce.append(t("dt", void 0, Y), t("dd", "mono", M));
+        H.append(Ce), o.append(H);
       }
-      let l = an(r), m = e("div", "card"), p = e("div", "section-header");
-      p.append(e("h2", "card-title", "CLI configuration"), _e(() => l, "Copy TOML", "Copied", "btn btn-secondary btn-sm")), m.append(p, e("p", "muted-copy", "Add this profile to ~/.config/airplan/config.toml:"));
-      let o = e("pre", "code-block");
-      o.append(e("code", void 0, l)), m.append(o), n.append(m);
-      let s = Rt(r), g = on(r), d = e("div", "card"), v = e("div", "section-header");
-      v.append(e("h2", "card-title", "MCP Streamable HTTP"), _e(() => s, "Copy MCP URL", "Copied", "btn btn-secondary btn-sm")), d.append(v, e("p", "muted-copy", "Connect remote agents using Streamable HTTP with an Authorization: Bearer <YOUR_API_TOKEN> header."));
-      let h = e("div", "code-inline-row");
-      h.append(W(Kt), e("code", "mono", s)), d.append(h);
-      let C = e("div", "code-header-row");
-      C.append(e("span", "field-label", "Example client configuration"), _e(() => g, "Copy JSON", "Copied", "btn btn-ghost btn-sm"));
-      let k = e("pre", "code-block");
-      k.append(e("code", void 0, g)), d.append(C, k), n.append(d);
-      let w = e("div", "card");
-      w.append(e("h2", "card-title", "OpenAPI specification"), e("p", "muted-copy", "Inspect the embedded OpenAPI 3.0.3 schema served by this instance."));
-      let L = `${r.replace(/\/+$/, "")}/openapi.yaml`, Z = ae(L, "Open /openapi.yaml", "btn btn-secondary btn-sm", he);
-      if (Z)
-        w.append(Z);
-      return n.append(w), n;
+      let c = Vt(a), d = t("div", "card"), p = t("div", "section-header");
+      p.append(t("h2", "card-title", "CLI configuration"), he(() => c, "Copy TOML", "Copied", "btn btn-secondary btn-sm")), d.append(p, t("p", "muted-copy", "Add this profile to ~/.config/airplan/config.toml:"));
+      let s = t("pre", "code-block");
+      s.append(t("code", void 0, c)), d.append(s), o.append(d);
+      let u = lt(a), b = Gt(a), g = t("div", "card"), y = t("div", "section-header");
+      y.append(t("h2", "card-title", "MCP Streamable HTTP"), he(() => u, "Copy MCP URL", "Copied", "btn btn-secondary btn-sm")), g.append(y, t("p", "muted-copy", "Connect remote agents using Streamable HTTP with an Authorization: Bearer <YOUR_API_TOKEN> header."));
+      let v = t("div", "code-inline-row");
+      v.append(X(Mt), t("code", "mono", u)), g.append(v);
+      let _ = t("div", "code-header-row");
+      _.append(t("span", "field-label", "Example client configuration"), he(() => b, "Copy JSON", "Copied", "btn btn-ghost btn-sm"));
+      let C = t("pre", "code-block");
+      C.append(t("code", void 0, b)), g.append(_, C), o.append(g);
+      let L = t("div", "card");
+      L.append(t("h2", "card-title", "OpenAPI specification"), t("p", "muted-copy", "Inspect the embedded OpenAPI 3.0.3 schema served by this instance."));
+      let U = `${a.replace(/\/+$/, "")}/openapi.yaml`, A = ie(U, "Open /openapi.yaml", "btn btn-secondary btn-sm", me);
+      if (A)
+        L.append(A);
+      return o.append(L), o;
     }
-    function ve(n, r, l, m, p = "text") {
-      let o = e("label", "field");
-      o.append(e("span", "field-label", n));
-      let s = document.createElement("input");
-      return s.type = p, s.className = "input", s.value = r, s.placeholder = l, s.addEventListener("input", () => m(s.value)), o.append(s), o;
+    function fe(o, a, c, d, p = "text", s = !1) {
+      let u = t("label", "field");
+      u.append(t("span", "field-label", o));
+      let b = document.createElement("input");
+      return b.type = p, b.className = "input", b.value = a, b.placeholder = c, b.disabled = s, b.addEventListener("input", () => d(b.value)), u.append(b), u;
     }
-    document.addEventListener("keydown", (n) => {
-      if (n.key !== "Escape")
+    document.addEventListener("keydown", (o) => {
+      if (o.key !== "Escape")
         return;
-      if (V !== null && !ee) {
-        V = null, b();
+      if (J !== null && !ne) {
+        J = null, h();
         return;
       }
-      if (H !== null)
-        ht();
-    }), pn();
+      if (k.targetItem !== null)
+        et();
+    }), Tn();
   }
-  Wn();
+  ho();
 })();

@@ -5,9 +5,11 @@ import (
 	"context"
 	"io"
 	"log/slog"
+	"mime"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
+	"net/textproto"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -263,6 +265,15 @@ func TestServeUIDisabledByDefault(t *testing.T) {
 				if response.StatusCode != http.StatusOK || !strings.Contains(body, "<!doctype html>") {
 					t.Errorf("GET object = %d, want 200", response.StatusCode)
 				}
+				diverted, _ := doUIRequest(t, server, http.MethodGet, "/ui/../"+objectKey)
+				if diverted.StatusCode != http.StatusNotFound {
+					t.Errorf("GET /ui/../object with --ui=false = %d, want 404",
+						diverted.StatusCode)
+				}
+				if csp := diverted.Header.Get("Content-Security-Policy"); csp != "" {
+					t.Errorf("GET /ui/../object with --ui=false unexpectedly returned UI CSP %q",
+						csp)
+				}
 			}
 		})
 	}
@@ -364,6 +375,8 @@ func TestServeUIEnabledRoutesHeadersAndMethods(t *testing.T) {
 			{http.MethodPost, "/ui/"},
 			{http.MethodDelete, "/ui/ui.js"},
 			{http.MethodOptions, "/ui/"},
+			{http.MethodPost, "/ui//ui.js"},
+			{http.MethodPost, "/ui/./ui.js"},
 		} {
 			resp, _ := doUIRequest(t, server, test.method, test.path)
 			if resp.StatusCode != http.StatusMethodNotAllowed {
@@ -372,7 +385,45 @@ func TestServeUIEnabledRoutesHeadersAndMethods(t *testing.T) {
 			if allow := resp.Header.Get("Allow"); allow != "GET, HEAD" {
 				t.Errorf("%s %q Allow = %q, want GET, HEAD", test.method, test.path, allow)
 			}
+			if loc := resp.Header.Get("Location"); loc != "" {
+				t.Errorf("%s %q redirected to %q", test.method, test.path, loc)
+			}
 			assertUISecurityHeaders(t, resp)
+		}
+	})
+
+	t.Run("non-canonical /ui/* paths stay on UI handler without ServeMux redirect", func(t *testing.T) {
+		for _, path := range []string{
+			"/ui//missing",
+			"/ui//ui.js",
+			"/ui/./ui.js",
+			"/ui/../secret",
+		} {
+			getResp, getBody := doUIRequest(t, server, http.MethodGet, path)
+			if getResp.StatusCode != http.StatusNotFound || getBody != "not found\n" {
+				t.Errorf("GET %q = %d %q, want 404 not found", path, getResp.StatusCode, getBody)
+			}
+			if loc := getResp.Header.Get("Location"); loc != "" {
+				t.Errorf("GET %q redirected to %q", path, loc)
+			}
+			assertUISecurityHeaders(t, getResp)
+
+			headResp, headBody := doUIRequest(t, server, http.MethodHead, path)
+			if headResp.StatusCode != http.StatusNotFound || headBody != "" {
+				t.Errorf("HEAD %q = %d %q, want 404 empty body", path, headResp.StatusCode, headBody)
+			}
+			if loc := headResp.Header.Get("Location"); loc != "" {
+				t.Errorf("HEAD %q redirected to %q", path, loc)
+			}
+			assertUISecurityHeaders(t, headResp)
+		}
+
+		siblingResp, _ := doUIRequest(t, server, http.MethodGet, "/uix/foo")
+		if siblingResp.StatusCode != http.StatusNotFound {
+			t.Fatalf("GET /uix/foo = %d, want 404", siblingResp.StatusCode)
+		}
+		if csp := siblingResp.Header.Get("Content-Security-Policy"); csp != "" {
+			t.Errorf("GET /uix/foo unexpectedly received UI CSP %q", csp)
 		}
 	})
 
@@ -404,7 +455,7 @@ func TestSafeUILogPath(t *testing.T) {
 func TestServeUILocalBackendIsolationAndRejectsReservedPrefix(t *testing.T) {
 	isolateEnv(t)
 
-	server, _, objectKey := newTestUIServeServer(t, true, true)
+	server, logs, objectKey := newTestUIServeServer(t, true, true)
 
 	uiResp, uiBody := doUIRequest(t, server, http.MethodGet, "/ui/")
 	if uiResp.StatusCode != http.StatusOK || !strings.Contains(uiBody, "./ui.js") {
@@ -421,14 +472,43 @@ func TestServeUILocalBackendIsolationAndRejectsReservedPrefix(t *testing.T) {
 		"/ui/../" + objectKey,
 		"/ui//" + objectKey,
 		"/ui/./" + objectKey,
+		"/ui//missing",
+		"/ui//ui.js",
+		"/ui/./ui.js",
 	} {
-		resp, _ := doUIRequest(t, server, http.MethodGet, traversal)
-		if resp.StatusCode != http.StatusNotFound {
-			t.Errorf("GET %q = %d, want 404", traversal, resp.StatusCode)
+		resp, body := doUIRequest(t, server, http.MethodGet, traversal)
+		if resp.StatusCode != http.StatusNotFound || body != "not found\n" {
+			t.Errorf("GET %q = %d %q, want 404 not found", traversal, resp.StatusCode, body)
 		}
 		if loc := resp.Header.Get("Location"); loc != "" {
 			t.Errorf("GET %q redirected to %q", traversal, loc)
 		}
+		assertUISecurityHeaders(t, resp)
+
+		postResp, _ := doUIRequest(t, server, http.MethodPost, traversal)
+		if postResp.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("POST %q = %d, want 405", traversal, postResp.StatusCode)
+		}
+		if allow := postResp.Header.Get("Allow"); allow != "GET, HEAD" {
+			t.Errorf("POST %q Allow = %q, want GET, HEAD", traversal, allow)
+		}
+		assertUISecurityHeaders(t, postResp)
+	}
+
+	siblingResp, _ := doUIRequest(t, server, http.MethodGet, "/uix/missing")
+	if siblingResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("GET /uix/missing = %d, want 404", siblingResp.StatusCode)
+	}
+	if csp := siblingResp.Header.Get("Content-Security-Policy"); csp != "" {
+		t.Errorf("GET /uix/missing unexpectedly received UI CSP %q", csp)
+	}
+
+	completed := serveCompletedRequests(logs)
+	if strings.Contains(completed, objectKey) {
+		t.Errorf("object key leaked into UI/object logs:\n%s", completed)
+	}
+	if !strings.Contains(completed, "transport=ui") || !strings.Contains(completed, "path=unmatched") {
+		t.Errorf("expected UI unmatched logs, got:\n%s", completed)
 	}
 
 	t.Run("rejects key_prefix ui", func(t *testing.T) {
@@ -465,12 +545,46 @@ func TestServeUIBrowserFormDataUploadCompatibility(t *testing.T) {
 	server, _, _ := newTestUIServeServer(t, true, true)
 	client := server.Client()
 
-	t.Run("document upload with string metadata part", func(t *testing.T) {
-		var buf bytes.Buffer
-		writer := multipart.NewWriter(&buf)
-		if err := writer.WriteField("metadata", `{"name":"plan.md","format":"md","title":"UI Plan"}`); err != nil {
+	writeJSONMetadataPart := func(t *testing.T, writer *multipart.Writer, jsonPayload string) {
+		t.Helper()
+		hdr := make(textproto.MIMEHeader)
+		hdr.Set("Content-Disposition", `form-data; name="metadata"`)
+		hdr.Set("Content-Type", "application/json")
+		part, err := writer.CreatePart(hdr)
+		if err != nil {
 			t.Fatal(err)
 		}
+		if _, err := io.WriteString(part, jsonPayload); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	assertFirstPartJSONMetadata := func(t *testing.T, raw []byte, contentType string) {
+		t.Helper()
+		_, params, err := mime.ParseMediaType(contentType)
+		if err != nil {
+			t.Fatalf("ParseMediaType(%q): %v", contentType, err)
+		}
+		reader := multipart.NewReader(bytes.NewReader(raw), params["boundary"])
+		part, err := reader.NextPart()
+		if err != nil {
+			t.Fatalf("NextPart: %v", err)
+		}
+		if part.FormName() != "metadata" {
+			t.Fatalf("first part FormName = %q, want metadata", part.FormName())
+		}
+		if part.FileName() != "" {
+			t.Fatalf("metadata part FileName = %q, want empty", part.FileName())
+		}
+		if ct := part.Header.Get("Content-Type"); ct != "application/json" {
+			t.Fatalf("metadata Content-Type = %q, want application/json", ct)
+		}
+	}
+
+	t.Run("document upload with application/json metadata part and no filename", func(t *testing.T) {
+		var buf bytes.Buffer
+		writer := multipart.NewWriter(&buf)
+		writeJSONMetadataPart(t, writer, `{"name":"plan.md","format":"md","title":"UI Plan"}`)
 		part, err := writer.CreateFormFile("document", "plan.md")
 		if err != nil {
 			t.Fatal(err)
@@ -482,12 +596,15 @@ func TestServeUIBrowserFormDataUploadCompatibility(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		contentType := writer.FormDataContentType()
+		assertFirstPartJSONMetadata(t, buf.Bytes(), contentType)
+
 		req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/uploads/documents", &buf)
 		if err != nil {
 			t.Fatal(err)
 		}
 		req.Header.Set("Authorization", "Bearer "+serveUIToken)
-		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req.Header.Set("Content-Type", contentType)
 		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -499,12 +616,10 @@ func TestServeUIBrowserFormDataUploadCompatibility(t *testing.T) {
 		}
 	})
 
-	t.Run("collection upload with string metadata part", func(t *testing.T) {
+	t.Run("collection upload with application/json metadata part and no filename", func(t *testing.T) {
 		var buf bytes.Buffer
 		writer := multipart.NewWriter(&buf)
-		if err := writer.WriteField("metadata", `{"title":"UI Collection"}`); err != nil {
-			t.Fatal(err)
-		}
+		writeJSONMetadataPart(t, writer, `{"title":"UI Collection"}`)
 		part, err := writer.CreateFormFile("files", "notes.txt")
 		if err != nil {
 			t.Fatal(err)
@@ -516,12 +631,15 @@ func TestServeUIBrowserFormDataUploadCompatibility(t *testing.T) {
 			t.Fatal(err)
 		}
 
+		contentType := writer.FormDataContentType()
+		assertFirstPartJSONMetadata(t, buf.Bytes(), contentType)
+
 		req, err := http.NewRequest(http.MethodPost, server.URL+"/api/v1/uploads/collections", &buf)
 		if err != nil {
 			t.Fatal(err)
 		}
 		req.Header.Set("Authorization", "Bearer "+serveUIToken)
-		req.Header.Set("Content-Type", writer.FormDataContentType())
+		req.Header.Set("Content-Type", contentType)
 		resp, err := client.Do(req)
 		if err != nil {
 			t.Fatal(err)

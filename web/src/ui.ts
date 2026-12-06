@@ -36,28 +36,68 @@ import {
 import {
   AirplanAPIClient,
   AirplanAPIError,
+  applyDownloadError,
+  applyInspectionOpenError,
+  applyInspectionOpenSuccess,
+  applyProtectionUpdateError,
+  applyProtectionUpdateSuccess,
+  applyPurgeExecuteError,
+  applyPurgeExecuteSuccess,
+  applyPurgePreviewError,
+  applyPurgePreviewSuccess,
+  applyUploadsLoadError,
+  applyUploadsLoadSuccess,
+  beginInspectionOpen,
+  beginPurgeExecute,
+  beginPurgePreview,
+  beginUploadsLoad,
   buildCLIConfigSnippet,
   buildMCPConfigSnippet,
   buildMCPURL,
+  bumpSessionGeneration,
+  clearInspectionViewState,
+  clearPurgeCandidates,
+  createInspectionViewState,
+  createPurgeFlowState,
+  createSessionInspectionGuard,
+  createUploadsCacheState,
   filterUploads,
+  finishDownload,
+  finishInspectionOpen,
+  finishProtectionUpdate,
+  finishPurgeExecute,
+  finishPurgePreview,
+  finishUploadsLoad,
   formatAPIError,
   formatBytes,
   formatTimestamp,
+  invalidatePurgeConfirmation,
+  invalidateUploadsCacheState,
+  isInspectionCurrent,
+  isSessionActive,
   manifestRecordToUploadItem,
   reduceManifestRecords,
   remoteUploadToUploadItem,
+  resetPurgeFlowState,
+  resetUploadsCacheState,
   safeExternalURL,
   sanitizeDownloadFilename,
+  selectAllPurgeCandidates,
+  shouldClearCollectionDraft,
+  shouldClearDocumentDraft,
   sortUploads,
+  stagePurgeConfirmation,
+  togglePurgeCandidate,
   uploadDirectoryKey,
+  type AuthMode,
   type Capabilities,
+  type DocumentDraftSnapshot,
   type DocumentFormat,
   type DocumentMetadata,
   type InspectedObject,
-  type PurgePreview,
   type PurgeResult,
+  type ReviewedPurgeSnapshot,
   type SyncResult,
-  type UploadInspection,
   type UploadKindFilter,
   type UploadListItem,
   type UploadResult,
@@ -66,7 +106,6 @@ import {
 } from "./ui-logic.ts";
 
 type UIThemeMode = "system" | "light" | "dark";
-type AuthMode = "booting" | "signed-out" | "ambient" | "token";
 type ActiveTab = "uploads" | "publish" | "maintenance" | "connect";
 
 const THEME_STORAGE_KEY = "airplan-ui-mode";
@@ -113,30 +152,18 @@ function createApp(): void {
   let capabilities: Capabilities | null = null;
   let activeTab: ActiveTab = "uploads";
 
+  const sessionGuard = createSessionInspectionGuard();
+
   // Uploads tab state
   let uploadSource: UploadSourceView = "manifest";
-  let manifestItems: UploadListItem[] = [];
-  let manifestWarnings: string[] = [];
-  let manifestLoaded = false;
-  let storageItems: UploadListItem[] = [];
-  let storageWarnings: string[] = [];
-  let storageLoaded = false;
-  let uploadsLoading = false;
-  let uploadsError = "";
-  let uploadsNotice = "";
+  const uploadsCache = createUploadsCacheState();
   let filterQuery = "";
   let filterKind: UploadKindFilter = "all";
   let filterProtectedOnly = false;
   let sortOrder: UploadSortOrder = "newest";
 
   // Inspection drawer state
-  let inspectedTargetItem: UploadListItem | null = null;
-  let inspectionLoading = false;
-  let inspectionError = "";
-  let inspectionData: UploadInspection | null = null;
-  let inspectionNotice = "";
-  let protectBusy = false;
-  let downloadingKey: string | null = null;
+  const inspectionState = createInspectionViewState();
 
   // Delete dialog state
   let deleteTarget: {
@@ -174,18 +201,7 @@ function createApp(): void {
   let syncError = "";
   let syncResult: SyncResult | null = null;
 
-  let purgeSource: "manifest" | "storage" = "manifest";
-  let purgeCreatedBefore = "";
-  let purgeSlug = "";
-  let purgeAll = false;
-  let purgeIncludeVersioned = false;
-  let purgePreviewBusy = false;
-  let purgeExecuteBusy = false;
-  let purgeConfirmOpen = false;
-  let purgeError = "";
-  let purgePreview: PurgePreview | null = null;
-  let purgeSelectedIDs = new Set<string>();
-  let purgeResult: PurgeResult | null = null;
+  const purgeState = createPurgeFlowState();
 
   const uploadsListContainer = createEl("div", "uploads-results");
 
@@ -199,23 +215,18 @@ function createApp(): void {
     },
   });
 
+  function invalidateUploadsCache(
+    sources: readonly UploadSourceView[] = ["manifest", "storage"],
+  ): void {
+    invalidateUploadsCacheState(uploadsCache, sources);
+  }
+
   function resetSessionState(): void {
+    bumpSessionGeneration(sessionGuard);
     api.clearToken();
     capabilities = null;
-    manifestItems = [];
-    manifestWarnings = [];
-    manifestLoaded = false;
-    storageItems = [];
-    storageWarnings = [];
-    storageLoaded = false;
-    uploadsLoading = false;
-    uploadsError = "";
-    uploadsNotice = "";
-    inspectedTargetItem = null;
-    inspectionLoading = false;
-    inspectionError = "";
-    inspectionData = null;
-    inspectionNotice = "";
+    resetUploadsCacheState(uploadsCache);
+    clearInspectionViewState(inspectionState, sessionGuard);
     deleteTarget = null;
     deleteForceChecked = false;
     deleteBusy = false;
@@ -226,13 +237,10 @@ function createApp(): void {
     publishBusy = false;
     publishError = "";
     publishResult = null;
+    syncBusy = false;
     syncResult = null;
     syncError = "";
-    purgePreview = null;
-    purgeSelectedIDs = new Set<string>();
-    purgeResult = null;
-    purgeError = "";
-    purgeConfirmOpen = false;
+    resetPurgeFlowState(purgeState);
   }
 
   function setThemeMode(mode: UIThemeMode): void {
@@ -268,15 +276,22 @@ function createApp(): void {
   }
 
   async function boot(): Promise<void> {
+    const sess = bumpSessionGeneration(sessionGuard);
     authMode = "booting";
     render();
     try {
       const caps = await api.capabilities(false);
+      if (sessionGuard.sessionGeneration !== sess) {
+        return;
+      }
       capabilities = caps;
       authMode = "ambient";
       render();
       await loadUploadsForSource(uploadSource);
     } catch (err) {
+      if (sessionGuard.sessionGeneration !== sess) {
+        return;
+      }
       if (err instanceof AirplanAPIError && err.status === 401) {
         authMode = "signed-out";
         signInError = "";
@@ -297,6 +312,7 @@ function createApp(): void {
       render();
       return;
     }
+    const sess = bumpSessionGeneration(sessionGuard);
     signingIn = true;
     signInError = "";
     signInNotice = "";
@@ -304,6 +320,9 @@ function createApp(): void {
     render();
     try {
       const caps = await api.capabilities(false);
+      if (sessionGuard.sessionGeneration !== sess) {
+        return;
+      }
       capabilities = caps;
       authMode = "token";
       signingIn = false;
@@ -311,6 +330,9 @@ function createApp(): void {
       render();
       await loadUploadsForSource(uploadSource);
     } catch (err) {
+      if (sessionGuard.sessionGeneration !== sess) {
+        return;
+      }
       api.clearToken();
       signingIn = false;
       authMode = "signed-out";
@@ -332,62 +354,81 @@ function createApp(): void {
   }
 
   async function loadUploadsForSource(source: UploadSourceView): Promise<void> {
-    uploadsLoading = true;
-    uploadsError = "";
+    const sess = sessionGuard.sessionGeneration;
+    const { requestGen: gen } = beginUploadsLoad(uploadsCache, source);
     renderUploadsBodyOnly();
     try {
       if (source === "manifest") {
         const res = await api.listManifest();
         const reduced = reduceManifestRecords(res.records);
-        manifestItems = reduced.map(manifestRecordToUploadItem);
-        manifestWarnings = res.warnings;
-        manifestLoaded = true;
+        applyUploadsLoadSuccess(
+          uploadsCache,
+          sessionGuard,
+          source,
+          gen,
+          sess,
+          authMode,
+          reduced.map(manifestRecordToUploadItem),
+          res.warnings,
+        );
       } else {
         const res = await api.listStorage();
-        storageItems = res.uploads.map(remoteUploadToUploadItem);
-        storageWarnings = res.warnings;
-        storageLoaded = true;
+        applyUploadsLoadSuccess(
+          uploadsCache,
+          sessionGuard,
+          source,
+          gen,
+          sess,
+          authMode,
+          res.uploads.map(remoteUploadToUploadItem),
+          res.warnings,
+        );
       }
     } catch (err) {
-      if (authMode === "signed-out") {
-        return;
-      }
-      uploadsError = formatAPIError(err);
+      applyUploadsLoadError(
+        uploadsCache,
+        sessionGuard,
+        source,
+        gen,
+        sess,
+        authMode,
+        formatAPIError(err),
+      );
     } finally {
-      uploadsLoading = false;
-      if (authMode !== "signed-out") {
+      if (finishUploadsLoad(uploadsCache, sessionGuard, source, gen, sess, authMode)) {
         render();
       }
     }
   }
 
   async function openInspection(item: UploadListItem): Promise<void> {
-    inspectedTargetItem = item;
-    inspectionLoading = true;
-    inspectionError = "";
-    inspectionData = null;
-    inspectionNotice = "";
+    const { session: sess, inspection: gen } = beginInspectionOpen(
+      inspectionState,
+      sessionGuard,
+      item,
+    );
     render();
     try {
-      inspectionData = await api.inspect(item.target);
+      const data = await api.inspect(item.target);
+      applyInspectionOpenSuccess(inspectionState, sessionGuard, sess, gen, authMode, data);
     } catch (err) {
-      if (authMode === "signed-out") {
-        return;
-      }
-      inspectionError = formatAPIError(err);
+      applyInspectionOpenError(
+        inspectionState,
+        sessionGuard,
+        sess,
+        gen,
+        authMode,
+        formatAPIError(err),
+      );
     } finally {
-      inspectionLoading = false;
-      if (authMode !== "signed-out") {
+      if (finishInspectionOpen(inspectionState, sessionGuard, sess, gen, authMode)) {
         render();
       }
     }
   }
 
   function closeInspection(): void {
-    inspectedTargetItem = null;
-    inspectionData = null;
-    inspectionError = "";
-    inspectionNotice = "";
+    clearInspectionViewState(inspectionState, sessionGuard);
     render();
   }
 
@@ -395,52 +436,73 @@ function createApp(): void {
     keyLabel: string,
     request: Parameters<AirplanAPIClient["getUpload"]>[0],
   ): Promise<void> {
-    downloadingKey = keyLabel;
-    inspectionError = "";
+    const sess = sessionGuard.sessionGeneration;
+    const gen = sessionGuard.inspectionGeneration;
+    inspectionState.downloadingKey = keyLabel;
+    inspectionState.error = "";
     render();
     try {
       const result = await api.getUpload(request);
-      triggerBlobDownload(result.blob, result.filename);
-    } catch (err) {
-      if (authMode === "signed-out") {
+      if (!isSessionActive(sessionGuard, sess, authMode)) {
         return;
       }
-      inspectionError = formatAPIError(err);
+      triggerBlobDownload(result.blob, result.filename);
+    } catch (err) {
+      applyDownloadError(inspectionState, sessionGuard, sess, gen, authMode, formatAPIError(err));
     } finally {
-      downloadingKey = null;
-      if (authMode !== "signed-out") {
+      if (finishDownload(inspectionState, sessionGuard, sess, gen, authMode)) {
         render();
       }
     }
   }
 
   async function toggleProtection(protect: boolean, reason: string): Promise<void> {
-    if (!inspectionData) {
+    if (!inspectionState.data) {
       return;
     }
-    const dirKey = uploadDirectoryKey(inspectionData.marker_key, inspectionData.id);
-    protectBusy = true;
-    inspectionError = "";
-    inspectionNotice = "";
+    const sess = sessionGuard.sessionGeneration;
+    const gen = sessionGuard.inspectionGeneration;
+    const dirKey = uploadDirectoryKey(inspectionState.data.marker_key, inspectionState.data.id);
+    inspectionState.protectBusy = true;
+    inspectionState.error = "";
+    inspectionState.notice = "";
     render();
     try {
       if (protect) {
         await api.protect(dirKey, reason.trim() || undefined);
-        inspectionNotice = "Upload marked as purge-protected.";
       } else {
         await api.unprotect(dirKey);
-        inspectionNotice = "Purge protection removed.";
       }
-      inspectionData = await api.inspect(dirKey);
-      await loadUploadsForSource(uploadSource);
+      if (isSessionActive(sessionGuard, sess, authMode)) {
+        invalidateUploadsCache();
+      }
+      if (isInspectionCurrent(sessionGuard, sess, gen, authMode)) {
+        const refreshed = await api.inspect(dirKey);
+        const notice = protect ? "Upload marked as purge-protected." : "Purge protection removed.";
+        applyProtectionUpdateSuccess(
+          inspectionState,
+          sessionGuard,
+          sess,
+          gen,
+          authMode,
+          notice,
+          refreshed,
+        );
+      }
+      if (isSessionActive(sessionGuard, sess, authMode)) {
+        await loadUploadsForSource(uploadSource);
+      }
     } catch (err) {
-      if (authMode === "signed-out") {
-        return;
-      }
-      inspectionError = formatAPIError(err);
+      applyProtectionUpdateError(
+        inspectionState,
+        sessionGuard,
+        sess,
+        gen,
+        authMode,
+        formatAPIError(err),
+      );
     } finally {
-      protectBusy = false;
-      if (authMode !== "signed-out") {
+      if (finishProtectionUpdate(inspectionState, sessionGuard, sess, gen, authMode)) {
         render();
       }
     }
@@ -463,22 +525,27 @@ function createApp(): void {
     if (!deleteTarget) {
       return;
     }
+    const sess = sessionGuard.sessionGeneration;
     const current = deleteTarget;
+    const force = deleteForceChecked;
     deleteBusy = true;
     deleteError = "";
     render();
     try {
-      await api.deleteUpload(current.target, deleteForceChecked);
+      await api.deleteUpload(current.target, force);
+      if (!isSessionActive(sessionGuard, sess, authMode)) {
+        return;
+      }
       deleteTarget = null;
       deleteForceChecked = false;
-      if (inspectedTargetItem && inspectedTargetItem.target === current.target) {
-        inspectedTargetItem = null;
-        inspectionData = null;
+      if (inspectionState.targetItem && inspectionState.targetItem.target === current.target) {
+        clearInspectionViewState(inspectionState, sessionGuard);
       }
-      uploadsNotice = `Deleted ${current.label}.`;
+      uploadsCache.notice = `Deleted ${current.label}.`;
+      invalidateUploadsCache();
       await loadUploadsForSource(uploadSource);
     } catch (err) {
-      if (authMode === "signed-out") {
+      if (!isSessionActive(sessionGuard, sess, authMode)) {
         return;
       }
       if (err instanceof AirplanAPIError && err.problem?.code === "upload_protected") {
@@ -492,14 +559,17 @@ function createApp(): void {
         deleteError = formatAPIError(err);
       }
     } finally {
-      deleteBusy = false;
-      if (authMode !== "signed-out") {
+      if (isSessionActive(sessionGuard, sess, authMode)) {
+        deleteBusy = false;
         render();
       }
     }
   }
 
   async function submitDocumentUpload(): Promise<void> {
+    if (publishBusy) {
+      return;
+    }
     publishError = "";
     publishResult = null;
     if (documentInputMode === "file" && !docFile) {
@@ -533,44 +603,66 @@ function createApp(): void {
       metadata.repository_url = docRepoURL.trim();
     }
 
+    const sess = sessionGuard.sessionGeneration;
+    const draftSnapshot: DocumentDraftSnapshot = {
+      inputMode: documentInputMode,
+      content: docContent,
+      file: docFile,
+    };
+    const payload =
+      documentInputMode === "file"
+        ? docFile!
+        : {
+            filename: name,
+            content: docContent,
+            contentType:
+              docFormat === "html"
+                ? "text/html; charset=utf-8"
+                : docFormat === "md"
+                  ? "text/markdown; charset=utf-8"
+                  : "text/plain; charset=utf-8",
+          };
+
     publishBusy = true;
     render();
     try {
-      const payload =
-        documentInputMode === "file"
-          ? docFile!
-          : {
-              filename: name,
-              content: docContent,
-              contentType:
-                docFormat === "html"
-                  ? "text/html; charset=utf-8"
-                  : docFormat === "md"
-                    ? "text/markdown; charset=utf-8"
-                    : "text/plain; charset=utf-8",
-            };
       const res = await api.uploadDocument(metadata, payload);
-      publishResult = res;
-      if (documentInputMode === "write") {
-        docContent = "";
-      } else {
-        docFile = null;
+      if (!isSessionActive(sessionGuard, sess, authMode)) {
+        return;
       }
+      publishResult = res;
+      if (
+        shouldClearDocumentDraft(draftSnapshot, {
+          inputMode: documentInputMode,
+          content: docContent,
+          file: docFile,
+        })
+      ) {
+        if (draftSnapshot.inputMode === "write") {
+          docContent = "";
+        } else {
+          docFile = null;
+        }
+      }
+      invalidateUploadsCache();
       await loadUploadsForSource(uploadSource);
     } catch (err) {
-      if (authMode === "signed-out") {
+      if (!isSessionActive(sessionGuard, sess, authMode)) {
         return;
       }
       publishError = formatAPIError(err);
     } finally {
-      publishBusy = false;
-      if (authMode !== "signed-out") {
+      if (isSessionActive(sessionGuard, sess, authMode)) {
+        publishBusy = false;
         render();
       }
     }
   }
 
   async function submitCollectionUpload(): Promise<void> {
+    if (publishBusy) {
+      return;
+    }
     publishError = "";
     publishResult = null;
     if (collectionFiles.length === 0) {
@@ -585,123 +677,147 @@ function createApp(): void {
     if (collectionRepoURL.trim()) {
       metadata.repository_url = collectionRepoURL.trim();
     }
+    const sess = sessionGuard.sessionGeneration;
+    const submittedFiles = [...collectionFiles];
     publishBusy = true;
     render();
     try {
-      const res = await api.uploadCollection(metadata, collectionFiles);
+      const res = await api.uploadCollection(metadata, submittedFiles);
+      if (!isSessionActive(sessionGuard, sess, authMode)) {
+        return;
+      }
       publishResult = res;
-      collectionFiles = [];
+      if (shouldClearCollectionDraft(submittedFiles, collectionFiles)) {
+        collectionFiles = [];
+      }
+      invalidateUploadsCache();
       await loadUploadsForSource(uploadSource);
     } catch (err) {
-      if (authMode === "signed-out") {
+      if (!isSessionActive(sessionGuard, sess, authMode)) {
         return;
       }
       publishError = formatAPIError(err);
     } finally {
-      publishBusy = false;
-      if (authMode !== "signed-out") {
+      if (isSessionActive(sessionGuard, sess, authMode)) {
+        publishBusy = false;
         render();
       }
     }
   }
 
   async function runSync(): Promise<void> {
+    if (syncBusy) {
+      return;
+    }
+    const sess = sessionGuard.sessionGeneration;
+    const dryRun = syncDryRun;
     syncBusy = true;
     syncError = "";
     render();
     try {
-      syncResult = await api.sync({
-        dry_run: syncDryRun,
+      const res = await api.sync({
+        dry_run: dryRun,
         prune: syncPrune,
       });
-      if (!syncDryRun) {
+      if (!isSessionActive(sessionGuard, sess, authMode)) {
+        return;
+      }
+      syncResult = res;
+      if (!dryRun) {
+        invalidateUploadsCache(["manifest"]);
         await loadUploadsForSource("manifest");
       }
     } catch (err) {
-      if (authMode === "signed-out") {
+      if (!isSessionActive(sessionGuard, sess, authMode)) {
         return;
       }
       syncError = formatAPIError(err);
     } finally {
-      syncBusy = false;
-      if (authMode !== "signed-out") {
+      if (isSessionActive(sessionGuard, sess, authMode)) {
+        syncBusy = false;
         render();
       }
     }
   }
 
   async function runPurgePreview(): Promise<void> {
-    purgeError = "";
-    purgeResult = null;
-    purgeConfirmOpen = false;
+    if (purgeState.executeBusy) {
+      return;
+    }
+    const gen = beginPurgePreview(purgeState);
+    const sess = sessionGuard.sessionGeneration;
 
     let createdBeforeISO: string | undefined;
-    if (purgeCreatedBefore.trim()) {
-      const parsed = new Date(purgeCreatedBefore.trim());
+    if (purgeState.createdBefore.trim()) {
+      const parsed = new Date(purgeState.createdBefore.trim());
       if (Number.isNaN(parsed.getTime())) {
-        purgeError = "Invalid Created before date/time.";
+        purgeState.error = "Invalid Created before date/time.";
         render();
         return;
       }
       createdBeforeISO = parsed.toISOString();
     }
 
-    if (!purgeAll && !createdBeforeISO && !purgeSlug.trim()) {
-      purgeError = "Specify Created before, a Slug filter, or check All uploads.";
+    const reqSlug = purgeState.slug.trim() || undefined;
+    const reqAll = purgeState.all;
+    const reqSource = purgeState.source;
+    const reqIncludeVersioned = purgeState.includeVersioned;
+
+    if (!reqAll && !createdBeforeISO && !reqSlug) {
+      purgeState.error = "Specify Created before, a Slug filter, or check All uploads.";
       render();
       return;
     }
 
-    purgePreviewBusy = true;
+    purgeState.previewBusy = true;
     render();
     try {
       const preview = await api.previewPurge({
-        source: purgeSource,
+        source: reqSource,
         created_before: createdBeforeISO,
-        slug: purgeSlug.trim() || undefined,
-        all: purgeAll,
-        include_versioned: purgeIncludeVersioned,
+        slug: reqSlug,
+        all: reqAll,
+        include_versioned: reqIncludeVersioned,
       });
-      purgePreview = preview;
-      purgeSelectedIDs = new Set(preview.candidates.map((c) => c.upload_id));
+      applyPurgePreviewSuccess(
+        purgeState,
+        sessionGuard,
+        gen,
+        sess,
+        authMode,
+        preview,
+        reqIncludeVersioned,
+      );
     } catch (err) {
-      if (authMode === "signed-out") {
-        return;
-      }
-      purgeError = formatAPIError(err);
+      applyPurgePreviewError(purgeState, sessionGuard, gen, sess, authMode, formatAPIError(err));
     } finally {
-      purgePreviewBusy = false;
-      if (authMode !== "signed-out") {
+      if (finishPurgePreview(purgeState, sessionGuard, gen, sess, authMode)) {
         render();
       }
     }
   }
 
   async function runPurgeExecute(): Promise<void> {
-    if (purgeSelectedIDs.size === 0) {
+    const sess = sessionGuard.sessionGeneration;
+    const started = beginPurgeExecute(purgeState);
+    if (!started) {
       return;
     }
-    purgeExecuteBusy = true;
-    purgeError = "";
+    const { generation: gen, plan } = started;
     render();
     try {
       const res = await api.executePurge({
-        upload_ids: Array.from(purgeSelectedIDs),
-        include_versioned: purgeIncludeVersioned,
+        upload_ids: plan.uploadIDs,
+        include_versioned: plan.includeVersioned,
       });
-      purgeResult = res;
-      purgeConfirmOpen = false;
-      purgePreview = null;
-      purgeSelectedIDs = new Set<string>();
-      await loadUploadsForSource(uploadSource);
-    } catch (err) {
-      if (authMode === "signed-out") {
-        return;
+      if (applyPurgeExecuteSuccess(purgeState, sessionGuard, gen, sess, authMode, res)) {
+        invalidateUploadsCache();
+        await loadUploadsForSource(uploadSource);
       }
-      purgeError = formatAPIError(err);
+    } catch (err) {
+      applyPurgeExecuteError(purgeState, sessionGuard, gen, sess, authMode, formatAPIError(err));
     } finally {
-      purgeExecuteBusy = false;
-      if (authMode !== "signed-out") {
+      if (finishPurgeExecute(purgeState, sessionGuard, gen, sess, authMode)) {
         render();
       }
     }
@@ -720,7 +836,7 @@ function createApp(): void {
 
     const shell = createEl("div", "ui-shell");
     shell.append(renderHeader(), renderMainWorkspace());
-    if (inspectedTargetItem !== null) {
+    if (inspectionState.targetItem !== null) {
       shell.append(renderInspectDrawer());
     }
     if (deleteTarget !== null) {
@@ -827,6 +943,13 @@ function createApp(): void {
         onClick: () => {
           activeTab = tab.id;
           render();
+          if (
+            tab.id === "uploads" &&
+            !uploadsCache[uploadSource].loaded &&
+            !uploadsCache[uploadSource].loading
+          ) {
+            void loadUploadsForSource(uploadSource);
+          }
         },
       });
       if (active) {
@@ -897,10 +1020,7 @@ function createApp(): void {
           }
           uploadSource = src.id;
           render();
-          if (
-            (src.id === "manifest" && !manifestLoaded) ||
-            (src.id === "storage" && !storageLoaded)
-          ) {
+          if (!uploadsCache[src.id].loaded && !uploadsCache[src.id].loading) {
             void loadUploadsForSource(src.id);
           }
         },
@@ -909,14 +1029,15 @@ function createApp(): void {
       sourceToggle.append(btn);
     }
 
+    const activeSourceState = uploadsCache[uploadSource];
     const headerActions = createEl("div", "section-actions");
     headerActions.append(
       sourceToggle,
       createButton({
         className: "btn btn-secondary btn-sm",
         icon: iconSync,
-        label: uploadsLoading ? "Refreshing…" : "Refresh",
-        disabled: uploadsLoading,
+        label: activeSourceState.loading ? "Refreshing…" : "Refresh",
+        disabled: activeSourceState.loading,
         onClick: () => {
           void loadUploadsForSource(uploadSource);
         },
@@ -925,14 +1046,14 @@ function createApp(): void {
     topRow.append(titleWrap, headerActions);
     section.append(topRow);
 
-    if (uploadsNotice) {
-      section.append(createAlert("success", uploadsNotice, iconInfo));
+    if (uploadsCache.notice) {
+      section.append(createAlert("success", uploadsCache.notice, iconInfo));
     }
-    if (uploadsError) {
-      section.append(createAlert("danger", uploadsError, iconWarning));
+    if (activeSourceState.error) {
+      section.append(createAlert("danger", activeSourceState.error, iconWarning));
     }
 
-    const warnings = uploadSource === "manifest" ? manifestWarnings : storageWarnings;
+    const warnings = activeSourceState.warnings;
     if (warnings.length > 0) {
       section.append(
         createAlert(
@@ -1020,10 +1141,11 @@ function createApp(): void {
   function renderUploadsBodyOnly(): void {
     clearElement(uploadsListContainer);
 
-    const rawItems = uploadSource === "manifest" ? manifestItems : storageItems;
-    const loaded = uploadSource === "manifest" ? manifestLoaded : storageLoaded;
+    const activeState = uploadsCache[uploadSource];
+    const rawItems = activeState.items;
+    const loaded = activeState.loaded;
 
-    if (uploadsLoading && !loaded) {
+    if (activeState.loading && !loaded) {
       uploadsListContainer.append(
         createEl("div", "card empty-state", `Loading ${uploadSource} uploads…`),
       );
@@ -1222,10 +1344,10 @@ function createApp(): void {
     const header = createEl("div", "drawer-header");
     const titleWrap = createEl("div", "drawer-title-wrap");
     titleWrap.append(
-      createEl("h2", "drawer-title", inspectedTargetItem?.title || "Inspect upload"),
+      createEl("h2", "drawer-title", inspectionState.targetItem?.title || "Inspect upload"),
     );
-    if (inspectedTargetItem) {
-      titleWrap.append(createEl("div", "row-subtext mono", inspectedTargetItem.id));
+    if (inspectionState.targetItem) {
+      titleWrap.append(createEl("div", "row-subtext mono", inspectionState.targetItem.id));
     }
     header.append(
       titleWrap,
@@ -1239,20 +1361,20 @@ function createApp(): void {
     drawer.append(header);
 
     const body = createEl("div", "drawer-body");
-    if (inspectionLoading) {
+    if (inspectionState.loading) {
       body.append(createEl("p", "muted-copy", "Inspecting upload marker and objects…"));
-    } else if (inspectionError && !inspectionData) {
-      body.append(createAlert("danger", inspectionError, iconWarning));
-    } else if (inspectionData) {
-      const ins = inspectionData;
+    } else if (inspectionState.error && !inspectionState.data) {
+      body.append(createAlert("danger", inspectionState.error, iconWarning));
+    } else if (inspectionState.data) {
+      const ins = inspectionState.data;
       const dirKey = uploadDirectoryKey(ins.marker_key, ins.id);
-      const primaryURL = inspectedTargetItem?.url || ins.page?.url || "";
+      const primaryURL = inspectionState.targetItem?.url || ins.page?.url || "";
 
-      if (inspectionNotice) {
-        body.append(createAlert("success", inspectionNotice, iconInfo));
+      if (inspectionState.notice) {
+        body.append(createAlert("success", inspectionState.notice, iconInfo));
       }
-      if (inspectionError) {
-        body.append(createAlert("danger", inspectionError, iconWarning));
+      if (inspectionState.error) {
+        body.append(createAlert("danger", inspectionState.error, iconWarning));
       }
       if (ins.error) {
         body.append(createAlert("danger", `Marker error: ${ins.error}`, iconWarning));
@@ -1291,8 +1413,8 @@ function createApp(): void {
           createButton({
             className: "btn btn-secondary btn-sm",
             icon: iconDownload,
-            label: downloadingKey === keyId ? "Downloading…" : "Download page",
-            disabled: downloadingKey !== null,
+            label: inspectionState.downloadingKey === keyId ? "Downloading…" : "Download page",
+            disabled: inspectionState.downloadingKey !== null,
             onClick: () => {
               void runDownload(keyId, { url_or_key: dirKey });
             },
@@ -1305,8 +1427,8 @@ function createApp(): void {
           createButton({
             className: "btn btn-secondary btn-sm",
             icon: iconDownload,
-            label: downloadingKey === keyId ? "Downloading…" : "Download source",
-            disabled: downloadingKey !== null,
+            label: inspectionState.downloadingKey === keyId ? "Downloading…" : "Download source",
+            disabled: inspectionState.downloadingKey !== null,
             onClick: () => {
               void runDownload(keyId, { url_or_key: dirKey, source: true });
             },
@@ -1319,8 +1441,8 @@ function createApp(): void {
           createButton({
             className: "btn btn-secondary btn-sm",
             icon: iconDownload,
-            label: downloadingKey === keyId ? "Downloading…" : "Download diff",
-            disabled: downloadingKey !== null,
+            label: inspectionState.downloadingKey === keyId ? "Downloading…" : "Download diff",
+            disabled: inspectionState.downloadingKey !== null,
             onClick: () => {
               void runDownload(keyId, { url_or_key: dirKey, diff: true });
             },
@@ -1457,8 +1579,8 @@ function createApp(): void {
           createButton({
             className: "btn btn-secondary btn-sm",
             icon: iconUnprotect,
-            label: protectBusy ? "Updating…" : "Unprotect",
-            disabled: protectBusy,
+            label: inspectionState.protectBusy ? "Updating…" : "Unprotect",
+            disabled: inspectionState.protectBusy,
             onClick: () => {
               void toggleProtection(false, "");
             },
@@ -1471,15 +1593,15 @@ function createApp(): void {
         reasonInput.className = "input";
         reasonInput.maxLength = 256;
         reasonInput.placeholder = "Optional protection reason (<= 256 chars)";
-        reasonInput.disabled = protectBusy;
+        reasonInput.disabled = inspectionState.protectBusy;
         protForm.append(
           reasonInput,
           createButton({
             type: "submit",
             className: "btn btn-secondary btn-sm",
             icon: iconProtect,
-            label: protectBusy ? "Protecting…" : "Protect",
-            disabled: protectBusy,
+            label: inspectionState.protectBusy ? "Protecting…" : "Protect",
+            disabled: inspectionState.protectBusy,
           }),
         );
         protForm.addEventListener("submit", (event) => {
@@ -1559,7 +1681,7 @@ function createApp(): void {
           onClick: () => {
             openDeleteDialog({
               target: dirKey,
-              label: ins.title || inspectedTargetItem?.title || ins.id,
+              label: ins.title || inspectionState.targetItem?.title || ins.id,
               isProtected: Boolean(ins.protected),
               protectReason: ins.protect_reason,
             });
@@ -1605,8 +1727,8 @@ function createApp(): void {
         createButton({
           className: "btn btn-ghost btn-sm",
           icon: iconDownload,
-          label: downloadingKey === dlId ? "Saving…" : "Get",
-          disabled: downloadingKey !== null,
+          label: inspectionState.downloadingKey === dlId ? "Saving…" : "Get",
+          disabled: inspectionState.downloadingKey !== null,
           onClick: () => {
             void runDownload(dlId, downloadReq);
           },
@@ -1708,7 +1830,11 @@ function createApp(): void {
       const btn = createButton({
         className: active ? "active" : undefined,
         label: kind.label,
+        disabled: publishBusy,
         onClick: () => {
+          if (publishBusy) {
+            return;
+          }
           publishKind = kind.id;
           publishError = "";
           render();
@@ -1776,7 +1902,11 @@ function createApp(): void {
       const btn = createButton({
         className: active ? "active" : undefined,
         label: mode.label,
+        disabled: publishBusy,
         onClick: () => {
+          if (publishBusy) {
+            return;
+          }
           documentInputMode = mode.id;
           render();
         },
@@ -1797,6 +1927,7 @@ function createApp(): void {
       nameInput.className = "input";
       nameInput.value = docFilename;
       nameInput.placeholder = "plan.md";
+      nameInput.disabled = publishBusy;
       nameInput.addEventListener("input", () => {
         docFilename = nameInput.value;
       });
@@ -1818,6 +1949,7 @@ function createApp(): void {
         fmtSelect.append(option);
       }
       fmtSelect.value = docFormat;
+      fmtSelect.disabled = publishBusy;
       fmtSelect.addEventListener("change", () => {
         docFormat = fmtSelect.value as "" | DocumentFormat;
       });
@@ -1832,22 +1964,30 @@ function createApp(): void {
       textarea.rows = 12;
       textarea.placeholder = "# Plan\n\nWrite or paste Markdown, HTML, or source text…";
       textarea.value = docContent;
+      textarea.disabled = publishBusy;
       textarea.addEventListener("input", () => {
         docContent = textarea.value;
       });
       contentField.append(textarea);
       form.append(contentField);
     } else {
-      const dropzone = createEl("div", "dropzone");
+      const dropzone = createEl("div", publishBusy ? "dropzone is-disabled" : "dropzone");
       const fileInput = document.createElement("input");
       fileInput.type = "file";
       fileInput.className = "dropzone-input";
+      fileInput.disabled = publishBusy;
       fileInput.addEventListener("change", () => {
+        if (publishBusy) {
+          return;
+        }
         docFile = fileInput.files?.[0] ?? null;
         render();
       });
       dropzone.addEventListener("dragover", (event) => {
         event.preventDefault();
+        if (publishBusy) {
+          return;
+        }
         dropzone.classList.add("is-dragover");
       });
       dropzone.addEventListener("dragleave", () => {
@@ -1856,6 +1996,9 @@ function createApp(): void {
       dropzone.addEventListener("drop", (event) => {
         event.preventDefault();
         dropzone.classList.remove("is-dragover");
+        if (publishBusy) {
+          return;
+        }
         const dropped = event.dataTransfer?.files?.[0];
         if (dropped) {
           docFile = dropped;
@@ -1889,18 +2032,39 @@ function createApp(): void {
 
     const metaRow1 = createEl("div", "form-row-2");
     metaRow1.append(
-      createTextField("Title (optional)", docTitle, "Custom page title", (val) => {
-        docTitle = val;
-      }),
-      createTextField("Slug (optional)", docSlug, "e.g. migration-plan", (val) => {
-        docSlug = val;
-      }),
+      createTextField(
+        "Title (optional)",
+        docTitle,
+        "Custom page title",
+        (val) => {
+          docTitle = val;
+        },
+        "text",
+        publishBusy,
+      ),
+      createTextField(
+        "Slug (optional)",
+        docSlug,
+        "e.g. migration-plan",
+        (val) => {
+          docSlug = val;
+        },
+        "text",
+        publishBusy,
+      ),
     );
     const metaRow2 = createEl("div", "form-row-2");
     metaRow2.append(
-      createTextField("Language (optional)", docLang, "e.g. go, ts, python", (val) => {
-        docLang = val;
-      }),
+      createTextField(
+        "Language (optional)",
+        docLang,
+        "e.g. go, ts, python",
+        (val) => {
+          docLang = val;
+        },
+        "text",
+        publishBusy,
+      ),
       createTextField(
         "Repository URL (optional)",
         docRepoURL,
@@ -1909,6 +2073,7 @@ function createApp(): void {
           docRepoURL = val;
         },
         "url",
+        publishBusy,
       ),
     );
     form.append(metaRow1, metaRow2);
@@ -1938,14 +2103,15 @@ function createApp(): void {
     const card = createEl("div", "card form-card");
     const form = createEl("form", "stack-form");
 
-    const dropzone = createEl("div", "dropzone");
+    const dropzone = createEl("div", publishBusy ? "dropzone is-disabled" : "dropzone");
     const fileInput = document.createElement("input");
     fileInput.type = "file";
     fileInput.multiple = true;
     fileInput.className = "dropzone-input";
+    fileInput.disabled = publishBusy;
 
     const addFiles = (list: FileList | null | undefined) => {
-      if (!list || list.length === 0) {
+      if (publishBusy || !list || list.length === 0) {
         return;
       }
       const existing = new Set(collectionFiles.map((f) => sanitizeDownloadFilename(f.name)));
@@ -1965,6 +2131,9 @@ function createApp(): void {
     fileInput.addEventListener("change", () => addFiles(fileInput.files));
     dropzone.addEventListener("dragover", (event) => {
       event.preventDefault();
+      if (publishBusy) {
+        return;
+      }
       dropzone.classList.add("is-dragover");
     });
     dropzone.addEventListener("dragleave", () => {
@@ -2006,7 +2175,11 @@ function createApp(): void {
         createButton({
           className: "btn btn-ghost btn-sm",
           label: "Clear all",
+          disabled: publishBusy,
           onClick: () => {
+            if (publishBusy) {
+              return;
+            }
             collectionFiles = [];
             render();
           },
@@ -2033,7 +2206,11 @@ function createApp(): void {
             className: "btn btn-ghost btn-sm",
             icon: iconClose,
             ariaLabel: `Remove ${file.name}`,
+            disabled: publishBusy,
             onClick: () => {
+              if (publishBusy) {
+                return;
+              }
               collectionFiles = collectionFiles.filter((_, i) => i !== idx);
               render();
             },
@@ -2047,9 +2224,16 @@ function createApp(): void {
 
     const metaRow = createEl("div", "form-row-2");
     metaRow.append(
-      createTextField("Title (optional)", collectionTitle, "Collection overview title", (val) => {
-        collectionTitle = val;
-      }),
+      createTextField(
+        "Title (optional)",
+        collectionTitle,
+        "Collection overview title",
+        (val) => {
+          collectionTitle = val;
+        },
+        "text",
+        publishBusy,
+      ),
       createTextField(
         "Repository URL (optional)",
         collectionRepoURL,
@@ -2058,6 +2242,7 @@ function createApp(): void {
           collectionRepoURL = val;
         },
         "url",
+        publishBusy,
       ),
     );
     form.append(metaRow);
@@ -2216,9 +2401,12 @@ function createApp(): void {
       option.textContent = opt.label;
       srcSelect.append(option);
     }
-    srcSelect.value = purgeSource;
+    srcSelect.value = purgeState.source;
     srcSelect.addEventListener("change", () => {
-      purgeSource = srcSelect.value as "manifest" | "storage";
+      purgeState.source = srcSelect.value as "manifest" | "storage";
+      if (invalidatePurgeConfirmation(purgeState)) {
+        render();
+      }
     });
     srcField.append(srcSelect);
 
@@ -2227,18 +2415,24 @@ function createApp(): void {
     const beforeInput = document.createElement("input");
     beforeInput.type = "datetime-local";
     beforeInput.className = "input";
-    beforeInput.value = purgeCreatedBefore;
+    beforeInput.value = purgeState.createdBefore;
     beforeInput.addEventListener("input", () => {
-      purgeCreatedBefore = beforeInput.value;
+      purgeState.createdBefore = beforeInput.value;
+      if (invalidatePurgeConfirmation(purgeState)) {
+        render();
+      }
     });
     beforeField.append(beforeInput);
 
     const slugField = createTextField(
       "Slug glob filter (optional)",
-      purgeSlug,
+      purgeState.slug,
       "e.g. draft-*",
       (val) => {
-        purgeSlug = val;
+        purgeState.slug = val;
+        if (invalidatePurgeConfirmation(purgeState)) {
+          render();
+        }
       },
     );
 
@@ -2249,18 +2443,24 @@ function createApp(): void {
     const allLabel = createEl("label", "checkbox-label");
     const allBox = document.createElement("input");
     allBox.type = "checkbox";
-    allBox.checked = purgeAll;
+    allBox.checked = purgeState.all;
     allBox.addEventListener("change", () => {
-      purgeAll = allBox.checked;
+      purgeState.all = allBox.checked;
+      if (invalidatePurgeConfirmation(purgeState)) {
+        render();
+      }
     });
     allLabel.append(allBox, createEl("span", undefined, "All uploads"));
 
     const versionedLabel = createEl("label", "checkbox-label");
     const versionedBox = document.createElement("input");
     versionedBox.type = "checkbox";
-    versionedBox.checked = purgeIncludeVersioned;
+    versionedBox.checked = purgeState.includeVersioned;
     versionedBox.addEventListener("change", () => {
-      purgeIncludeVersioned = versionedBox.checked;
+      purgeState.includeVersioned = versionedBox.checked;
+      if (invalidatePurgeConfirmation(purgeState)) {
+        render();
+      }
     });
     versionedLabel.append(versionedBox, createEl("span", undefined, "Include versioned"));
 
@@ -2273,8 +2473,8 @@ function createApp(): void {
         type: "submit",
         className: "btn btn-secondary",
         icon: iconSearch,
-        label: purgePreviewBusy ? "Previewing…" : "Preview purge",
-        disabled: purgePreviewBusy || purgeExecuteBusy,
+        label: purgeState.previewBusy ? "Previewing…" : "Preview purge",
+        disabled: purgeState.previewBusy || purgeState.executeBusy,
       }),
     );
     form.append(actions);
@@ -2285,20 +2485,22 @@ function createApp(): void {
     });
     card.append(form);
 
-    if (purgeError) {
-      card.append(createAlert("danger", purgeError, iconWarning));
+    if (purgeState.error) {
+      card.append(createAlert("danger", purgeState.error, iconWarning));
     }
 
-    if (purgePreview) {
-      card.append(renderPurgePreviewResults(purgePreview));
+    if (purgeState.reviewed) {
+      card.append(renderPurgePreviewResults(purgeState.reviewed));
     }
-    if (purgeResult) {
-      card.append(renderPurgeExecutionResults(purgeResult));
+    if (purgeState.result) {
+      card.append(renderPurgeExecutionResults(purgeState.result));
     }
     return card;
   }
 
-  function renderPurgePreviewResults(preview: PurgePreview): HTMLElement {
+  function renderPurgePreviewResults(reviewed: ReviewedPurgeSnapshot): HTMLElement {
+    const preview = reviewed.preview;
+    const controlsBusy = purgeState.previewBusy || purgeState.executeBusy;
     const box = createEl("div", "subcard");
     const countsRow = createEl("div", "badge-row");
     countsRow.append(
@@ -2323,17 +2525,18 @@ function createApp(): void {
       createButton({
         className: "btn btn-ghost btn-sm",
         label: "Select all",
+        disabled: controlsBusy,
         onClick: () => {
-          purgeSelectedIDs = new Set(preview.candidates.map((c) => c.upload_id));
+          selectAllPurgeCandidates(purgeState);
           render();
         },
       }),
       createButton({
         className: "btn btn-ghost btn-sm",
         label: "Clear selection",
+        disabled: controlsBusy,
         onClick: () => {
-          purgeSelectedIDs = new Set<string>();
-          purgeConfirmOpen = false;
+          clearPurgeCandidates(purgeState);
           render();
         },
       }),
@@ -2346,14 +2549,10 @@ function createApp(): void {
       const label = createEl("label", "checkbox-label");
       const cb = document.createElement("input");
       cb.type = "checkbox";
-      cb.checked = purgeSelectedIDs.has(candidate.upload_id);
-      cb.disabled = purgeExecuteBusy;
+      cb.checked = reviewed.selectedIDs.has(candidate.upload_id);
+      cb.disabled = controlsBusy;
       cb.addEventListener("change", () => {
-        if (cb.checked) {
-          purgeSelectedIDs.add(candidate.upload_id);
-        } else {
-          purgeSelectedIDs.delete(candidate.upload_id);
-        }
+        togglePurgeCandidate(purgeState, candidate.upload_id, cb.checked);
         render();
       });
 
@@ -2371,27 +2570,30 @@ function createApp(): void {
     }
     box.append(list);
 
-    const selectedCount = purgeSelectedIDs.size;
-    if (!purgeConfirmOpen) {
+    const pending = purgeState.pendingConfirm;
+    const selectedCount = reviewed.selectedIDs.size;
+    if (!pending) {
       box.append(
         createButton({
           className: "btn btn-danger",
           icon: iconDelete,
           label: `Purge selected (${selectedCount})`,
-          disabled: selectedCount === 0 || purgeExecuteBusy,
+          disabled: selectedCount === 0 || controlsBusy,
           onClick: () => {
-            purgeConfirmOpen = true;
-            render();
+            if (stagePurgeConfirmation(purgeState)) {
+              render();
+            }
           },
         }),
       );
     } else {
+      const confirmCount = pending.uploadIDs.length;
       const confirmBox = createEl("div", "subcard subcard--danger");
       confirmBox.append(
         createEl(
           "p",
           undefined,
-          `Permanently delete ${selectedCount} selected upload${selectedCount === 1 ? "" : "s"}? This cannot be undone.`,
+          `Permanently delete ${confirmCount} selected upload${confirmCount === 1 ? "" : "s"}? This cannot be undone.`,
         ),
       );
       const btns = createEl("div", "modal-actions");
@@ -2399,17 +2601,17 @@ function createApp(): void {
         createButton({
           className: "btn btn-secondary btn-sm",
           label: "Cancel",
-          disabled: purgeExecuteBusy,
+          disabled: purgeState.executeBusy,
           onClick: () => {
-            purgeConfirmOpen = false;
+            invalidatePurgeConfirmation(purgeState);
             render();
           },
         }),
         createButton({
           className: "btn btn-danger btn-sm",
           icon: iconDelete,
-          label: purgeExecuteBusy ? "Purging…" : `Confirm purge (${selectedCount})`,
-          disabled: purgeExecuteBusy || selectedCount === 0,
+          label: purgeState.executeBusy ? "Purging…" : `Confirm purge (${confirmCount})`,
+          disabled: controlsBusy || confirmCount === 0,
           onClick: () => {
             void runPurgeExecute();
           },
@@ -2562,6 +2764,7 @@ function createApp(): void {
     placeholder: string,
     onChange: (next: string) => void,
     type: "text" | "url" = "text",
+    disabled = false,
   ): HTMLLabelElement {
     const field = createEl("label", "field");
     field.append(createEl("span", "field-label", label));
@@ -2570,6 +2773,7 @@ function createApp(): void {
     input.className = "input";
     input.value = value;
     input.placeholder = placeholder;
+    input.disabled = disabled;
     input.addEventListener("input", () => onChange(input.value));
     field.append(input);
     return field;
@@ -2584,7 +2788,7 @@ function createApp(): void {
       render();
       return;
     }
-    if (inspectedTargetItem !== null) {
+    if (inspectionState.targetItem !== null) {
       closeInspection();
     }
   });

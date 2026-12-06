@@ -5,25 +5,64 @@ import { resolve } from "node:path";
 import {
   AirplanAPIClient,
   AirplanAPIError,
+  applyDownloadError,
+  applyInspectionOpenError,
+  applyInspectionOpenSuccess,
+  applyProtectionUpdateError,
+  applyProtectionUpdateSuccess,
+  applyPurgeExecuteSuccess,
+  applyPurgePreviewSuccess,
+  applyUploadsLoadError,
+  applyUploadsLoadSuccess,
+  beginInspectionOpen,
+  beginPurgeExecute,
+  beginPurgePreview,
+  beginUploadsLoad,
   buildCLIConfigSnippet,
   buildMCPConfigSnippet,
   buildMCPURL,
+  buildMultipartBody,
+  bumpSessionGeneration,
+  clearInspectionViewState,
+  clearPurgeCandidates,
+  createInspectionViewState,
+  createPurgeFlowState,
+  createSessionInspectionGuard,
+  createUploadsCacheState,
   filterUploads,
+  finishDownload,
+  finishInspectionOpen,
+  finishProtectionUpdate,
+  finishPurgeExecute,
+  finishPurgePreview,
+  finishUploadsLoad,
   formatAPIError,
   formatBytes,
   formatTimestamp,
+  invalidatePurgeConfirmation,
+  invalidateUploadsCacheState,
   manifestRecordToUploadItem,
   parseContentDispositionFilename,
   reduceManifestRecords,
   remoteUploadToUploadItem,
+  resetPurgeFlowState,
+  resetUploadsCacheState,
   safeExternalURL,
   sanitizeDownloadFilename,
+  selectAllPurgeCandidates,
+  shouldClearCollectionDraft,
+  shouldClearDocumentDraft,
   sortUploads,
+  stagePurgeConfirmation,
+  togglePurgeCandidate,
   uploadDirectoryKey,
   type FetchLike,
   type ManifestRecord,
   type Problem,
+  type PurgePreview,
+  type PurgeResult,
   type RemoteUpload,
+  type UploadInspection,
   type UploadListItem,
 } from "./src/ui-logic.ts";
 
@@ -447,9 +486,51 @@ describe("AirplanAPIClient", () => {
     expect(unauthorizedCalls).toBe(1);
   });
 
-  test("sends multipart uploads with non-file metadata part and parses download filenames", async () => {
+  test("sends zero-copy multipart uploads with non-file JSON metadata part and parses download filenames", async () => {
+    interface ParsedMultipartPart {
+      disposition: string;
+      contentType: string;
+      body: string;
+    }
+
+    function parseRawMultipart(contentType: string, raw: string): ParsedMultipartPart[] {
+      const match = /^multipart\/form-data; boundary=([^\s;]+)$/.exec(contentType);
+      expect(match).not.toBeNull();
+      const boundary = match![1];
+      const segments = raw.split(`--${boundary}`);
+      expect(segments[0]).toBe("");
+      expect(segments[segments.length - 1]).toBe("--\r\n");
+
+      const parsed: ParsedMultipartPart[] = [];
+      for (const seg of segments.slice(1, -1)) {
+        const trimmed = seg.startsWith("\r\n") ? seg.slice(2) : seg;
+        const headerEnd = trimmed.indexOf("\r\n\r\n");
+        expect(headerEnd).toBeGreaterThan(-1);
+        const headerLines = trimmed.slice(0, headerEnd).split("\r\n");
+        let body = trimmed.slice(headerEnd + 4);
+        if (body.endsWith("\r\n")) {
+          body = body.slice(0, -2);
+        }
+        let disposition = "";
+        let partType = "";
+        for (const line of headerLines) {
+          const colon = line.indexOf(":");
+          const name = line.slice(0, colon).trim().toLowerCase();
+          const val = line.slice(colon + 1).trim();
+          if (name === "content-disposition") {
+            disposition = val;
+          } else if (name === "content-type") {
+            partType = val;
+          }
+        }
+        parsed.push({ disposition, contentType: partType, body });
+      }
+      return parsed;
+    }
+
     let capturedPath = "";
-    let capturedForm: FormData | null = null;
+    let capturedContentType = "";
+    let capturedBlob: Blob | null = null;
 
     const fakeFetch: FetchLike = async (input, init) => {
       capturedPath =
@@ -458,7 +539,10 @@ describe("AirplanAPIClient", () => {
         capturedPath === "/api/v1/uploads/documents" ||
         capturedPath === "/api/v1/uploads/collections"
       ) {
-        capturedForm = init?.body as FormData;
+        capturedContentType = new Headers(init?.headers).get("Content-Type") ?? "";
+        expect(init?.body instanceof Blob).toBe(true);
+        expect(init?.body instanceof FormData).toBe(false);
+        capturedBlob = init?.body as Blob;
         return new Response(
           JSON.stringify({
             id: "aaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -494,24 +578,49 @@ describe("AirplanAPIClient", () => {
 
     await client.uploadDocument(
       { name: "plan.md", format: "md", title: "My Plan" },
-      { filename: "plan.md", content: "# Hello\n" },
+      { filename: "plan.md", content: "# Hello\n", contentType: "text/markdown; charset=utf-8" },
     );
     expect(capturedPath).toBe("/api/v1/uploads/documents");
-    expect(typeof capturedForm!.get("metadata")).toBe("string");
-    expect(JSON.parse(capturedForm!.get("metadata") as string)).toEqual({
+    const docParts = parseRawMultipart(capturedContentType, await capturedBlob!.text());
+    expect(docParts.length).toBe(2);
+    expect(docParts[0].disposition).toBe('form-data; name="metadata"');
+    expect(docParts[0].disposition).not.toContain("filename=");
+    expect(docParts[0].contentType).toBe("application/json");
+    expect(JSON.parse(docParts[0].body)).toEqual({
       name: "plan.md",
       format: "md",
       title: "My Plan",
     });
-    expect(capturedForm!.get("document")).toBeTruthy();
+    expect(docParts[1].disposition).toBe('form-data; name="document"; filename="plan.md"');
+    expect(docParts[1].contentType).toBe("text/markdown; charset=utf-8");
+    expect(docParts[1].body).toBe("# Hello\n");
+
+    const fileDoc = new File(["<p>HTML</p>"], "dir/report.html", { type: "text/html" });
+    await client.uploadDocument({ name: "report.html", format: "html" }, fileDoc);
+    const fileDocParts = parseRawMultipart(capturedContentType, await capturedBlob!.text());
+    expect(fileDocParts[0].disposition).toBe('form-data; name="metadata"');
+    expect(fileDocParts[0].disposition).not.toContain("filename=");
+    expect(fileDocParts[0].contentType).toBe("application/json");
+    expect(fileDocParts[1].disposition).toBe('form-data; name="document"; filename="report.html"');
+    expect(fileDocParts[1].contentType.startsWith("text/html")).toBe(true);
+    expect(fileDocParts[1].body).toBe("<p>HTML</p>");
 
     const fileA = new File(["img"], "dir/shot.png", { type: "image/png" });
-    await client.uploadCollection({ title: "Shots" }, [fileA]);
+    const fileB = new File(["raw"], "notes.txt", { type: "" });
+    await client.uploadCollection({ title: "Shots" }, [fileA, fileB]);
     expect(capturedPath).toBe("/api/v1/uploads/collections");
-    expect(typeof capturedForm!.get("metadata")).toBe("string");
-    const serializedForm = await new Response(capturedForm!).text();
-    expect(serializedForm).toContain('name="files"; filename="shot.png"');
-    expect(serializedForm).not.toContain('filename="dir/shot.png"');
+    const colParts = parseRawMultipart(capturedContentType, await capturedBlob!.text());
+    expect(colParts.length).toBe(3);
+    expect(colParts[0].disposition).toBe('form-data; name="metadata"');
+    expect(colParts[0].disposition).not.toContain("filename=");
+    expect(colParts[0].contentType).toBe("application/json");
+    expect(JSON.parse(colParts[0].body)).toEqual({ title: "Shots" });
+    expect(colParts[1].disposition).toBe('form-data; name="files"; filename="shot.png"');
+    expect(colParts[1].contentType).toBe("image/png");
+    expect(colParts[1].body).toBe("img");
+    expect(colParts[2].disposition).toBe('form-data; name="files"; filename="notes.txt"');
+    expect(colParts[2].contentType).toBe("application/octet-stream");
+    expect(colParts[2].body).toBe("raw");
 
     const downloaded = await client.getUpload({
       url_or_key: "aaaaaaaaaaaaaaaaaaaaaaaaaa",
@@ -520,5 +629,457 @@ describe("AirplanAPIClient", () => {
     expect(downloaded.filename).toBe("plan.md");
     expect(downloaded.objectKey).toBe("aaaaaaaaaaaaaaaaaaaaaaaaaa/plan.md");
     expect(await downloaded.blob.text()).toBe("hello");
+  });
+
+  test("buildMultipartBody sanitizes control characters and escapes quotes in header params", async () => {
+    const built = buildMultipartBody([
+      {
+        name: 'meta"\r\nX-Injected: yes',
+        contentType: "application/json\r\nEvil: true",
+        body: '{"ok":true}',
+      },
+      {
+        name: "files",
+        filename: 'nested/bad"name\r\n.txt',
+        contentType: "text/plain; charset=utf-8",
+        body: new Uint8Array([97, 98, 99]),
+      },
+    ]);
+
+    expect(built.boundary).toMatch(/^----airplan-[0-9a-f]{32}$/);
+    const raw = await built.body.text();
+    expect(raw).not.toContain("\nX-Injected:");
+    expect(raw).not.toContain("\nEvil:");
+    expect(raw).toContain('Content-Disposition: form-data; name="meta\\"X-Injected: yes"');
+    expect(raw).toContain('name="files"; filename="bad\\"name.txt"');
+    expect(raw).toContain("abc");
+  });
+});
+
+describe("session and inspection generation guards", () => {
+  function makeItem(id: string): UploadListItem {
+    return manifestRecordToUploadItem({
+      type: "upload",
+      time: "2026-08-01T00:00:00Z",
+      key: `${id}/plan.html`,
+      marker_key: `${id}/.airplan.json`,
+      url: `https://example.com/${id}/plan.html`,
+      bucket: "plans",
+      kind: "document",
+      title: `Plan ${id}`,
+    });
+  }
+
+  function makeInspection(id: string, isProtected = false): UploadInspection {
+    return {
+      state: "complete",
+      id,
+      marker_key: `${id}/.airplan.json`,
+      objects: 1,
+      bytes: 100,
+      files: [],
+      warnings: [],
+      protected: isProtected,
+    };
+  }
+
+  test("discards late inspection, protection, and download results after switching or closing", () => {
+    const guard = createSessionInspectionGuard();
+    const state = createInspectionViewState();
+    const itemA = makeItem("aaaaaaaaaaaaaaaaaaaaaaaaaa");
+    const itemB = makeItem("bbbbbbbbbbbbbbbbbbbbbbbbbb");
+
+    const openA = beginInspectionOpen(state, guard, itemA);
+    state.protectBusy = true;
+    state.downloadingKey = "page:a";
+
+    // Opening B immediately resets busy states from A and increments inspectionGeneration.
+    const openB = beginInspectionOpen(state, guard, itemB);
+    expect(state.targetItem?.id).toBe(itemB.id);
+    expect(state.loading).toBe(true);
+    expect(state.protectBusy).toBe(false);
+    expect(state.downloadingKey).toBeNull();
+
+    // Late completion / failure / finally from A must be discarded without mutating B.
+    expect(
+      applyInspectionOpenSuccess(
+        state,
+        guard,
+        openA.session,
+        openA.inspection,
+        "token",
+        makeInspection(itemA.id),
+      ),
+    ).toBe(false);
+    expect(
+      applyInspectionOpenError(
+        state,
+        guard,
+        openA.session,
+        openA.inspection,
+        "token",
+        "stale error A",
+      ),
+    ).toBe(false);
+    expect(finishInspectionOpen(state, guard, openA.session, openA.inspection, "token")).toBe(
+      false,
+    );
+    expect(state.data).toBeNull();
+    expect(state.error).toBe("");
+    expect(state.loading).toBe(true);
+
+    // Current completion for B applies normally.
+    expect(
+      applyInspectionOpenSuccess(
+        state,
+        guard,
+        openB.session,
+        openB.inspection,
+        "token",
+        makeInspection(itemB.id),
+      ),
+    ).toBe(true);
+    expect(finishInspectionOpen(state, guard, openB.session, openB.inspection, "token")).toBe(true);
+    expect(state.data?.id).toBe(itemB.id);
+    expect(state.loading).toBe(false);
+
+    // Late protection / download errors for stale inspection or after closing / signing out are discarded.
+    state.protectBusy = true;
+    state.downloadingKey = "page:b";
+    clearInspectionViewState(state, guard);
+    expect(state.targetItem).toBeNull();
+    expect(state.protectBusy).toBe(false);
+    expect(state.downloadingKey).toBeNull();
+
+    expect(
+      applyProtectionUpdateSuccess(
+        state,
+        guard,
+        openB.session,
+        openB.inspection,
+        "token",
+        "Protected",
+        makeInspection(itemB.id, true),
+      ),
+    ).toBe(false);
+    expect(
+      applyProtectionUpdateError(
+        state,
+        guard,
+        openB.session,
+        openB.inspection,
+        "token",
+        "protect err",
+      ),
+    ).toBe(false);
+    expect(state.error).toBe("");
+    expect(
+      applyDownloadError(state, guard, openB.session, openB.inspection, "token", "download err"),
+    ).toBe(false);
+    expect(finishProtectionUpdate(state, guard, openB.session, openB.inspection, "token")).toBe(
+      false,
+    );
+    expect(finishDownload(state, guard, openB.session, openB.inspection, "token")).toBe(false);
+
+    // Opening C then bumping session / signing out discards C too.
+    const openC = beginInspectionOpen(state, guard, itemA);
+    bumpSessionGeneration(guard);
+    expect(
+      applyInspectionOpenSuccess(
+        state,
+        guard,
+        openC.session,
+        openC.inspection,
+        "token",
+        makeInspection(itemA.id),
+      ),
+    ).toBe(false);
+    expect(
+      applyInspectionOpenSuccess(
+        state,
+        guard,
+        guard.sessionGeneration,
+        guard.inspectionGeneration,
+        "signed-out",
+        makeInspection(itemA.id),
+      ),
+    ).toBe(false);
+  });
+});
+
+describe("two-phase purge state machine", () => {
+  function makePreview(ids: string[]): PurgePreview {
+    return {
+      candidates: ids.map((id) => ({
+        upload_id: id,
+        record: {
+          type: "upload",
+          time: "2026-08-01T00:00:00Z",
+          key: `${id}/plan.html`,
+          marker_key: `${id}/.airplan.json`,
+          slug: `slug-${id.slice(0, 4)}`,
+        },
+        warnings: [],
+      })),
+      protected: [],
+      versioned: [],
+      invalid: 0,
+      warnings: [],
+    };
+  }
+
+  test("invalidates stale preview on refresh/failure and binds execution to reviewed snapshot", () => {
+    const guard = createSessionInspectionGuard();
+    const state = createPurgeFlowState();
+    state.includeVersioned = false;
+
+    const gen1 = beginPurgePreview(state);
+    expect(
+      applyPurgePreviewSuccess(
+        state,
+        guard,
+        gen1,
+        guard.sessionGeneration,
+        "token",
+        makePreview(["aaaaaaaaaaaaaaaaaaaaaaaaaa", "bbbbbbbbbbbbbbbbbbbbbbbbbb"]),
+        false,
+      ),
+    ).toBe(true);
+    expect(state.reviewed?.selectedIDs.size).toBe(2);
+
+    // Unchecking one candidate leaves B selected and clears any pending confirmation.
+    expect(stagePurgeConfirmation(state)).toBe(true);
+    expect(state.pendingConfirm?.uploadIDs).toHaveLength(2);
+    togglePurgeCandidate(state, "aaaaaaaaaaaaaaaaaaaaaaaaaa", false);
+    expect(state.pendingConfirm).toBeNull();
+    expect(state.reviewed?.selectedIDs.has("aaaaaaaaaaaaaaaaaaaaaaaaaa")).toBe(false);
+
+    // Stage confirmation with only B and includeVersioned=false captured.
+    expect(stagePurgeConfirmation(state)).toBe(true);
+    expect(state.pendingConfirm).toEqual({
+      uploadIDs: ["bbbbbbbbbbbbbbbbbbbbbbbbbb"],
+      includeVersioned: false,
+    });
+
+    // Mutating filter controls invalidates open confirmation.
+    state.includeVersioned = true;
+    expect(invalidatePurgeConfirmation(state)).toBe(true);
+    expect(state.pendingConfirm).toBeNull();
+
+    // Starting a new preview immediately clears prior reviewed candidates, confirm, result, and error.
+    state.error = "old error";
+    state.result = { items: [] };
+    expect(stagePurgeConfirmation(state)).toBe(true);
+    const gen2 = beginPurgePreview(state);
+    expect(state.reviewed).toBeNull();
+    expect(state.pendingConfirm).toBeNull();
+    expect(state.result).toBeNull();
+    expect(state.error).toBe("");
+
+    // Late response for gen1 is discarded.
+    expect(
+      applyPurgePreviewSuccess(
+        state,
+        guard,
+        gen1,
+        guard.sessionGeneration,
+        "token",
+        makePreview(["cccccccccccccccccccccccccc"]),
+        false,
+      ),
+    ).toBe(false);
+    expect(state.reviewed).toBeNull();
+
+    // gen2 arrives with includeVersioned=true captured at request time.
+    expect(
+      applyPurgePreviewSuccess(
+        state,
+        guard,
+        gen2,
+        guard.sessionGeneration,
+        "token",
+        makePreview(["dddddddddddddddddddddddddd"]),
+        true,
+      ),
+    ).toBe(true);
+    finishPurgePreview(state, guard, gen2, guard.sessionGeneration, "token");
+
+    // Re-select / clear helpers clear confirmation cleanly.
+    clearPurgeCandidates(state);
+    expect(state.reviewed?.selectedIDs.size).toBe(0);
+    expect(stagePurgeConfirmation(state)).toBe(false);
+    selectAllPurgeCandidates(state);
+    expect(stagePurgeConfirmation(state)).toBe(true);
+
+    // Change live checkbox state AFTER staging? Execution still uses the snapshot from stagePurgeConfirmation.
+    state.includeVersioned = false;
+    const started = beginPurgeExecute(state);
+    expect(started).not.toBeNull();
+    expect(started?.plan).toEqual({
+      uploadIDs: ["dddddddddddddddddddddddddd"],
+      includeVersioned: true,
+    });
+
+    const execResult: PurgeResult = {
+      items: [{ upload_id: "dddddddddddddddddddddddddd" }],
+    };
+    expect(
+      applyPurgeExecuteSuccess(
+        state,
+        guard,
+        started!.generation,
+        guard.sessionGeneration,
+        "token",
+        execResult,
+      ),
+    ).toBe(true);
+    expect(state.reviewed).toBeNull();
+    expect(state.pendingConfirm).toBeNull();
+    expect(state.result).toEqual(execResult);
+    finishPurgeExecute(state, guard, started!.generation, guard.sessionGeneration, "token");
+    expect(state.executeBusy).toBe(false);
+
+    resetPurgeFlowState(state);
+    expect(state.result).toBeNull();
+  });
+});
+
+describe("uploads cross-source cache invalidation and draft guards", () => {
+  test("invalidates both sources and discards stale in-flight list completions", () => {
+    const guard = createSessionInspectionGuard();
+    const cache = createUploadsCacheState();
+    const itemA = manifestRecordToUploadItem({
+      type: "upload",
+      time: "2026-08-01T00:00:00Z",
+      key: "aaaaaaaaaaaaaaaaaaaaaaaaaa/plan.html",
+      marker_key: "aaaaaaaaaaaaaaaaaaaaaaaaaa/.airplan.json",
+    });
+
+    const mLoad1 = beginUploadsLoad(cache, "manifest");
+    expect(
+      applyUploadsLoadSuccess(
+        cache,
+        guard,
+        "manifest",
+        mLoad1.requestGen,
+        guard.sessionGeneration,
+        "token",
+        [itemA],
+        [],
+      ),
+    ).toBe(true);
+    finishUploadsLoad(
+      cache,
+      guard,
+      "manifest",
+      mLoad1.requestGen,
+      guard.sessionGeneration,
+      "token",
+    );
+
+    const sLoad1 = beginUploadsLoad(cache, "storage");
+    expect(
+      applyUploadsLoadSuccess(
+        cache,
+        guard,
+        "storage",
+        sLoad1.requestGen,
+        guard.sessionGeneration,
+        "token",
+        [itemA],
+        [],
+      ),
+    ).toBe(true);
+    finishUploadsLoad(cache, guard, "storage", sLoad1.requestGen, guard.sessionGeneration, "token");
+
+    expect(cache.manifest.loaded).toBe(true);
+    expect(cache.storage.loaded).toBe(true);
+
+    // Manifest-only invalidation (e.g. non-dry-run sync) leaves storage loaded.
+    invalidateUploadsCacheState(cache, ["manifest"]);
+    expect(cache.manifest.loaded).toBe(false);
+    expect(cache.storage.loaded).toBe(true);
+
+    // Start an in-flight storage load, then invalidate both caches (e.g. upload/delete/protect/purge).
+    const sLoad2 = beginUploadsLoad(cache, "storage");
+    expect(cache.storage.loading).toBe(true);
+    invalidateUploadsCacheState(cache);
+    expect(cache.manifest.loaded).toBe(false);
+    expect(cache.storage.loaded).toBe(false);
+    expect(cache.storage.loading).toBe(false);
+
+    // Stale sLoad2 completion/error/finally must be ignored.
+    expect(
+      applyUploadsLoadSuccess(
+        cache,
+        guard,
+        "storage",
+        sLoad2.requestGen,
+        guard.sessionGeneration,
+        "token",
+        [],
+        [],
+      ),
+    ).toBe(false);
+    expect(
+      applyUploadsLoadError(
+        cache,
+        guard,
+        "storage",
+        sLoad2.requestGen,
+        guard.sessionGeneration,
+        "token",
+        "stale error",
+      ),
+    ).toBe(false);
+    expect(
+      finishUploadsLoad(
+        cache,
+        guard,
+        "storage",
+        sLoad2.requestGen,
+        guard.sessionGeneration,
+        "token",
+      ),
+    ).toBe(false);
+    expect(cache.storage.error).toBe("");
+
+    resetUploadsCacheState(cache);
+    expect(cache.manifest.items).toEqual([]);
+    expect(cache.storage.items).toEqual([]);
+  });
+
+  test("publish draft helpers clear only matching submitted drafts", () => {
+    const fileA = new File(["a"], "a.md");
+    const fileB = new File(["b"], "b.md");
+
+    expect(
+      shouldClearDocumentDraft(
+        { inputMode: "write", content: "# Draft", file: null },
+        { inputMode: "write", content: "# Draft", file: null },
+      ),
+    ).toBe(true);
+    expect(
+      shouldClearDocumentDraft(
+        { inputMode: "write", content: "# Draft", file: null },
+        { inputMode: "write", content: "# Edited", file: null },
+      ),
+    ).toBe(false);
+    expect(
+      shouldClearDocumentDraft(
+        { inputMode: "file", content: "", file: fileA },
+        { inputMode: "file", content: "", file: fileA },
+      ),
+    ).toBe(true);
+    expect(
+      shouldClearDocumentDraft(
+        { inputMode: "file", content: "", file: fileA },
+        { inputMode: "file", content: "", file: fileB },
+      ),
+    ).toBe(false);
+
+    expect(shouldClearCollectionDraft([fileA, fileB], [fileA, fileB])).toBe(true);
+    expect(shouldClearCollectionDraft([fileA], [fileA, fileB])).toBe(false);
+    expect(shouldClearCollectionDraft([fileA], [fileB])).toBe(false);
   });
 });

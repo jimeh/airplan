@@ -335,23 +335,23 @@ func newServeHandler(
 	mux.Handle("/mcp/", serverlog.HTTPMiddleware(
 		logger, "mcp", func(*http.Request) string { return "/mcp" }, mcpRoute,
 	))
-	if ui != nil {
-		uiRoute := serverlog.HTTPMiddleware(logger, "ui", safeUILogPath, ui)
-		mux.Handle("/ui", uiRoute)
-		mux.Handle("/ui/", uiRoute)
-	}
 	mux.Handle("/", serverlog.HTTPMiddleware(
 		logger, "rest", safeRESTLogPath, rest,
 	))
-	if objects == nil {
-		return mux
+	var handler http.Handler = mux
+	if objects != nil {
+		// Object requests carry a key in their path, so the log line names only
+		// the route class. Status and duration still describe each request.
+		objects = serverlog.HTTPMiddleware(
+			logger, "object", func(*http.Request) string { return "object" }, objects,
+		)
+		handler = &localServeRoot{mux: mux, objects: objects}
 	}
-	// Object requests carry a key in their path, so the log line names only
-	// the route class. Status and duration still describe each request.
-	objects = serverlog.HTTPMiddleware(
-		logger, "object", func(*http.Request) string { return "object" }, objects,
-	)
-	return &localServeRoot{mux: mux, objects: objects}
+	if ui != nil {
+		uiRoute := serverlog.HTTPMiddleware(logger, "ui", safeUILogPath, ui)
+		handler = &uiServeRoot{ui: uiRoute, next: handler}
+	}
+	return handler
 }
 
 // reservedServeRoute reports whether path belongs to a fixed route rather than
@@ -376,6 +376,23 @@ func reservedServeRoute(path string) bool {
 // covers "/mcp/../<key>", whose first segment alone would otherwise send it
 // to the mux. A single trailing slash is left alone, because the mux
 // registers routes with one, such as "/mcp/".
+type uiServeRoot struct {
+	ui   http.Handler
+	next http.Handler
+}
+
+func (h *uiServeRoot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if isUINamespacePath(r.URL.Path) {
+		h.ui.ServeHTTP(w, r)
+		return
+	}
+	h.next.ServeHTTP(w, r)
+}
+
+func isUINamespacePath(path string) bool {
+	return path == "/ui" || strings.HasPrefix(path, "/ui/")
+}
+
 type localServeRoot struct {
 	mux     *http.ServeMux
 	objects http.Handler
