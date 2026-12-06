@@ -2061,8 +2061,11 @@ func TestLocalBackendConfig(t *testing.T) {
 			// The reserved check applies to the first segment of the whole
 			// served prefix, so a key_prefix beneath a base path is free.
 			{base: "https://plans.example.com/plans", prefix: "api"},
+			{base: "https://plans.example.com/plans", prefix: "ui"},
 			{base: "https://plans.example.com/team%20plans/", prefix: "mcp"},
 			{base: "https://plans.example.com/apix", prefix: ""},
+			{base: "https://plans.example.com/uix", prefix: ""},
+			{base: "https://plans.example.com", prefix: "uix"},
 			{
 				base: "https://plans.example.com", prefix: "api/uploads",
 				wantErr: `key_prefix "api/uploads" starts with the reserved route segment "api"`,
@@ -2080,12 +2083,28 @@ func TestLocalBackendConfig(t *testing.T) {
 				wantErr: `reserved route segment "openapi.yaml"`,
 			},
 			{
+				base: "https://plans.example.com", prefix: "ui",
+				wantErr: `reserved route segment "ui"`,
+			},
+			{
+				base: "https://plans.example.com", prefix: "ui/plans",
+				wantErr: `reserved route segment "ui"`,
+			},
+			{
 				base: "https://plans.example.com/api", prefix: "",
 				wantErr: `public_base_url "https://plans.example.com/api" path starts with the reserved route segment "api"`,
 			},
 			{
 				base: "https://plans.example.com/mcp/plans/", prefix: "team",
 				wantErr: `reserved route segment "mcp"`,
+			},
+			{
+				base: "https://plans.example.com/ui", prefix: "",
+				wantErr: `public_base_url "https://plans.example.com/ui" path starts with the reserved route segment "ui"`,
+			},
+			{
+				base: "https://plans.example.com/ui/plans/", prefix: "team",
+				wantErr: `reserved route segment "ui"`,
 			},
 			{
 				base: "https://plans.example.com/a//b", prefix: "",

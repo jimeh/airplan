@@ -429,22 +429,25 @@ must forward the full request path unchanged. Caddy's `reverse_proxy` does;
 `handle_path` strips the prefix and breaks every link. Every file URL path
 starts with the served prefix: the `public_base_url` path followed by
 `key_prefix`. A `local` profile rejects a served prefix whose first segment is
-one of the server's own routes (`api`, `healthz`, `mcp`, `openapi.yaml`),
+one of the server's own routes (`api`, `healthz`, `mcp`, `openapi.yaml`, `ui`),
 because the server could not serve files there. Only that first segment
 counts: `key_prefix = "api"` is rejected with a bare `public_base_url` but is
 valid beneath `https://example.com/plans`.
 
 With this setup, uploaded pages share an origin with the API and MCP. That is
-safe because both authenticate only with the bearer token, which a browser
-never sends on its own, and hosted MCP refuses any request whose `Origin`
-header is not on the `--allowed-origin` list. Never add your
-`public_base_url` origin to that list. To keep the API on a separate origin
-anyway, give it a second hostname on the same server and set `api_url` to it:
+safe when `--ui` is disabled because both authenticate only with the bearer token,
+which a browser never sends on its own, and hosted MCP refuses any request whose
+`Origin` header is not on the `--allowed-origin` list. Never add your
+`public_base_url` origin to that list. If you enable the optional management UI
+with `--ui` (or `AIRPLAN_SERVER_UI=true`), or want to isolate the API on a
+separate origin anyway, give the API and `/ui/` a second hostname on the same
+server and set `api_url` to it — uploaded pages execute on `public_base_url`, so
+they must not share an origin with `/ui/` where you enter an in-memory bearer token:
 
 ```caddyfile
-# Public pages: everything except the API, MCP, and schema routes.
+# Public pages: everything except the API, MCP, schema, and UI routes.
 plans.example.com {
-    @api path /api /api/* /mcp /mcp/* /openapi.yaml
+    @api path /api /api/* /mcp /mcp/* /openapi.yaml /ui /ui/*
     handle @api {
         respond 404
     }
@@ -453,9 +456,9 @@ plans.example.com {
     }
 }
 
-# API clients: only the API, MCP, schema, and health routes.
+# API clients and management UI: only the API, MCP, schema, UI, and health routes.
 api.example.com {
-    @api path /api /api/* /mcp /mcp/* /openapi.yaml /healthz
+    @api path /api /api/* /mcp /mcp/* /openapi.yaml /ui /ui/* /healthz
     handle @api {
         reverse_proxy 127.0.0.1:8080
     }

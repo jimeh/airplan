@@ -31,8 +31,10 @@ exposes:
 
 - the authenticated REST API under `/api/v1`;
 - authenticated MCP Streamable HTTP at `/mcp`;
-- unauthenticated liveness at `/healthz`; and
-- the authoritative OpenAPI 3.0.3 schema at `/openapi.yaml`.
+- unauthenticated liveness at `/healthz`;
+- the authoritative OpenAPI 3.0.3 schema at `/openapi.yaml`; and
+- the optional embedded management web UI under `/ui/` when `--ui` (or
+  `AIRPLAN_SERVER_UI=true`) is set.
 
 With a `local` profile, `serve` additionally serves the stored objects for
 anonymous `GET` and `HEAD` requests, with no bearer token. Each object is
@@ -42,20 +44,24 @@ official image, set `AIRPLAN_STORAGE_DIR` to a location inside the state volume
 such as `/var/lib/airplan/storage`. Point the reverse proxy that serves your
 `public_base_url` at the server and forward the full request path unchanged;
 a proxy that strips the base path breaks every link. Paths that start with
-`api`, `healthz`, `mcp`, or `openapi.yaml` stay fixed routes, so every
+`api`, `healthz`, `mcp`, `openapi.yaml`, or `ui` stay fixed routes, so every
 operation on a `local` profile rejects a `key_prefix` or `public_base_url`
-path whose first segment is one of them. A `key_prefix` of `api` is fine
+path whose first segment is one of them. A `key_prefix` of `api` or `ui` is fine
 beneath a base path such as `/plans`.
 
-Uploaded pages then share an origin with `/api` and `/mcp`. Both authenticate
-only with the bearer token, which a browser never attaches on its own, and
-hosted MCP rejects a request whose `Origin` header is not allowlisted, so never
-add the `public_base_url` origin to `--allowed-origin`. To serve the API from a
-separate hostname, have the public hostname answer `/api`, `/api/*`, `/mcp`,
-`/mcp/*`, and `/openapi.yaml` with a 404 and forward everything else, and have
-a second hostname forward only those routes plus `/healthz` to the same server.
-Set client `api_url` values to the second hostname. The README has a Caddyfile
-for both layouts.
+Uploaded pages then share an origin with `/api`, `/mcp`, and (when enabled) `/ui/`.
+For API and MCP alone, both authenticate only with the bearer token, which a
+browser never attaches on its own, and hosted MCP rejects a request whose
+`Origin` header is not allowlisted, so never add the `public_base_url` origin to
+`--allowed-origin`. When `--ui` is enabled with `backend = "local"`, however,
+keep the UI and API on a separate hostname: uploaded pages execute under the
+`public_base_url` origin, and sharing that origin with `/ui/` would allow an
+uploaded page to reach the UI or an active in-memory bearer token. To serve the
+API and UI from a separate hostname, have the public hostname answer `/api`,
+`/api/*`, `/mcp`, `/mcp/*`, `/openapi.yaml`, `/ui`, and `/ui/*` with a 404 and
+forward everything else, and have a second hostname forward only those routes
+plus `/healthz` to the same server. Set client `api_url` values and open `/ui/`
+from the second hostname. The README has a Caddyfile for both layouts.
 
 Terminate TLS at a trusted reverse proxy. HTTPS is required for non-loopback
 client URLs, and a non-loopback listen address requires
@@ -274,6 +280,7 @@ default:
 | Hosted MCP origins     | `--allowed-origin`     | `AIRPLAN_SERVER_ALLOWED_ORIGINS`             |
 | Upload spool directory | `--temp-dir`           | `AIRPLAN_SERVER_TEMP_DIR`                    |
 | Log level              | `--log-level`          | `AIRPLAN_SERVER_LOG_LEVEL`                   |
+| Management web UI      | `--ui`                 | `AIRPLAN_SERVER_UI`                          |
 
 `AIRPLAN_SERVER_TOKEN` is the alternative token-value source. Do not set it
 together with a resolved token file. The origins environment value is a

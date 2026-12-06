@@ -27,7 +27,7 @@ language and remain fully compatible — same CLI, same config files,
 same URLs, same page features, same manifest format. How _our_
 implementation is built lives in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 
-Non-goals: no accounts, multi-user authorization, embedded manifest web UI,
+Non-goals: no accounts, multi-user authorization,
 background sync daemon, remotely coordinated database, horizontal server
 replicas, recursive directory upload, media transcoding, thumbnail generation,
 archive expansion, reference-based file-role inference, asset-content rewriting,
@@ -1975,6 +1975,7 @@ AIRPLAN_SERVER_TOKEN_FILE
 AIRPLAN_SERVER_ALLOWED_ORIGINS
 AIRPLAN_SERVER_TEMP_DIR
 AIRPLAN_SERVER_LOG_LEVEL
+AIRPLAN_SERVER_UI
 ```
 
 For `s3`, credential fallback order is `AIRPLAN_*` env → profile file values →
@@ -1994,7 +1995,7 @@ their printed URLs name (§11), so `local` adds two rules about that path. The
 decoded `public_base_url` path, with trailing slashes removed, must not contain
 an empty, `.`, or `..` segment. The served prefix is that path followed by
 `key_prefix`; its first segment must not be a reserved route segment (`api`,
-`healthz`, `mcp`, or `openapi.yaml`). An empty served prefix cannot collide,
+`healthz`, `mcp`, `openapi.yaml`, or `ui`). An empty served prefix cannot collide,
 because every uploaded key begins with its 26-character random upload
 directory. So `key_prefix = "api"` is rejected with no base path and accepted
 beneath a base path such as `/plans`, and a base path of `/api` is rejected
@@ -3227,6 +3228,9 @@ wins over its server-specific environment fallback. Its options are:
   must be positive; the server always enforces a file-count limit. It bounds
   both document bundle items and collection files for REST uploads and hosted
   MCP tools, and is advertised as `document_bundle.max_items`.
+- `--ui`, with `AIRPLAN_SERVER_UI` as its fallback and `false` as the default.
+  When enabled, `serve` exposes the embedded management web UI under `/ui`
+  and `/ui/`.
 
 Environment-derived host and port are combined without losing IPv6 address
 syntax. `AIRPLAN_SERVER_HOST` must be non-empty when set.
@@ -3282,9 +3286,9 @@ every method. Every other method on an object path is a `405` with
 directory, without distinguishing between these cases; there are no directory
 listings, no redirects to an index document, no range or conditional
 requests, and no `ETag` or `Last-Modified` headers. Paths beginning with a reserved first
-segment (`api`, `healthz`, `openapi.yaml`, `mcp`) always go to the fixed
-routes with their existing authentication, which is why §7 rejects a `local`
-served prefix whose first segment is one of them.
+segment (`api`, `healthz`, `openapi.yaml`, `mcp`, `ui`) always go to the fixed
+routes with their existing authentication or UI policy, which is why §7 rejects a
+`local` served prefix whose first segment is one of them.
 
 Each object is served at exactly the path its printed URL names: the decoded
 `public_base_url` path, without trailing slashes, followed by `/<key>`. With
@@ -3305,6 +3309,30 @@ and idle timeouts, and shuts down gracefully on SIGINT or SIGTERM. It is a
 single-instance service: only one active server may own a manifest. Local CLI
 processes on the same host may share that file through its existing locked
 append protocol, but separate replicas with independent files are unsupported.
+
+When `--ui` (or `AIRPLAN_SERVER_UI=true`) is enabled, `serve` mounts the
+embedded static management web UI under `/ui` and `/ui/*`. Every UI response
+carries strict security headers (`X-Content-Type-Options: nosniff`,
+`Referrer-Policy: no-referrer`, `X-Frame-Options: DENY`,
+`Cache-Control: no-store`, `Cross-Origin-Opener-Policy: same-origin`,
+`Cross-Origin-Resource-Policy: same-origin`, and
+`Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'`).
+Only `GET` and `HEAD` are allowed; all other methods return `405` with
+`Allow: GET, HEAD` before path dispatch. `GET` or `HEAD` to `/ui` redirects
+with `308` (`Location: /ui/`); `/ui/`, `/ui/ui.css`, and `/ui/ui.js` return the
+embedded shell, stylesheet, and script; any other path under `/ui/` returns
+`404`. UI requests are logged under the `ui` transport using only allowlisted
+paths (`/ui`, `/ui/`, `/ui/ui.css`, `/ui/ui.js`, or `unmatched`).
+
+The management UI stores no bearer token in `localStorage`, `sessionStorage`,
+cookies, URLs, or DOM attributes: tokens stay in tab memory only, and the UI
+probes `/api/v1/capabilities` without credentials at load so reverse-proxy
+ambient auth works seamlessly. Because `local`-backend uploaded pages execute
+within the `public_base_url` origin under Airplan's trusted-content boundary
+(§10), deployments combining `--ui` with `backend = "local"` should serve `/ui`,
+`/ui/*`, `/api`, `/api/*`, `/mcp`, `/mcp/*`, and `/openapi.yaml` from a separate
+admin hostname rather than sharing the public object origin, so uploaded pages
+cannot access `/ui/` or an active in-memory bearer token.
 
 ### Official container image
 

@@ -866,9 +866,9 @@ func (c *Config) validateServedPrefix() error {
 }
 
 // reservedServeSegments are the first path segments that carry airplan
-// serve's fixed routes: the REST API and its health and schema endpoints, and
-// hosted MCP.
-var reservedServeSegments = []string{"api", "healthz", "mcp", "openapi.yaml"}
+// serve's fixed routes: the REST API and its health and schema endpoints,
+// hosted MCP, and the optional management web UI.
+var reservedServeSegments = []string{"api", "healthz", "mcp", "openapi.yaml", "ui"}
 
 // IsReservedServeSegment reports whether segment is the first path segment of
 // one of airplan serve's fixed routes (SPEC.md §11). A local server never
