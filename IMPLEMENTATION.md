@@ -255,7 +255,8 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   under `internal/deps` generates exported
   constants; a networked updater observes a 72-hour minimum age, stays within
   the current major, verifies jsDelivr, and refreshes generated/rendered
-  artifacts. Dependency-only updates do not alter this document or SPEC.md.
+  artifacts. An eligible newer major fails the updater after any same-major
+  update is written, unless a maintainer opts in to crossing it. Dependency-only updates do not alter this document or SPEC.md.
 - Built-in document and collection templates share authored TypeScript and CSS
   for base styling, early theme selection, runtime theme behavior, and
   theme-control markup. `web/build.ts` uses explicit Bun browser targets and

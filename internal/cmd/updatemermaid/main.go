@@ -39,21 +39,76 @@ type registryDocument struct {
 
 type version struct{ major, minor, patch int }
 
+type release struct {
+	value version
+	raw   string
+	time  time.Time
+}
+
+// majorPolicy decides what happens when a newer Mermaid major is eligible.
+type majorPolicy string
+
+const (
+	// majorFail updates within the current major, then fails so a newer
+	// major cannot go unnoticed.
+	majorFail majorPolicy = "fail"
+	// majorWarn updates within the current major and only reports the newer
+	// major on stderr.
+	majorWarn majorPolicy = "warn"
+	// majorAllow updates to the newest eligible release of any major.
+	majorAllow majorPolicy = "allow"
+)
+
+func (p *majorPolicy) String() string { return string(*p) }
+
+func (p *majorPolicy) Set(raw string) error {
+	switch policy := majorPolicy(raw); policy {
+	case majorFail, majorWarn, majorAllow:
+		*p = policy
+		return nil
+	}
+	return fmt.Errorf("must be %s, %s, or %s", majorFail, majorWarn, majorAllow)
+}
+
+// newerMajorError reports an eligible newer major after any same-major
+// update has completed.
+type newerMajorError struct{ version string }
+
+func (e *newerMajorError) Error() string {
+	return fmt.Sprintf(
+		"Mermaid %s is an eligible new major release; review its breaking "+
+			"changes, then rerun with -major=%s", e.version, majorAllow,
+	)
+}
+
+type options struct {
+	dryRun bool
+	major  majorPolicy
+}
+
 func main() {
-	dryRun := flag.Bool(
+	opts := options{major: majorFail}
+	flag.BoolVar(
+		&opts.dryRun,
 		"dry-run",
 		false,
 		"report the eligible update without writing files",
 	)
+	flag.Var(
+		&opts.major,
+		"major",
+		"newer major handling: fail updates within the current major and "+
+			"then fails, warn only reports the newer major, allow crosses to it",
+	)
 	flag.Parse()
 	client := &http.Client{Timeout: 15 * time.Second}
-	if err := update(time.Now().UTC(), client, *dryRun); err != nil {
+	if err := update(time.Now().UTC(), client, opts); err != nil {
 		fmt.Fprintln(os.Stderr, "update Mermaid:", err)
 		os.Exit(1)
 	}
 }
 
-func update(now time.Time, client *http.Client, dryRun bool) (retErr error) {
+func update(now time.Time, client *http.Client, opts options) error {
 	renderGoldenPaths, err := findRenderGoldens()
 	if err != nil {
 		return err
@@ -89,12 +144,8 @@ func update(now time.Time, client *http.Client, dryRun bool) (retErr error) {
 	if err != nil {
 		return err
 	}
-	latest, err := parseVersion(registry.DistTags["latest"])
-	if err != nil {
+	if _, err := parseVersion(registry.DistTags["latest"]); err != nil {
 		return fmt.Errorf("invalid or missing latest dist-tag: %w", err)
-	}
-	if latest.major > currentVersion.major {
-		fmt.Fprintf(os.Stderr, "new Mermaid major available: %d\n", latest.major)
 	}
 	latestTime, ok := registry.Time[registry.DistTags["latest"]]
 	if !ok {
@@ -104,15 +155,10 @@ func update(now time.Time, client *http.Client, dryRun bool) (retErr error) {
 		return fmt.Errorf("malformed registry time for latest release: %w", err)
 	}
 
-	type candidate struct {
-		value version
-		raw   string
-		time  time.Time
-	}
-	var eligible []candidate
+	var eligible []release
 	for raw, publishedRaw := range registry.Time {
 		v, parseErr := parseVersion(raw)
-		if parseErr != nil || v.major != currentVersion.major {
+		if parseErr != nil || compareVersion(v, currentVersion) <= 0 {
 			continue
 		}
 		published, parseErr := time.Parse(time.RFC3339Nano, publishedRaw)
@@ -120,28 +166,56 @@ func update(now time.Time, client *http.Client, dryRun bool) (retErr error) {
 			return fmt.Errorf("malformed registry time for %s: %w", raw, parseErr)
 		}
 		if !published.After(now.Add(-minimumAge)) {
-			eligible = append(eligible, candidate{v, raw, published})
+			eligible = append(eligible, release{v, raw, published})
 		}
 	}
 	sort.Slice(eligible, func(i, j int) bool {
 		return compareVersion(eligible[i].value, eligible[j].value) > 0
 	})
-	if len(eligible) == 0 ||
-		compareVersion(eligible[0].value, currentVersion) <= 0 {
+	var next, newerMajor *release
+	for i := range eligible {
+		c := &eligible[i]
+		if c.value.major > currentVersion.major && opts.major != majorAllow {
+			if newerMajor == nil {
+				newerMajor = c
+			}
+			continue
+		}
+		next = c
+		break
+	}
+	if next == nil {
 		fmt.Println("Mermaid is current; no eligible update")
+	} else {
+		url := "https://cdn.jsdelivr.net/npm/mermaid@" + next.raw +
+			"/dist/mermaid.esm.min.mjs"
+		if err := probe(client, url); err != nil {
+			return err
+		}
+		if opts.dryRun {
+			fmt.Printf("would update Mermaid %s -> %s\n", current.Version, next.raw)
+		} else if err := apply(originals, current.Version, *next); err != nil {
+			return err
+		}
+	}
+	// A same-major update is written before a newer major is reported, so
+	// scheduled automation can still propose it.
+	if newerMajor == nil {
 		return nil
 	}
-	next := eligible[0]
-	url := "https://cdn.jsdelivr.net/npm/mermaid@" + next.raw +
-		"/dist/mermaid.esm.min.mjs"
-	if err := probe(client, url); err != nil {
-		return err
-	}
-	if dryRun {
-		fmt.Printf("would update Mermaid %s -> %s\n", current.Version, next.raw)
+	if opts.major == majorWarn {
+		fmt.Fprintf(os.Stderr,
+			"new Mermaid major available: %s (rerun with -major=%s)\n",
+			newerMajor.raw, majorAllow)
 		return nil
 	}
+	return &newerMajorError{version: newerMajor.raw}
+}
 
+// apply writes next as one transaction, restoring originals on failure.
+func apply(
+	originals map[string][]byte, currentRaw string, next release,
+) (retErr error) {
 	updated := manifest{
 		Package: "mermaid", Version: next.raw,
 		ReleasedAt: next.time.UTC().Format(time.RFC3339Nano),
@@ -166,7 +240,7 @@ func update(now time.Time, client *http.Client, dryRun bool) (retErr error) {
 		return err
 	}
 	packageJSON, err := replacePackageVersion(
-		originals[packageJSONPath], current.Version, next.raw,
+		originals[packageJSONPath], currentRaw, next.raw,
 	)
 	if err != nil {
 		return err
@@ -195,7 +269,7 @@ func update(now time.Time, client *http.Client, dryRun bool) (retErr error) {
 		}
 	}
 	rollback = false
-	fmt.Printf("updated Mermaid %s -> %s\n", current.Version, next.raw)
+	fmt.Printf("updated Mermaid %s -> %s\n", currentRaw, next.raw)
 	return nil
 }
 

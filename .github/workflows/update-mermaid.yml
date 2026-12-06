@@ -43,7 +43,9 @@ jobs:
           private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
           permission-contents: write
           permission-pull-requests: write
-      - run: mise run update:mermaid
+      # Propose same-major updates even when a newer major is waiting; the
+      # final step fails the run until a maintainer crosses that major.
+      - run: mise run update:mermaid -- -major=warn
       - run: mise run check:go
       - id: changes
         run: |
@@ -79,3 +81,5 @@ jobs:
               --title "chore(deps): update Mermaid" \
               --body "Updates the pinned Mermaid runtime after the 72-hour minimum age."
           fi
+      - name: Fail on an unadopted Mermaid major
+        run: mise run update:mermaid -- -dry-run
