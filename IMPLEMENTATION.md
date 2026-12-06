@@ -3,7 +3,7 @@
 How _our_ implementation of [SPEC.md](SPEC.md) is built: language,
 dependencies, code structure, repo deliverables, phasing, and
 testing. Behavior is defined exclusively by the spec; nothing here
-may contradict it. Targets spec version 0.64.0.
+may contradict it. Targets spec version 0.65.0.
 
 ---
 
@@ -812,7 +812,7 @@ creation, inspect, get, delete, protect/unprotect,
 manifest list, storage
 list, purge planning/execution, document-upgrade planning/execution, bulk
 upgrade preview/execution, and sync—not S3 object primitives. The local
-transport calls the S3-backed service in memory. The HTTP transport wraps the
+transport calls the storage-backed service in memory. The HTTP transport wraps the
 generated OpenAPI client and maps wire results and problems back to public
 Airplan types. REST handlers and hosted MCP receive the same service directly;
 they do not make loopback HTTP requests or reimplement selection/deletion
@@ -822,12 +822,169 @@ hosted requests never initiate Git discovery against server-local paths.
 
 Local service construction resolves profile identity and manifest state before
 it creates storage. Storage is initialized lazily at the start of each
-S3-dependent operation. This preserves config-free manifest list and manifest
-purge preview, and keeps credential failure before input consumption or state
-mutation. `serve` calls the explicit readiness check during startup so a
-long-running service fails before listening.
+storage-dependent operation. This preserves config-free manifest list and
+manifest purge preview; the connection settings, including a `local`
+profile's `public_base_url`, are only required once storage is used. For S3
+the lazy initialization resolves credentials, which keeps credential failure
+before the operation renders or stores input or mutates state. For `local` it
+creates nothing, so read-only operations leave a missing directory missing;
+instead every operation that stores input (document, bundle, and collection
+upload, document revision, and update) runs the store's readiness check
+first, through `ensureWritableStorage`, so an unusable `storage_dir` fails
+before anything is rendered or stored. Input handling outside the operation
+comes earlier: the CLI and stdio MCP may read the first bytes of named files
+to classify them, and the REST adapter spools a request body before it calls
+the operation. `serve` calls the explicit readiness check during
+startup so a long-running service fails before listening.
 
-The service owns its manifest. A local S3 client and `serve` use the same
+Operations never name the S3 client. They use one unexported concrete
+`storage` type in `storage.go` that holds an `objectStore`, the interface of
+primitives a backend supplies: if-match-ETag and if-absent writes for bytes
+and for a known-length stream, an open that returns the ETag, a metadata read
+of the ETag and size, a single-key delete, a listing, a batched delete, and a
+readiness check. Objects carry a content type and a string map of metadata.
+`storage` derives every other operation from those primitives once, including
+bounded reads and the marker delete. Only an absent key and a failed write
+precondition need a backend-neutral form: an implementation reports them with
+`errObjectNotFound` and `ErrConflict`, never a backend error type, so caller
+classification stays valid for every backend. Any other error may carry a
+backend-specific cause. `s3Storage` is the S3-compatible implementation.
+
+`localStorage` in `local_storage.go` keeps the same object store in one
+directory, one file per object under `objects/<h[0:2]>/<h>`, where `h` is the
+hex SHA-256 of the key's exact bytes. A key is never used as a filesystem path,
+so the store holds any key S3 can hold, including two that differ only in case
+and two such as `a/b` and `a/b/c` that could not be a file and a directory at
+once. An earlier design used keys as paths with metadata in sidecar files; it
+was dropped because an object and its sidecar could disagree after a failed
+write, and case-insensitive filesystems made distinct keys overwrite each
+other. Objects are served by `airplan serve`, not read from the directory, so
+readable file names bought nothing. An object file is the raw bytes followed by a trailer: one JSON object
+holding the key, ETag, content type, metadata, and body length, then an
+eight-byte big-endian length of that JSON, with one shared size limit on both
+write and read. The trailer comes last because the ETag is the hash of the
+bytes, so a write streams its source into the staging file exactly once while
+hashing it, and the ETag it stores is always the hash of the bytes it
+published. A write stages one file in a `tmp` directory inside the storage
+directory and renames it over the target, so bytes and metadata become visible
+as one generation and a reader, which never locks, sees either the previous
+object or the new one, including a reader that already has the object open.
+That guarantee rests on the operating system allowing a file to be renamed
+over one that is open, which Linux, macOS, and Windows do. On a filesystem
+without that semantics the rename fails and the write fails with it; no
+reader is ever handed a mixture of two generations. Reads map a missing
+directory or file to the not-found sentinel. A present file whose trailer
+cannot be read, or whose stored key differs from the requested one, is
+`errObjectCorrupt`, never not-found, matching what a listing does with the
+same file. Every trailer and corruption error, from targeted reads, the
+conditional-write precondition, and listings, names the object file's
+absolute path; hosted adapters replace such errors with generic failures.
+
+A write streams its source through a reader that fails once the context is
+cancelled, fsyncs the staged file, checks the context once more, and then
+renames. Every failure before the rename, including the copy, the fsync, the
+close, a cancellation, and the rename itself, removes the staged file through
+one cleanup path and publishes nothing. The rename is the publication point:
+once it succeeds the write has succeeded, so a cancellation that races past
+the final check publishes and reports success. After every successful rename
+the store fsyncs the shard directory, `objects/`, the storage directory, and
+the storage directory's parent. It does not track which step created which
+directory, because on a fresh store the lock file creates the storage
+directory and the readiness check may create `objects/`. Those directory
+syncs are best effort and their errors are ignored on every platform, which
+covers Windows and filesystems that cannot sync a directory. A batched delete
+checks the context between keys. A staged file that a crash leaves in `tmp/`
+is not cleaned up automatically; it is never read, and it is safe to delete
+while no write is running.
+
+The readiness check covers `storage_dir`, `objects/`, and `tmp/`, not the
+shard directories below `objects/`. A shard whose permissions were changed by
+hand so it cannot be written is therefore found only when an upload renames
+into it, after the upload has read and rendered its input. That write fails
+cleanly: the staged file is removed and nothing is published. Probing every
+existing shard before each upload would close the gap at a cost the case does
+not justify.
+
+A write without a precondition is unconditional, as an S3 PUT is: it replaces
+whatever is at the object's path, a corrupt file included, without reading
+it. Every read of an object file, whether a targeted read, a metadata read,
+the conditional-write precondition, or a listing, opens it through one
+helper that opens without waiting (with `O_NONBLOCK` on Unix, so a FIFO
+cannot block while the store lock is held) and rejects anything that is not a
+regular file as a corrupt object naming its path. A listing also refuses,
+naming its path, a directory that sits where an object file belongs, which a
+targeted read reports as corrupt.
+
+Every write and delete holds one exclusive cross-process lock on the storage
+directory, the same advisory file lock the manifest uses, which is what lets an
+if-match or if-absent write compare the current ETag and replace the object as
+a single step. Deleting an absent key succeeds, as it does on S3. Listing walks
+the whole object tree and reads every trailer, because a key cannot be read
+from a path and a prefix cannot narrow the walk; one listing costs one read
+per stored object, which is acceptable for a single-user store. The walk
+checks the context between entries. A file that vanishes during the walk is
+skipped and one that cannot be read as an object fails the listing, as does a
+trailer whose key does not hash to the file's own name or whose ETag is not
+in the stored hexadecimal form. A listing considers only files whose path
+below `objects/` is exactly `<h[0:2]>/<h>`, a directory of two hexadecimal
+characters and a file named with the full 64-character digest, so a readiness
+probe left behind by a crash, or a file nested any deeper, is ignored. A
+shard directory or object file whose name matches that layout except for
+letter case fails the listing and is named, because a case-insensitive
+filesystem, the default on Windows and macOS, resolves a targeted read of the
+lowercase path to it.
+The readiness probe itself is staged like a write and renamed into the objects
+directory under a name outside that shape. Files are reached through an
+`os.Root`, and object and staging files are named only by hash or by random
+names. The directory is created by the readiness check, which `StorageReady`
+and every input-reading upload run and which also writes and removes a probe
+file on the path a real write uses, and by any other first write; lazy
+initialization and every read leave a missing directory missing.
+
+Symbolic links follow one policy: a listing never follows one and never skips
+one. `objects/` is checked with `Lstat`; absent is an empty store, while a
+symbolic link or a non-directory there fails the listing. During the walk any
+symbolic link or other entry that is neither a regular file nor a directory
+fails the listing too. Each error names the path. Targeted reads go through
+`os.Root`, which resolves links that stay inside the storage directory, so a
+listing that silently skipped a link could miss an object a read still
+reaches. A symbolic link at or above the storage directory itself is not
+inspected and keeps working. Links under `tmp/` are not checked, because
+nothing lists or protects staged files.
+
+`backend = "local"` selects it. `Config.locateStorage` resolves `storage_dir`
+to an absolute path and stores it in `Config.Bucket`, which every manifest
+record, result, and scoping comparison already treats as the storage
+identity, so none of that code needs to learn a second identity. That path
+must not reach a hosted client, so the REST adapter and hosted MCP tools pass
+every outgoing `bucket` through `serverSafeBucket`, which reports `local` for
+a local server and leaves an S3 bucket unchanged. CLI output and stdio MCP
+keep the absolute path.
+
+`airplan serve` serves those objects on its own listener through
+`StoredObjectHandler` (`airplan/object_handler.go`), which exists only for
+the local backend and reads a key through the client's storage: one open
+yields the body, its size, and its content type. It derives the key from the
+path before it looks at the method, so a path that cannot name an object is
+a 404 for every method, and any method other than GET or HEAD on an object
+path is a 405 without a lookup. Every path that names no object is the same
+404, and a corrupt or key-mismatched object file is a 500.
+The handler checks the whole decoded request path for empty, `.`, and `..`
+segments first, then removes the decoded `public_base_url` path only at a
+segment boundary to find the key, so an object is served at exactly the path
+its printed URL names. The CLI routes by first path segment: reserved
+segments go to the serve mux and everything else goes to the object handler.
+The split happens before the mux, and a path holding a `.` or `..` segment or
+a repeated separator always goes to the object handler, because the mux
+answers such a path with a redirect, which would turn an object request into a
+request for a different key. A single trailing slash is left to the mux, which
+registers routes with one such as `/mcp/`. `airplan.IsReservedServeSegment`
+holds the one reserved list, which `Config.validateLocal` also uses to reject
+a served prefix (the `public_base_url` path joined with `key_prefix`) whose
+first segment is reserved. Client construction runs that validation, so every
+storage-backed operation refuses such a prefix, not only `serve`.
+
+The service owns its manifest. A direct-storage client and `serve` use the same
 platform default or global override and coordinate appends with the existing
 cross-platform file lock. HTTP clients do not write a second local manifest.
 Service-scope list and purge operations filter the shared file by resolved
@@ -837,8 +994,9 @@ Bulk upgrade follows the same service scope. CLI `--all-profiles` explicitly
 constructs one client per configured profile, merges plans by bucket and marker
 key, then routes each selected item back to its owning profile; it is never an
 implicit expansion performed by one client or by the server. Profile inventory
-is independent of the active selector/default, and mixed S3/hosted inventories
-are rejected before any remote mutation. Its planning timeout ends before
+is independent of the active selector/default. `s3` and `local` profiles mix
+freely, and an inventory containing an `airplan` profile is rejected before
+any remote mutation. Its planning timeout ends before
 confirmation and execution receives a fresh timeout context afterward.
 
 Upgrade planning compares reproducible v4+ template recipes without parsing or
@@ -938,11 +1096,11 @@ ambiguous upload POSTs, and converts problem codes into typed public failures.
 Partial sync, purge, and bulk-upgrade results survive error mapping so the CLI
 preserves its existing output and exit behavior.
 
-Global `--manifest` resolution happens before client construction. Local S3
-and server construction receive that path; the HTTP transport rejects an
-explicit flag and ignores `AIRPLAN_MANIFEST`. Client-supplied filesystem
-templates and other server-owned local policy overrides are likewise rejected
-before input is opened.
+Global `--manifest` resolution happens before client construction. Direct S3
+and `local` clients and server construction receive that path; the HTTP
+transport rejects an explicit flag and ignores `AIRPLAN_MANIFEST`.
+Client-supplied filesystem templates and other server-owned local policy
+overrides are likewise rejected before input is opened.
 
 Before streaming a bundle, the transport requires the advertised bundle
 capability. Before a revision, it chooses the canonical route only when the
@@ -954,7 +1112,7 @@ are not generally replayable.
 
 `github.com/modelcontextprotocol/go-sdk` provides both transports.
 `airplan mcp` uses `StdioTransport` and builds the normal client,
-so its selected backend may be local S3 or HTTP. Protocol frames are the only
+so its selected backend may be `s3`, `local`, or HTTP. Protocol frames are the only
 stdout output. The server uses the SDK Streamable HTTP handler at `/mcp` and
 passes the operation service directly.
 

@@ -131,7 +131,10 @@ func New(ctx context.Context, cfg *Config) (*Client, error) {
 	cfg.LightTheme = bundle.DefaultLight
 	cfg.DarkTheme = bundle.DefaultDark
 	cfg.ThemeBundle = bundle
-	if err := validatePartialS3Config(cfg); err != nil {
+	if err := cfg.locateStorage(); err != nil {
+		return nil, err
+	}
+	if err := validatePartialConfig(cfg); err != nil {
 		return nil, err
 	}
 
@@ -236,7 +239,7 @@ func (c *Client) Upload(ctx context.Context, in Input) (*Result, error) {
 	if c.remote != nil {
 		return c.remote.Upload(ctx, in)
 	}
-	if err := c.ensureStorage(ctx); err != nil {
+	if err := c.ensureWritableStorage(ctx); err != nil {
 		return nil, err
 	}
 	repository := c.cfg.Repository
@@ -407,7 +410,11 @@ func (c *Client) validate(ctx context.Context) error {
 	return nil
 }
 
-func validatePartialS3Config(cfg *Config) error {
+// validatePartialConfig checks everything except the connection settings
+// that New deliberately leaves lazy, so a client can be constructed for
+// manifest-only work before storage is configured. The placeholders stand in
+// for those settings; completeness is enforced when storage is first used.
+func validatePartialConfig(cfg *Config) error {
 	probe := *cfg
 	if probe.Endpoint == "" {
 		probe.Endpoint = "http://127.0.0.1"
@@ -415,7 +422,18 @@ func validatePartialS3Config(cfg *Config) error {
 	if probe.Bucket == "" {
 		probe.Bucket = "manifest-only"
 	}
-	return probe.validateS3()
+	if probe.StorageDir == "" {
+		probe.StorageDir = "manifest-only"
+	}
+	// public_base_url is optional for s3 but a connection setting for local
+	// (see connectionSettingsComplete), so a local profile without it can
+	// still do manifest-only work. The placeholder has a path of its own:
+	// without the real base path, a key_prefix cannot be judged against the
+	// reserved serve routes, so that check waits for full validation.
+	if probe.PublicBaseURL == "" {
+		probe.PublicBaseURL = "https://manifest-only.invalid/manifest-only"
+	}
+	return probe.Validate()
 }
 
 func (c *Client) ensureStorage(ctx context.Context) error {
@@ -427,28 +445,70 @@ func (c *Client) ensureStorage(ctx context.Context) error {
 	if err := c.cfg.Validate(); err != nil {
 		return err
 	}
-	storage, err := newStorage(ctx, c.cfg)
-	if err != nil {
-		return err
+	var backend objectStore
+	var err error
+	switch c.cfg.EffectiveBackend() {
+	case BackendS3:
+		backend, err = newS3Storage(ctx, c.cfg)
+		if err != nil {
+			return err
+		}
+	case BackendLocal:
+		backend, err = newLocalStorage(c.cfg.StorageDir)
+		if err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf(
+			"airplan: backend %q cannot be initialized as storage",
+			c.cfg.EffectiveBackend(),
+		)
 	}
-	if err := storage.checkCredentials(ctx); err != nil {
-		return err
+	// Only the S3 backend is checked here. Its check resolves credentials and
+	// touches nothing else, and a missing credential must fail before the
+	// operation renders or stores input. The local backend's check creates the storage directory,
+	// and this lazy initialization also runs before read-only operations such
+	// as get and list --remote, which must leave no trace on a store that was
+	// never written. ensureWritableStorage performs that check for local.
+	if c.cfg.EffectiveBackend() == BackendS3 {
+		if err := backend.checkReady(ctx); err != nil {
+			return err
+		}
 	}
-	c.st = storage
+	c.st = &storage{store: backend}
 	return nil
 }
 
-// StorageReady validates and initializes the selected S3 storage. Long-lived
+// StorageReady validates and initializes the selected storage. Long-lived
 // servers call it before listening; ordinary clients initialize lazily at the
 // start of the first storage-dependent operation.
+//
+// For the local backend it also creates the storage directory and confirms it
+// is writable, as every upload does before it renders or stores its input,
+// so a server fails before listening rather than at its first upload.
 func (c *Client) StorageReady(ctx context.Context) error {
 	if err := c.validate(ctx); err != nil {
 		return err
 	}
 	if c.remote != nil {
-		return errors.New("airplan: storage readiness requires an s3 backend")
+		return errors.New("airplan: storage readiness requires an s3 or local backend")
 	}
-	return c.ensureStorage(ctx)
+	return c.ensureWritableStorage(ctx)
+}
+
+// ensureWritableStorage is ensureStorage for an operation that stores its
+// input. For the local backend it also creates the storage directory and
+// confirms it is writable, every time, so a storage_dir that cannot be
+// written fails before the operation renders or stores anything (SPEC.md §7). S3
+// readiness is already checked once by ensureStorage.
+func (c *Client) ensureWritableStorage(ctx context.Context) error {
+	if err := c.ensureStorage(ctx); err != nil {
+		return err
+	}
+	if c.cfg.EffectiveBackend() == BackendLocal {
+		return c.st.store.checkReady(ctx)
+	}
+	return nil
 }
 
 // titleMetadata builds the x-amz-meta-title metadata map (SPEC.md §5),

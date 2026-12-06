@@ -391,6 +391,80 @@ api_url = "https://airplan.example.com"
 api_token = "..."
 ```
 
+A `local` profile stores uploads in a directory on your own machine instead
+of a bucket, with no credentials to configure. It takes every command an `s3`
+profile takes. `storage_dir` is created by the first upload or other write,
+and an upload checks that it is writable before it renders or uploads any
+input; reads never create it. A relative path is relative to the working directory.
+`public_base_url` is required, because Airplan has nothing else to build a
+link from:
+
+```toml
+backend = "local"
+storage_dir = "~/airplan-plans"
+public_base_url = "https://plans.example.com"
+```
+
+Run `airplan serve` with a `local` profile to make those links work: the
+same server that hosts the API also serves the stored files at their URLs,
+without a token. Point the reverse proxy for your `public_base_url` at it.
+
+The official image (`ghcr.io/jimeh/airplan`) runs the same server. For the
+`local` backend, set `AIRPLAN_STORAGE_DIR`. The recommended location is
+`/var/lib/airplan/storage`, inside the image's state volume; any other path,
+such as a bind-mounted host directory, must be writable by the image's user
+(UID 65532). Serve the site through a reverse proxy that terminates TLS. The smallest
+useful Caddyfile forwards everything to the server, which routes API paths
+and object paths itself:
+
+```caddyfile
+plans.example.com {
+    reverse_proxy 127.0.0.1:8080
+}
+```
+
+The server serves each file at exactly the path its printed URL names. If
+`public_base_url` has a path, such as `https://example.com/plans`, the proxy
+must forward the full request path unchanged. Caddy's `reverse_proxy` does;
+`handle_path` strips the prefix and breaks every link. Every file URL path
+starts with the served prefix: the `public_base_url` path followed by
+`key_prefix`. A `local` profile rejects a served prefix whose first segment is
+one of the server's own routes (`api`, `healthz`, `mcp`, `openapi.yaml`),
+because the server could not serve files there. Only that first segment
+counts: `key_prefix = "api"` is rejected with a bare `public_base_url` but is
+valid beneath `https://example.com/plans`.
+
+With this setup, uploaded pages share an origin with the API and MCP. That is
+safe because both authenticate only with the bearer token, which a browser
+never sends on its own, and hosted MCP refuses any request whose `Origin`
+header is not on the `--allowed-origin` list. Never add your
+`public_base_url` origin to that list. To keep the API on a separate origin
+anyway, give it a second hostname on the same server and set `api_url` to it:
+
+```caddyfile
+# Public pages: everything except the API, MCP, and schema routes.
+plans.example.com {
+    @api path /api /api/* /mcp /mcp/* /openapi.yaml
+    handle @api {
+        respond 404
+    }
+    handle {
+        reverse_proxy 127.0.0.1:8080
+    }
+}
+
+# API clients: only the API, MCP, schema, and health routes.
+api.example.com {
+    @api path /api /api/* /mcp /mcp/* /openapi.yaml /healthz
+    handle @api {
+        reverse_proxy 127.0.0.1:8080
+    }
+    handle {
+        respond 404
+    }
+}
+```
+
 Select a profile with `--profile NAME`, `-p NAME`, or `AIRPLAN_PROFILE`.
 `airplan config profiles` lists configured profiles, `airplan config show`
 explains the resolved values, and `airplan config schema` prints the complete

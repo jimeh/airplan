@@ -131,16 +131,26 @@ func appendManifestRecord(
 }
 
 func withManifestLock(ctx context.Context, path string, fn func() error) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("create manifest directory: %w", err)
+	return withFileLock(ctx, path+".lock", "manifest", fn)
+}
+
+// withFileLock runs fn while holding an exclusive advisory lock (gofrs/flock)
+// on lockPath, which works on Linux, macOS, and Windows. The lock is advisory
+// and per lock file, so every writer of the shared state must take the same
+// lock file for the mutual exclusion to hold. Waiting stops with ctx.
+func withFileLock(
+	ctx context.Context, lockPath, subject string, fn func() error,
+) error {
+	if err := os.MkdirAll(filepath.Dir(lockPath), 0o700); err != nil {
+		return fmt.Errorf("create %s directory: %w", subject, err)
 	}
-	lock := flock.New(path+".lock", flock.SetPermissions(0o600))
+	lock := flock.New(lockPath, flock.SetPermissions(0o600))
 	locked, err := lock.TryLockContext(ctx, 10*time.Millisecond)
 	if err != nil {
-		return fmt.Errorf("lock manifest: %w", err)
+		return fmt.Errorf("lock %s: %w", subject, err)
 	}
 	if !locked {
-		return fmt.Errorf("lock manifest: %w", ctx.Err())
+		return fmt.Errorf("lock %s: %w", subject, ctx.Err())
 	}
 	defer func() { _ = lock.Unlock() }()
 	return fn()

@@ -119,16 +119,34 @@ func TestIntegrationRoundTrip(t *testing.T) {
 		Repository:      "https://github.com/jimeh/airplan",
 	}
 
-	st, err := newStorage(ctx, cfg)
+	backend, err := newS3Storage(ctx, cfg)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = st.client.CreateBucket(ctx, &s3.CreateBucketInput{
+	_, err = backend.client.CreateBucket(ctx, &s3.CreateBucketInput{
 		Bucket: aws.String(cfg.Bucket),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
+	st := &storage{store: backend}
+
+	// The same storage contract the filesystem store passes in unit tests,
+	// against a real S3-compatible server.
+	runStorageContract(t, ctx, st, storageContractBackend{
+		name: "minio",
+		metadata: func(t *testing.T, key string) (string, map[string]string) {
+			t.Helper()
+
+			out, err := backend.client.HeadObject(ctx, &s3.HeadObjectInput{
+				Bucket: aws.String(cfg.Bucket), Key: aws.String(key),
+			})
+			if err != nil {
+				t.Fatalf("head %s: %v", key, err)
+			}
+			return aws.ToString(out.ContentType), out.Metadata
+		},
+	})
 
 	client, err := New(ctx, cfg)
 	if err != nil {
@@ -976,8 +994,10 @@ func getObject(
 ) fetchedObject {
 	t.Helper()
 
-	out, err := st.client.GetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(st.bucket),
+	// Cache-Control and user metadata exist only on the raw S3 response.
+	raw := st.store.(*s3Storage)
+	out, err := raw.client.GetObject(ctx, &s3.GetObjectInput{
+		Bucket: aws.String(raw.bucket),
 		Key:    aws.String(key),
 	})
 	if err != nil {

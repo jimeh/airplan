@@ -759,6 +759,8 @@ func isolateEnv(t *testing.T) {
 	t.Setenv("AIRPLAN_CONFIG", "")
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("AIRPLAN_PROFILE", "")
+	t.Setenv("AIRPLAN_BACKEND", "")
+	t.Setenv("AIRPLAN_STORAGE_DIR", "")
 	t.Setenv("AIRPLAN_TIMEOUT", "")
 	t.Setenv("AIRPLAN_ENDPOINT", "")
 	t.Setenv("AIRPLAN_BUCKET", "")

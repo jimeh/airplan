@@ -26,7 +26,7 @@ func (o *HTTPOperations) client() (*Client, error) {
 		return nil, errors.New("airplan: HTTP operation client is nil")
 	}
 	if o.Client.remote != nil {
-		return nil, errors.New("airplan: HTTP server requires an s3 backend")
+		return nil, errors.New("airplan: HTTP server requires an s3 or local backend")
 	}
 	return o.Client, nil
 }
@@ -125,6 +125,7 @@ func (o *HTTPOperations) CreateDocumentRevision(
 	if err != nil {
 		return httpapi.DocumentRevisionResult{}, apiOperationError(err)
 	}
+	result.Bucket = serverSafeBucket(client.cfg, result.Bucket)
 	return wireDocumentRevisionResult(result), nil
 }
 
@@ -156,6 +157,7 @@ func (o *HTTPOperations) UploadDocument(
 	if err != nil {
 		return httpapi.UploadResult{}, apiOperationError(err)
 	}
+	result.Bucket = serverSafeBucket(client.cfg, result.Bucket)
 	return wireDocumentResult(result), nil
 }
 
@@ -218,6 +220,7 @@ func (o *HTTPOperations) UploadCollection(
 	if err != nil {
 		return httpapi.UploadResult{}, apiOperationError(err)
 	}
+	result.Bucket = serverSafeBucket(client.cfg, result.Bucket)
 	return wireUploadResult(&result.Result, result.Files), nil
 }
 
@@ -233,6 +236,7 @@ func (o *HTTPOperations) PlanDocumentUpgrade(
 	if err != nil {
 		return httpapi.UpgradeDocumentPlan{}, apiOperationError(err)
 	}
+	serverSafeUpgradePlan(client.cfg, plan)
 	return wireUpgradePlan(*plan), nil
 }
 
@@ -247,6 +251,7 @@ func (o *HTTPOperations) ExecuteDocumentUpgrade(
 	if err != nil {
 		return httpapi.UpgradeDocumentResult{}, apiOperationError(err)
 	}
+	result.Result.Bucket = serverSafeBucket(client.cfg, result.Result.Bucket)
 	return wireUpgradeResult(*result), nil
 }
 
@@ -263,6 +268,7 @@ func (o *HTTPOperations) PlanBulkUpgrade(
 	}
 	items := make([]httpapi.UpgradeDocumentPlan, len(plan.Items))
 	for index, item := range plan.Items {
+		serverSafeUpgradePlan(client.cfg, &item)
 		items[index] = wireUpgradePlan(item)
 	}
 	counts := make(map[string]int, len(plan.Counts))
@@ -292,9 +298,12 @@ func (o *HTTPOperations) ExecuteBulkUpgrade(
 	}
 	wireItems := make([]httpapi.BulkUpgradeItemResult, len(result.Items))
 	for index, item := range result.Items {
+		serverSafeUpgradePlan(client.cfg, &item.Plan)
 		wireItems[index] = httpapi.BulkUpgradeItemResult{Plan: wireUpgradePlan(item.Plan), Error: serverSafeItemError(item.Error)}
 		if item.Result != nil {
-			result := wireUpgradeResult(*item.Result)
+			upgraded := *item.Result
+			upgraded.Result.Bucket = serverSafeBucket(client.cfg, upgraded.Result.Bucket)
+			result := wireUpgradeResult(upgraded)
 			wireItems[index].Result = &result
 		}
 	}
@@ -437,6 +446,29 @@ func hostedRepositoryURL(repositoryURL string) (string, error) {
 		return "", fmt.Errorf("%w: %v", errInvalidHostedRepository, err)
 	}
 	return normalized, nil
+}
+
+// hostedLocalBucket is the bucket every hosted response of a server with a
+// local backend reports (SPEC.md §11).
+const hostedLocalBucket = "local"
+
+// serverSafeBucket returns the bucket a hosted response may carry. A local
+// backend's bucket is its absolute storage directory, a server-local path, so
+// hosted REST and MCP responses report the fixed name "local" instead. An
+// empty bucket stays empty, and any other backend's bucket is unchanged. Local
+// CLI and stdio MCP output keep the absolute path.
+func serverSafeBucket(cfg *Config, bucket string) string {
+	if bucket == "" || cfg.EffectiveBackend() != BackendLocal {
+		return bucket
+	}
+	return hostedLocalBucket
+}
+
+// serverSafeUpgradePlan redacts a hosted upgrade plan in place: the server's
+// profile name and its storage location.
+func serverSafeUpgradePlan(cfg *Config, plan *UpgradeDocumentPlan) {
+	plan.Profile = ""
+	plan.Bucket = serverSafeBucket(cfg, plan.Bucket)
 }
 
 func serverSafeWarnings(warnings []string) []string {
@@ -704,7 +736,7 @@ func (o *HTTPOperations) ListManifestUploads(
 		return httpapi.ManifestList{}, apiOperationError(err)
 	}
 	records := make([]httpapi.ManifestRecord, 0, len(result.Records))
-	for _, record := range result.Records {
+	for _, record := range serverSafeManifestRecords(client.cfg, result.Records) {
 		records = append(records, wireManifestRecord(record))
 	}
 	return httpapi.ManifestList{
@@ -820,22 +852,22 @@ func (o *HTTPOperations) SyncManifest(
 		ProtectionRecords: []httpapi.ManifestRecord{},
 		Failures:          []httpapi.SyncFailure{},
 	}
-	for _, record := range result.Added {
+	for _, record := range serverSafeManifestRecords(client.cfg, result.Added) {
 		wire.AddedRecords = append(
 			wire.AddedRecords, wireManifestRecord(record),
 		)
 	}
-	for _, record := range result.Enriched {
+	for _, record := range serverSafeManifestRecords(client.cfg, result.Enriched) {
 		wire.EnrichedRecords = append(
 			wire.EnrichedRecords, wireManifestRecord(record),
 		)
 	}
-	for _, record := range result.Tombstoned {
+	for _, record := range serverSafeManifestRecords(client.cfg, result.Tombstoned) {
 		wire.TombstoneRecords = append(
 			wire.TombstoneRecords, wireManifestRecord(record),
 		)
 	}
-	for _, record := range result.Protection {
+	for _, record := range serverSafeManifestRecords(client.cfg, result.Protection) {
 		wire.ProtectionRecords = append(
 			wire.ProtectionRecords, wireManifestRecord(record),
 		)
@@ -883,9 +915,11 @@ func (o *HTTPOperations) PreviewPurge(
 		Versioned:  []httpapi.PurgeCandidate{},
 	}
 	wireCandidate := func(candidate PurgeCandidate) httpapi.PurgeCandidate {
+		record := candidate.Record
+		record.Bucket = serverSafeBucket(client.cfg, record.Bucket)
 		item := httpapi.PurgeCandidate{
 			UploadID: candidate.UploadID,
-			Record:   wireManifestRecord(candidate.Record),
+			Record:   wireManifestRecord(record),
 			Warnings: serverSafeWarnings(candidate.Warnings),
 		}
 		if candidate.Inspection != nil {

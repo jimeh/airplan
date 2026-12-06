@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -276,10 +277,114 @@ api_token = "01234567890123456789012345678901"
 	}
 	stdout, _, err := executeCommand(t, "", "", "upgrade", "--all",
 		"--all-profiles", "--dry-run", "--config", path)
-	if err == nil || !strings.Contains(err.Error(), "requires s3 profiles") ||
+	if err == nil || !strings.Contains(err.Error(), "requires s3 or local profiles") ||
 		stdout != "" || fake.putCalls() != 0 || fake.listCalls() != 0 {
 		t.Fatalf("stdout = %q, puts = %d, lists = %d, error = %v",
 			stdout, fake.putCalls(), fake.listCalls(), err)
+	}
+}
+
+// --all-profiles accepts any mix of s3 and local profiles and sends every
+// candidate back to the store it was planned against.
+func TestBulkUpgradeAllProfilesRoutesMixedS3AndLocalProfiles(t *testing.T) {
+	isolateEnv(t)
+	// The S3 profile carries its own credentials, so none may come from the
+	// environment, where the local profile would warn that they are inactive.
+	t.Setenv("AIRPLAN_ACCESS_KEY_ID", "")
+	t.Setenv("AIRPLAN_SECRET_ACCESS_KEY", "")
+	t.Setenv("AIRPLAN_MANIFEST", "")
+	// The local upload is upgradeable because it was produced by an older
+	// release than the one running the upgrade.
+	previousVersion := version
+	version = "9.9.9"
+	t.Cleanup(func() { version = previousVersion })
+
+	work := newFakeRemoteS3(t, nil, nil, nil)
+	workRecord := seedCLIUpgradeDocument(t, work, "work", strings.Repeat("w", 26))
+
+	ctx := context.Background()
+	storage := filepath.Join(t.TempDir(), "storage")
+	seed, err := airplan.New(ctx, &airplan.Config{
+		Backend: airplan.BackendLocal, StorageDir: storage,
+		PublicBaseURL: "https://local.example.com", Repository: "none",
+		ManifestPath:    filepath.Join(t.TempDir(), "seed.jsonl"),
+		ProducerVersion: "0.0.1",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, err := seed.Upload(ctx, airplan.Input{
+		Reader: strings.NewReader("# Local Plan\n"), Name: "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now().UTC()
+	writeDefaultManifest(t, []airplan.ManifestRecord{workRecord, {
+		Type: "upload", Time: now, CreatedAt: now,
+		Key: local.Key, SourceKey: local.SourceKey, MarkerKey: local.MarkerKey,
+		URL: local.URL, Bucket: local.Bucket, Profile: "local", Format: "md",
+		Kind: string(airplan.UploadKindDocument), Slug: local.Slug,
+		Bytes: local.Bytes, MarkerVersion: local.MarkerVersion,
+	}})
+
+	config := filepath.Join(t.TempDir(), "config.toml")
+	if err := os.WriteFile(config, []byte(fmt.Sprintf(`
+timeout = "0"
+repo = "none"
+
+[profiles.work]
+endpoint = %q
+bucket = "plans"
+key_prefix = "work"
+access_key_id = "test"
+secret_access_key = "test"
+public_base_url = "https://plans.example.com"
+
+[profiles.local]
+backend = "local"
+storage_dir = %q
+public_base_url = "https://local.example.com"
+`, work.server.URL, storage)), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	stdout, stderr, err := executeCommand(t, "", "", "upgrade", "--all",
+		"--all-profiles", "--yes", "--json", "--config", config)
+	if err != nil || stderr != "" {
+		t.Fatalf("stdout = %q, stderr = %q, error = %v", stdout, stderr, err)
+	}
+	var result airplan.BulkUpgradeResult
+	if err := json.Unmarshal([]byte(stdout), &result); err != nil {
+		t.Fatalf("stdout = %q: %v", stdout, err)
+	}
+	if result.Upgraded != 2 || result.Failed != 0 || len(result.Items) != 2 {
+		t.Fatalf("result = %+v, want both profiles upgraded", result)
+	}
+	// Each result comes from its own store: the S3 bucket and URL for the
+	// work profile, the storage directory and local URL for the local one.
+	routed := map[string]airplan.Result{}
+	for _, item := range result.Items {
+		if item.Result == nil {
+			t.Fatalf("item %+v has no result", item)
+		}
+		routed[item.Plan.Profile] = item.Result.Result
+	}
+	if got := routed["work"]; got.Bucket != "plans" ||
+		!strings.HasPrefix(got.URL, "https://plans.example.com/work/") {
+		t.Errorf("work result = %+v", got)
+	}
+	if got := routed["local"]; got.Bucket != storage || got.URL != local.URL {
+		t.Errorf("local result = %+v, want bucket %q and URL %q", got, storage, local.URL)
+	}
+	if work.putCalls() == 0 {
+		t.Error("the S3 candidate was not written to its store")
+	}
+	inspection, err := seed.InspectUpload(ctx, local.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if inspection.ProducerVersion != "9.9.9" {
+		t.Errorf("local upload producer = %q, want the upgrading release", inspection.ProducerVersion)
 	}
 }
 

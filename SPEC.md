@@ -1,6 +1,6 @@
 # airplan — Tool Specification
 
-**Spec version: 0.64.0**
+**Spec version: 0.65.0**
 
 Semantic versioning, applied to the spec itself: while below 1.0,
 **minor** covers observable behavior changes — including breaking
@@ -12,9 +12,10 @@ and **patch** covers clarifications and compatible corrections. The
 first implementation release does not by itself force spec 1.0.
 
 `airplan` uploads AI/LLM agent documents and file collections to
-S3-compatible object storage under randomized, unguessable URL paths and
+S3-compatible object storage, or to a local storage directory that
+`airplan serve` publishes, under randomized, unguessable URL paths and
 prints the resulting public URLs. It can access storage directly or use a
-single-user self-hosted Airplan HTTP server that owns the S3 credentials.
+single-user self-hosted Airplan HTTP server that owns the storage.
 An agent can publish one readable page, a document bundle containing managed
 pages and supporting assets, or a peer-file collection with a generated
 overview, then link the result from chat, an issue, or a pull request.
@@ -42,6 +43,8 @@ The selected backend changes how the same Airplan operation is invoked:
 ```
 CLI or MCP request
   → backend=s3: invoke the operation service in this process
+  → backend=local: invoke the same service in this process against a
+    local storage directory
   → backend=airplan: invoke the same service through REST
   → select document or collection mode
   → preflight the complete document or collection
@@ -1144,7 +1147,7 @@ local inference rules in §2.
 | `--json`                  | off            | JSON object on stdout                  |
 | `--profile P`             | config default | named profile from config file         |
 | `--config PATH`           | XDG default    | alternate config file                  |
-| `--manifest PATH`         | state default  | local S3 operation manifest            |
+| `--manifest PATH`         | state default  | direct-storage operation manifest      |
 | `--open`                  | off            | open the entry or collection overview  |
 | `--version`               |                |                                        |
 
@@ -1319,14 +1322,15 @@ plans shown by that preview, with bounded `--concurrency` (default 4, range
 1-32) and stable result ordering. Apply prompts on an interactive terminal;
 non-interactive apply requires `--yes`. Independent failures do not cancel
 later items, but any required upgrade failure makes the command non-zero.
-Local S3 mode additionally accepts `--all-profiles`, which loads each named
-profile from current configuration without requiring an active or default
-profile and without letting `AIRPLAN_PROFILE` narrow that inventory. Every
-participating profile must use the S3 backend; a mixed-backend inventory is
-rejected before storage mutation. `--all-profiles` cannot be combined with an
-explicit `--profile`. Records fail closed when profile
-configuration is missing or has drifted. Hosted mode remains scoped to the
-server's one configured S3 profile. With `--json`, bulk dry-run emits a
+Direct storage mode additionally accepts `--all-profiles`, which loads each
+named profile from current configuration without requiring an active or
+default profile and without letting `AIRPLAN_PROFILE` narrow that inventory.
+Every participating profile must use the `s3` or `local` backend, in any mix;
+each upgradeable item is applied through the profile it was planned against.
+An inventory containing an `airplan` profile is rejected before storage
+mutation. `--all-profiles` cannot be combined with an explicit `--profile`.
+Records fail closed when profile configuration is missing or has drifted.
+Hosted mode remains scoped to the server's one configured storage profile. With `--json`, bulk dry-run emits a
 `BulkUpgradePlan`; apply always emits one `BulkUpgradeResult`, including when
 the plan is empty or contains only current documents. Failed apply items retain
 that parseable result on stdout and make the command non-zero.
@@ -1789,7 +1793,8 @@ silently falling back to an empty configuration.
 The global manifest path resolves as `--manifest PATH` then
 `AIRPLAN_MANIFEST` then the platform `DefaultManifestPath()`. Relative paths
 are relative to the invocation working directory. The result applies to every
-local `s3` operation, `serve`, and stdio `mcp` when it selects `s3`. An
+local `s3` or `local` operation, `serve`, and stdio `mcp` when it selects
+`s3` or `local`. An
 explicit `--manifest` is rejected for the HTTP `airplan` backend because a
 client cannot choose a server filesystem path; `AIRPLAN_MANIFEST` is ignored
 for that backend. Local-only commands that do not construct a backend client
@@ -1855,7 +1860,21 @@ api_token = "..."
 ```
 
 `backend` is `s3` when omitted. An `s3` profile uses the existing storage,
-rendering, and manifest settings. An `airplan` profile requires an absolute
+rendering, and manifest settings. A `local` profile requires `storage_dir`
+and runs the same in-process operations as `s3` against a directory on the
+local filesystem. It needs no credentials. The directory is created by a
+readiness check that also confirms it is writable: `serve` performs it at
+startup, and every upload, document revision, and update performs it before
+it renders or stores its input, so an unusable `storage_dir` fails before
+anything is rendered or stored. Classifying named input files may read their
+first bytes earlier, and `serve` receives a request body before the operation
+runs.
+Other writes create the directory when they first write. Read-only
+operations (`get`, `list --remote`, `sync`, and metadata reads) never create
+it: a missing directory is read as an empty listing or a not-found object.
+`storage_dir` follows the path rule of `template`: a leading `~/` names the
+home directory, and any other relative path is relative to the invocation
+working directory, not to the config file. An `airplan` profile requires an absolute
 HTTP(S) `api_url` and `api_token`; HTTPS is required except for loopback hosts.
 It sends operations to that server and never loads ambient AWS credentials or
 writes a second client-side manifest. Rendering uses the server's resolved
@@ -1865,7 +1884,10 @@ Custom definitions are still validated strictly during client config loading;
 valid custom definitions and explicit client theme settings produce
 inactive-field warnings, while built-in defaults do not. S3 settings inherited
 by an `airplan`
-profile, and API settings inherited by an `s3` profile, are inactive. Explicit
+profile, API settings inherited by an `s3` or `local` profile, and S3
+connection settings (`endpoint`, `bucket`, `region`, `access_key_id`,
+`secret_access_key`) inherited by a `local` profile, are inactive.
+`storage_dir` is inactive for `s3` and `airplan`. Explicit
 inactive profile settings may produce a warning; inherited ones do not.
 
 ### Profile resolution
@@ -1879,6 +1901,9 @@ inactive profile settings may produce a warning; inherited ones do not.
    precedence order — form a complete configuration, run on those.
    This keeps one-off `--endpoint`/`--bucket` invocations working
    against a config file that happens to define multiple profiles.
+   Complete means `endpoint` and `bucket` for `s3`, `storage_dir` and
+   `public_base_url` for `local`, and `api_url` and `api_token` for
+   `airplan`.
 5. Else, error — listing the available profile names.
 
 In every case the selected profile is merged over the root-level
@@ -1922,6 +1947,7 @@ AIRPLAN_API_URL
 AIRPLAN_API_TOKEN
 AIRPLAN_ENDPOINT
 AIRPLAN_BUCKET
+AIRPLAN_STORAGE_DIR
 AIRPLAN_REGION
 AIRPLAN_ACCESS_KEY_ID
 AIRPLAN_SECRET_ACCESS_KEY
@@ -1955,6 +1981,23 @@ out-of-the-box in environments already configured for S3. If exactly
 one of `access_key_id` and `secret_access_key` is set after merging,
 configuration fails instead of silently ignoring the partial pair and
 falling back to ambient AWS credentials.
+
+For `local`, `public_base_url` is required: an `s3` profile without it can
+assemble a URL from its endpoint and bucket, but a storage directory gives
+nothing to build one from, so a link could not be printed.
+
+A `local` profile's objects are served by `airplan serve` at exactly the path
+their printed URLs name (§11), so `local` adds two rules about that path. The
+decoded `public_base_url` path, with trailing slashes removed, must not contain
+an empty, `.`, or `..` segment. The served prefix is that path followed by
+`key_prefix`; its first segment must not be a reserved route segment (`api`,
+`healthz`, `mcp`, or `openapi.yaml`). An empty served prefix cannot collide,
+because every uploaded key begins with its 26-character random upload
+directory. So `key_prefix = "api"` is rejected with no base path and accepted
+beneath a base path such as `/plans`, and a base path of `/api` is rejected
+whatever the `key_prefix`. Both rules are checked by every operation that
+uses `local` storage, including `serve` before it listens; plain history
+`list` and `config show` read no storage and do not check them.
 
 `endpoint` and `public_base_url` must be absolute HTTP(S) URLs with a
 host and without user information, query, or fragment components.
@@ -2101,10 +2144,11 @@ a warning is printed to stderr noting it may not be publicly
 reachable.
 
 Validation before an operation reports missing fields for the selected backend
-and resolved profile. Local S3 services initialize storage lazily, so
-manifest-only listing and purge preview can work without storage credentials;
-every storage-dependent operation validates readiness before reading input or
-mutating state. `serve` validates storage before it starts listening.
+and resolved profile. Direct-storage (`s3` and `local`) services initialize
+storage lazily, so manifest-only listing and purge preview can work without
+storage credentials;
+every storage-dependent operation validates readiness before rendering or
+uploading input or mutating state. `serve` validates storage before it starts listening.
 
 ### Resolved config inspection
 
@@ -2513,9 +2557,9 @@ machine) and must be safe:
   same parser selects purge deletions, ambiguous input is refused rather than
   guessed: a slash date that does not lead with a four-digit year, such as
   `03/04/2026`, is an error naming the year-first form.
-- Local S3 `list` defaults to the resolved active profile: an explicit
-  `--profile` or `AIRPLAN_PROFILE`, `default_profile`, single-profile
-  inference, or root-level configuration. It filters local history by that
+- Direct-storage (`s3` or `local`) `list` defaults to the resolved active
+  profile: an explicit `--profile` or `AIRPLAN_PROFILE`, `default_profile`,
+  single-profile inference, or root-level configuration. It filters local history by that
   recorded profile without requiring storage credentials. `--profile NAME`
   selects that exact profile, while `--profile=` selects root-level history.
   `-A`/`--all-profiles` instead lists every recorded profile and can read local
@@ -2524,8 +2568,8 @@ machine) and must be safe:
   selected profile's `key_prefix`. If configuration selects an `airplan`
   profile, `list` calls the server's manifest endpoint, which scopes records to
   the server's own identity; `--all-profiles` is rejected before client
-  construction because cross-profile scope exists only for local S3 manifest
-  history.
+  construction because cross-profile scope exists only for direct-storage
+  manifest history.
   `--config` is therefore valid
   for non-remote list because it can select the HTTP backend.
 - `airplan list --remote`: cheaply discovers marker directories made from any
@@ -2925,7 +2969,20 @@ machine) and must be safe:
 - Temporary source, generated-page, and multipart files use mode 0600 where the
   platform exposes POSIX permission bits. Airplan closes and removes them after
   success, cancellation, parsing failure, limit failure, or operation failure.
-  REST and hosted MCP responses never expose server-local paths.
+  REST and hosted MCP responses never expose server-local paths. A `local`
+  server's storage directory is reported as the bucket `local` (§11), and
+  storage failures, including a corrupt object file, surface as generic
+  errors.
+- With the `local` backend, `airplan serve` serves uploaded objects on the
+  same origin as `/api` and `/mcp`. Uploaded pages may run authored scripts,
+  and those scripts run with that origin. This is acceptable because the REST
+  API and hosted MCP authenticate only with a bearer token that the browser
+  never attaches on its own: no cookie or other ambient credential exists for
+  a page to borrow. Hosted MCP also rejects any request whose `Origin` header
+  is present and not on the `--allowed-origin` allowlist. Operators must
+  therefore never add the `public_base_url` origin to `--allowed-origin`.
+  Deployments that want the API on a separate origin can route it through a
+  second hostname at the reverse proxy; the process is the same.
 - Screenshots and recordings may reveal tokens, usernames, private messages,
   browser chrome, or unrelated desktop content. Review captures before upload.
   Filenames are also exposed in direct public URLs and the overview page.
@@ -2939,12 +2996,44 @@ machine) and must be safe:
 
 ### Backends and operation ownership
 
-Airplan has two product backends:
+Airplan has three product backends:
 
 - `s3` invokes the S3-backed operation service in-process. That process owns
   rendering, storage access, and the selected local manifest.
+- `local` is an in-process backend like `s3` and runs every operation the
+  same way, against a storage directory on the local filesystem instead of
+  an S3 bucket. It uses the selected local manifest and needs no credentials.
+  With `local`, `airplan serve` also serves the stored objects from that
+  directory; see Server process.
 - `airplan` transports the same operation API over HTTP to `airplan serve`.
-  The server owns rendering, S3 credentials, and its selected manifest.
+  The server owns rendering, its storage (an S3 bucket and its credentials,
+  or a storage directory), and its selected manifest.
+
+Manifest scoping uses the same fields for both in-process backends: profile,
+storage location, and key prefix. For `s3` the storage location is the
+bucket; for `local` it is the absolute `storage_dir`. Records from a storage
+directory and records from an S3 bucket therefore never fall into each other's
+scope when they share one manifest file. CLI output and local stdio MCP
+results report the storage location as `bucket` in upload results, upgrade
+plans, and manifest records. Hosted responses never carry a server-local
+path, so a `local` server's REST and hosted MCP results report every such
+`bucket` as the fixed string `local` instead: upload, document revision, and
+collection results; single and bulk upgrade plans and results; manifest
+listings; every sync record array; and purge-preview records, including
+partial results. An `s3` server reports its bucket name unchanged. A bulk
+upgrade execution that sends back a previewed `bucket` of `local` is
+accepted, because execution replans each item from its target and object
+identities.
+
+Two listings read that file under different rules. The server's listing is
+scoped by all three fields, so a server shows only the uploads stored where
+it stores and under its prefix. The CLI's plain `list` is scoped by profile
+alone and shows every active record of the selected profile whatever storage
+location it names; storage-scoped operations such as `sync`, `purge
+--remote`, delete, and bulk upgrade still apply all three fields to the same
+records. Two root-level configurations that differ only in storage location
+therefore share one CLI listing, while neither's records are ever acted on by
+the other.
 
 Backend-sensitive CLI operations have identical intent under either backend:
 upload, `list`, `list --remote`, `show`, `get`, `delete`, purge preview and
@@ -2975,11 +3064,13 @@ inspecting its own working directory or caller-named filesystem paths.
 Document names are optional for stdin-style REST clients and contain at most
 255 Unicode characters when present.
 
-The server's manifest listing is scoped to its resolved S3 profile, bucket,
-and key prefix even when its file also contains records for other local
-profiles. Direct local S3 `list` uses its resolved profile by default and
-requires `--all-profiles` for an all-history view. `serve` requires an `s3`
-profile and rejects an `airplan` profile, preventing proxy chains and loops.
+The server's manifest listing is scoped to its resolved profile, storage
+location, and key prefix even when its file also contains records for other
+local profiles or other storage locations. Direct local `list` uses its
+resolved profile by default and requires `--all-profiles` for an all-history
+view. `serve` accepts `s3` and
+`local` profiles and rejects an `airplan` profile, preventing proxy chains
+and loops.
 
 ### Public Go document API
 
@@ -3171,7 +3262,42 @@ HTTP or MCP bodies, Authorization values, tool arguments or results, upload
 content, capability URLs or keys, S3 response bodies, endpoints, buckets,
 credentials, token metadata, or filesystem paths.
 
-`serve` validates its S3 readiness before listening, uses bounded HTTP header
+For a `local` profile, the same listener also serves the stored objects
+anonymously, so that a reverse proxy can forward public links to it. A `GET`
+or `HEAD` for an object's path (`/<key>` beneath the `public_base_url` path,
+described below) returns the stored object with its stored
+`Content-Type` (or `binary/octet-stream` when none was stored),
+`Cache-Control: no-store`, and `Content-Length`; a `HEAD` carries no body.
+Ownership markers are served like any other object, as they are in a public
+bucket. Object requests need no bearer token and are not subject to the MCP
+Origin allowlist. The path is judged before the method: a path that cannot
+name an object (the root path, a path outside the base path, a path with an
+empty, `.`, or `..` segment, or a key the storage cannot hold) is a `404` for
+every method. Every other method on an object path is a `405` with
+`Allow: GET, HEAD`, whether or not an object is stored there. A `GET` or
+`HEAD` also gets a `404` for a missing key and for any path that names a
+directory, without distinguishing between these cases; there are no directory
+listings, no redirects to an index document, no range or conditional
+requests, and no `ETag` or `Last-Modified` headers. Paths beginning with a reserved first
+segment (`api`, `healthz`, `openapi.yaml`, `mcp`) always go to the fixed
+routes with their existing authentication, which is why §7 rejects a `local`
+served prefix whose first segment is one of them.
+
+Each object is served at exactly the path its printed URL names: the decoded
+`public_base_url` path, without trailing slashes, followed by `/<key>`. With
+`public_base_url = "https://plans.example.com/plans"`, the object `<key>` is
+served at `/plans/<key>`, and `/<key>` without the base path is a `404`. A
+reverse proxy must therefore forward the full request path unchanged rather
+than strip the base path. The request path is first checked whole, decoded:
+an empty, `.`, or `..` segment anywhere is a `404`. The base path is then
+removed only at a segment boundary, so with base `/plans` the path
+`/plansx/<key>` is a `404`; a path outside the base path is a `404`, never a
+redirect. A stored object file that is present but corrupt, or that holds a
+different key than the one its path names, is a `500` rather than a `404`.
+Stored-object requests are logged by route class only (`object`) with method,
+status, and duration.
+
+`serve` validates its storage readiness before listening, uses bounded HTTP header
 and idle timeouts, and shuts down gracefully on SIGINT or SIGTERM. It is a
 single-instance service: only one active server may own a manifest. Local CLI
 processes on the same host may share that file through its existing locked
@@ -3203,6 +3329,18 @@ AIRPLAN_SERVER_HOST=0.0.0.0
 AIRPLAN_SERVER_PORT=8080
 AIRPLAN_SERVER_ALLOW_NON_LOOPBACK=true
 ```
+
+The image sets no storage directory. A `local` deployment selects the backend
+with `AIRPLAN_BACKEND=local` (or `backend` in a config file) and sets
+`AIRPLAN_STORAGE_DIR` itself; `/var/lib/airplan/storage`, inside the state
+volume, is the recommended location, and the runtime user creates it on first
+write. A storage directory bind-mounted from elsewhere must be writable by
+UID/GID `65532:65532`. `AIRPLAN_STORAGE_DIR` is inactive for `s3` and
+`airplan` profiles and is reported like any other explicit inactive setting,
+so a deployment that stops using the `local` backend should unset it. With a
+`local` profile, `serve` serves the stored objects on its listener for
+anonymous `GET` and `HEAD` (see Server process), so a reverse proxy serving
+the `public_base_url` can forward object requests to it.
 
 Consequently, `/etc/airplan/config.toml` is the optional default config file
 inside the image. It is not forced through `AIRPLAN_CONFIG`: an environment-
@@ -3279,8 +3417,9 @@ assemble large assets in memory and do not retry an ambiguous partially sent
 body.
 
 Inspect, get, delete, protect, and unprotect take `url_or_key` in a JSON
-request body. The server resolves it against its complete S3 configuration and
-permits only objects declared by exactly one valid Airplan ownership marker.
+request body. The server resolves it against its complete storage
+configuration, `s3` or `local`, and permits only objects declared by exactly
+one valid Airplan ownership marker.
 Get streams its
 response with the stored object's content type. Get accepts the same optional
 `source`, `diff`, `page`, and `asset` selectors and fail-closed mutual

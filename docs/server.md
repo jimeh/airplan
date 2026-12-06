@@ -2,7 +2,8 @@
 
 The default `s3` backend gives the CLI direct access to S3 credentials and
 storage. The `airplan` backend sends the same operations to `airplan serve`, so
-client machines only need a server URL and bearer token.
+client machines only need a server URL and bearer token. The `local` backend
+stores uploads in a directory on the machine instead of a bucket.
 
 Airplan v1 is a single-user service. It has one static bearer token and no
 accounts, roles, OAuth flow, or token issuance. Run only one server process for
@@ -32,6 +33,29 @@ exposes:
 - authenticated MCP Streamable HTTP at `/mcp`;
 - unauthenticated liveness at `/healthz`; and
 - the authoritative OpenAPI 3.0.3 schema at `/openapi.yaml`.
+
+With a `local` profile, `serve` additionally serves the stored objects for
+anonymous `GET` and `HEAD` requests, with no bearer token. Each object is
+served at exactly the path its printed URL names: `/<key>`, or
+`/plans/<key>` when `public_base_url` is `https://example.com/plans`. In the
+official image, set `AIRPLAN_STORAGE_DIR` to a location inside the state volume
+such as `/var/lib/airplan/storage`. Point the reverse proxy that serves your
+`public_base_url` at the server and forward the full request path unchanged;
+a proxy that strips the base path breaks every link. Paths that start with
+`api`, `healthz`, `mcp`, or `openapi.yaml` stay fixed routes, so every
+operation on a `local` profile rejects a `key_prefix` or `public_base_url`
+path whose first segment is one of them. A `key_prefix` of `api` is fine
+beneath a base path such as `/plans`.
+
+Uploaded pages then share an origin with `/api` and `/mcp`. Both authenticate
+only with the bearer token, which a browser never attaches on its own, and
+hosted MCP rejects a request whose `Origin` header is not allowlisted, so never
+add the `public_base_url` origin to `--allowed-origin`. To serve the API from a
+separate hostname, have the public hostname answer `/api`, `/api/*`, `/mcp`,
+`/mcp/*`, and `/openapi.yaml` with a 404 and forward everything else, and have
+a second hostname forward only those routes plus `/healthz` to the same server.
+Set client `api_url` values to the second hostname. The README has a Caddyfile
+for both layouts.
 
 Terminate TLS at a trusted reverse proxy. HTTPS is required for non-loopback
 client URLs, and a non-loopback listen address requires
@@ -160,6 +184,23 @@ AIRPLAN_SECRET_ACCESS_KEY=...
 AIRPLAN_PUBLIC_BASE_URL=https://plans.example.com
 AIRPLAN_REPO=none
 ```
+
+For the `local` backend, replace the S3 variables with the backend selection
+and a storage directory. The image sets none; `/var/lib/airplan/storage` is
+recommended because it lies inside the volume above, and the same run command
+then works unchanged:
+
+```dotenv
+AIRPLAN_BACKEND=local
+AIRPLAN_STORAGE_DIR=/var/lib/airplan/storage
+AIRPLAN_PUBLIC_BASE_URL=https://plans.example.com
+AIRPLAN_REPO=none
+```
+
+To keep objects on a host path instead, bind-mount it and point
+`AIRPLAN_STORAGE_DIR` at it; the path must be writable by UID/GID
+`65532:65532`. The variable is inactive for the other backends, so unset it
+in a deployment that does not use `local`.
 
 Protect both files from other users. The mode-0600 token file must be owned by
 UID/GID `65532:65532` so the container can read it. Prefer a runtime secret

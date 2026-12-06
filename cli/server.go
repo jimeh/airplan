@@ -51,7 +51,7 @@ func newServeCmdWithOptions(opts *serveOptions) *cobra.Command {
 	flags.StringVar(&opts.config, "config", "",
 		"config file path (default: XDG config dir)")
 	flags.StringVarP(&opts.profile, "profile", "p", "",
-		"S3 config profile used by the server")
+		"s3 or local config profile used by the server")
 	flags.StringVar(&opts.listen, "listen", "127.0.0.1:8080",
 		"HTTP listen address")
 	flags.StringVar(&opts.tokenFile, "token-file", "",
@@ -96,8 +96,9 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 	if err != nil {
 		return err
 	}
-	if cfg.EffectiveBackend() != airplan.BackendS3 {
-		return errors.New("airplan serve requires an s3 backend profile")
+	if cfg.EffectiveBackend() != airplan.BackendS3 &&
+		cfg.EffectiveBackend() != airplan.BackendLocal {
+		return errors.New("airplan serve requires an s3 or local backend profile")
 	}
 	client, err := airplan.New(cmd.Context(), cfg)
 	if err != nil {
@@ -105,6 +106,17 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 	}
 	if err := client.StorageReady(cmd.Context()); err != nil {
 		return err
+	}
+	// A local profile serves its stored objects on the same listener. The S3
+	// backend leaves objects nil: its bucket is served by the storage
+	// provider, not by this server.
+	var objects http.Handler
+	if cfg.EffectiveBackend() == airplan.BackendLocal {
+		handler, err := airplan.NewStoredObjectHandler(client)
+		if err != nil {
+			return err
+		}
+		objects = handler
 	}
 
 	operations := &airplan.HTTPOperations{
@@ -134,7 +146,7 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 	if err != nil {
 		return fmt.Errorf("airplan: construct MCP authentication: %w", err)
 	}
-	handler := newServeHandler(rest, mcpHandler, auth, logger)
+	handler := newServeHandler(rest, mcpHandler, auth, logger, objects)
 
 	listener, err := net.Listen("tcp", opts.listen)
 	if err != nil {
@@ -287,10 +299,14 @@ func serveLogLevel(cmd *cobra.Command, flagValue string) (slog.Level, error) {
 	return serverlog.ParseLevel(value)
 }
 
+// newServeHandler builds the serve handler. objects serves stored objects for
+// a local profile and is nil otherwise, in which case the serve mux answers
+// every path as before.
 func newServeHandler(
 	rest, mcpHandler http.Handler,
 	auth *httpapi.BearerAuth,
 	logger *slog.Logger,
+	objects http.Handler,
 ) http.Handler {
 	mux := http.NewServeMux()
 	mcpRoute := auth.WrapWithLogger(mcpHandler, logger, "mcp")
@@ -303,7 +319,66 @@ func newServeHandler(
 	mux.Handle("/", serverlog.HTTPMiddleware(
 		logger, "rest", safeRESTLogPath, rest,
 	))
-	return mux
+	if objects == nil {
+		return mux
+	}
+	// Object requests carry a key in their path, so the log line names only
+	// the route class. Status and duration still describe each request.
+	objects = serverlog.HTTPMiddleware(
+		logger, "object", func(*http.Request) string { return "object" }, objects,
+	)
+	return &localServeRoot{mux: mux, objects: objects}
+}
+
+// reservedServeRoute reports whether path belongs to a fixed route rather than
+// a stored object. It is decided on the decoded path's first segment alone, so
+// a key that merely extends a reserved name, such as "apix", stays an object.
+// Local config validation refuses a served prefix that starts with a reserved
+// segment, using the same list (SPEC.md §7).
+func reservedServeRoute(path string) bool {
+	segment, _, _ := strings.Cut(strings.TrimPrefix(path, "/"), "/")
+	return airplan.IsReservedServeSegment(segment)
+}
+
+// localServeRoot routes requests for a local profile: fixed routes go to the
+// serve mux and every other path addresses a stored object.
+//
+// The split happens before the serve mux sees a path. The mux cleans paths and
+// answers a non-canonical one, such as "/a/../b", with a redirect, which is
+// right for API routes but would turn an object request into a redirect to a
+// different key. A path with a "." or ".." segment, or with a repeated
+// separator, therefore goes to the object handler whatever its first segment
+// and is answered as the key it spells: a 404, with no redirect. This also
+// covers "/mcp/../<key>", whose first segment alone would otherwise send it
+// to the mux. A single trailing slash is left alone, because the mux
+// registers routes with one, such as "/mcp/".
+type localServeRoot struct {
+	mux     *http.ServeMux
+	objects http.Handler
+}
+
+func (h *localServeRoot) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if !hasDivertedSegments(r.URL.Path) && reservedServeRoute(r.URL.Path) {
+		h.mux.ServeHTTP(w, r)
+		return
+	}
+	h.objects.ServeHTTP(w, r)
+}
+
+// hasDivertedSegments reports whether path contains a "." or ".." segment or
+// two consecutive slashes. A leading or trailing single slash is not one. It is
+// decided on the decoded path, which is the only form the object handler
+// examines too.
+func hasDivertedSegments(path string) bool {
+	if strings.Contains(path, "//") {
+		return true
+	}
+	for _, segment := range strings.Split(path, "/") {
+		if segment == "." || segment == ".." {
+			return true
+		}
+	}
+	return false
 }
 
 func safeRESTLogPath(request *http.Request) string {

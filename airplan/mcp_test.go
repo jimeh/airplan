@@ -1037,20 +1037,23 @@ func TestHostedMCPHidesProtectedPurgeWarnings(t *testing.T) {
 	}
 }
 
-// TestHostedMCPRedactsNestedProgress covers hosted results whose profile names
-// and warnings sit below the top level (SPEC.md §11). Partial results reach
-// the caller through StructuredContent rather than the SDK's typed output, so
-// each tool is exercised on both paths where they differ.
+// TestHostedMCPRedactsNestedProgress covers hosted results whose profile names,
+// storage locations, and warnings sit below the top level (SPEC.md §11).
+// Partial results reach the caller through StructuredContent rather than the
+// SDK's typed output, so each tool is exercised on both paths where they
+// differ. The server uses a local backend, whose bucket is a storage path.
 func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 	const (
 		privateProfile = "private-profile"
 		privatePath    = "/private/airplan/manifest.jsonl"
+		privateStorage = "/private/airplan/storage"
 		markerKey      = "aaaaaaaaaaaaaaaaaaaaaaaaaa/.airplan.json"
 	)
 	privateWarning := "manifest not recorded: open " + privatePath + ": denied"
 	record := func() ManifestRecord {
 		return ManifestRecord{
 			Type: "upload", MarkerKey: markerKey, Profile: privateProfile,
+			Bucket: privateStorage,
 		}
 	}
 	syncResult := func() *SyncManifestResult {
@@ -1062,10 +1065,12 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 	}
 	bulkResult := func() *BulkUpgradeResult {
 		return &BulkUpgradeResult{Upgraded: 1, Items: []BulkUpgradeItemResult{{
+			Plan: UpgradeDocumentPlan{Bucket: privateStorage},
 			Result: &UpgradeDocumentResult{
 				Upgraded: true,
 				Result: Result{
 					MarkerKey: markerKey, Warnings: []string{privateWarning},
+					Bucket: privateStorage,
 				},
 			},
 		}}}
@@ -1093,12 +1098,16 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 		partial   bool
 		// records counts the marker keys every redacted collection must keep.
 		records int
+		// buckets counts the bucket fields the result carries: one per
+		// record, plan, and upload result.
+		buckets int
 	}{
 		{
 			name:      "sync_manifest success",
 			transport: &mcpTestTransport{syncResult: syncResult()},
 			call:      &mcp.CallToolParams{Name: "sync_manifest", Arguments: map[string]any{}},
 			records:   4,
+			buckets:   4,
 		},
 		{
 			name: "sync_manifest partial",
@@ -1108,12 +1117,14 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 			call:    &mcp.CallToolParams{Name: "sync_manifest", Arguments: map[string]any{}},
 			partial: true,
 			records: 4,
+			buckets: 4,
 		},
 		{
 			name:      "upgrade_documents success",
 			transport: &mcpTestTransport{bulkResult: bulkResult()},
 			call:      bulkApply,
 			records:   1,
+			buckets:   2,
 		},
 		{
 			name: "upgrade_documents partial",
@@ -1123,17 +1134,20 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 			call:    bulkApply,
 			partial: true,
 			records: 1,
+			buckets: 2,
 		},
 		{
 			name: "upgrade_document apply",
 			transport: &mcpTestTransport{
 				upgradePlan: &UpgradeDocumentPlan{
 					Target: "aaaaaaaaaaaaaaaaaaaaaaaaaa", State: UpgradeStateUpgradeable,
+					Bucket: privateStorage,
 				},
 				upgradeResult: &UpgradeDocumentResult{
 					Upgraded: true,
 					Result: Result{
 						MarkerKey: markerKey, Warnings: []string{privateWarning},
+						Bucket: privateStorage,
 					},
 				},
 			},
@@ -1141,6 +1155,7 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 				"url_or_key": "aaaaaaaaaaaaaaaaaaaaaaaaaa", "apply": true,
 			}},
 			records: 1,
+			buckets: 1,
 		},
 		{
 			name: "preview_purge",
@@ -1151,10 +1166,13 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 			}},
 			call:    &mcp.CallToolParams{Name: "preview_purge", Arguments: map[string]any{"all": true}},
 			records: 6,
+			buckets: 3,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			client := &Client{cfg: &Config{}, remote: test.transport}
+			client := &Client{
+				cfg: &Config{Backend: BackendLocal}, remote: test.transport,
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 			defer cancel()
 			server := NewMCPServer(client, "test", false)
@@ -1193,8 +1211,14 @@ func TestHostedMCPRedactsNestedProgress(t *testing.T) {
 					got, test.records, structured)
 			}
 			if strings.Contains(visible, privateProfile) ||
-				strings.Contains(visible, privatePath) {
+				strings.Contains(visible, privatePath) ||
+				strings.Contains(visible, privateStorage) {
 				t.Fatalf("server detail leaked: %s", visible)
+			}
+			// An omitted bucket shows up as a count below the expected one.
+			if got := strings.Count(string(structured), `"bucket":"local"`); got != test.buckets {
+				t.Fatalf("structured content reports the local bucket %d times, want %d: %s",
+					got, test.buckets, structured)
 			}
 		})
 	}

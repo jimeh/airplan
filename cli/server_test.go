@@ -400,7 +400,7 @@ func TestServeHandlerAuthenticatesRESTAndHostedMCP(t *testing.T) {
 		t.Fatal(err)
 	}
 	server := httptest.NewServer(newServeHandler(
-		rest, mcpHandler, auth, logger,
+		rest, mcpHandler, auth, logger, nil,
 	))
 	t.Cleanup(server.Close)
 
@@ -500,7 +500,7 @@ func TestServeHostedMCPAuthRejectsBeforeDownstream(t *testing.T) {
 				downstreamCalls++
 			})
 			handler := newServeHandler(
-				http.NotFoundHandler(), mcpHandler, auth, logger,
+				http.NotFoundHandler(), mcpHandler, auth, logger, nil,
 			)
 			body := &serveRecordingBody{
 				Reader: strings.NewReader(bodySentinel),

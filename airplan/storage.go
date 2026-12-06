@@ -18,26 +18,258 @@ import (
 	smithyhttp "github.com/aws/smithy-go/transport/http"
 )
 
-// storage wraps the S3-compatible client used for uploads (SPEC.md §5).
-// It stays unexported: consumers upload through Client.
-type storage struct {
-	bucket string
-	client *s3.Client
-	creds  aws.CredentialsProvider
+// objectStore is the primitives a storage backend supplies. It stays
+// unexported: operations use the storage type below, which derives every
+// other operation from these.
+//
+// Only two outcomes need a backend-neutral form, and an implementation must
+// report them by wrapping the package sentinels: an absent key that is read
+// wraps errObjectNotFound, and a failed write precondition wraps
+// ErrConflict. Callers classify those two with errors.Is and never inspect
+// backend-specific error types. Every other error is an ordinary failure and
+// may carry a backend-specific cause.
+type objectStore interface {
+	// putConditionalHeaders writes obj, with its content type and string
+	// map of metadata, unconditionally when ifMatch is empty and ifNoneMatch
+	// is false. Otherwise it writes only while the current object's ETag
+	// equals ifMatch (if-match-ETag), or only while the key does not exist
+	// (if-absent).
+	putConditionalHeaders(
+		ctx context.Context, obj object, ifMatch string, ifNoneMatch bool,
+	) error
+
+	// putStreamConditionalHeaders shares those preconditions and writes
+	// exactly obj.Size bytes from the reader's current position, so a growing
+	// file cannot append bytes that were not declared during preflight.
+	putStreamConditionalHeaders(
+		ctx context.Context, obj streamObject, ifMatch string, ifNoneMatch bool,
+	) error
+
+	// openWithETag returns the body, its ETag, its content type, and the
+	// size of the body in bytes. All four describe one read of the object, so
+	// a size reported here always belongs to the body returned with it. The
+	// caller must close the body.
+	openWithETag(
+		ctx context.Context, key string,
+	) (io.ReadCloser, string, string, int64, error)
+
+	// objectMetadata reads only the immutable identity and declared size
+	// needed to validate a payload, without transferring its body.
+	objectMetadata(ctx context.Context, key string) (string, int64, error)
+
+	// deleteObject removes one key in a dedicated request and returns the
+	// backend error unwrapped: the storage type adds the operation-specific
+	// wording. Removing an absent key is not an error.
+	deleteObject(ctx context.Context, key string) error
+
+	// listKeys returns every object under prefix.
+	listKeys(ctx context.Context, prefix string) ([]objectInfo, error)
+
+	// deleteKeys removes all keys and reports the first per-object failure,
+	// so a caller can leave the upload un-tombstoned and retry (SPEC.md §9).
+	deleteKeys(ctx context.Context, keys []string) error
+
+	// checkReady confirms the backend is usable before an operation renders
+	// or stores input, so a backend that cannot be used fails as a startup
+	// error.
+	checkReady(ctx context.Context) error
 }
 
+// Every read of an absent key returns an error wrapping errObjectNotFound.
 var errObjectNotFound = errors.New("object not found")
 
 // ErrConflict reports that remote state changed after a mutation plan was
 // created. Callers must plan again rather than overwriting the newer state.
 var ErrConflict = errors.New("airplan: remote object changed; plan again")
 
-// newStorage builds the S3 client from cfg: custom endpoint support,
+// object is a single object to upload.
+type object struct {
+	Key         string
+	Body        []byte
+	ContentType string
+	// Metadata is optional per-object properties that the backend stores
+	// alongside the content type.
+	Metadata map[string]string
+}
+
+// streamObject is a known-length, rewindable object. The reader is consumed
+// from its current position and bounded to Size so a growing file cannot
+// append bytes that were not declared during collection preflight.
+type streamObject struct {
+	Key         string
+	Body        io.ReadSeeker
+	Size        int64
+	ContentType string
+	Metadata    map[string]string
+}
+
+// objectInfo describes one listed object (SPEC.md §9).
+type objectInfo struct {
+	Key          string
+	Size         int64
+	LastModified time.Time
+}
+
+// storage is the object-store behaviour every operation is written against.
+// It holds one objectStore and defines each derived operation once, so a
+// second backend never reimplements the bounded reads or precondition
+// variants. It stays unexported: consumers upload through Client.
+type storage struct {
+	store objectStore
+}
+
+// put uploads one object unconditionally (SPEC.md §5). How the bytes and
+// their metadata reach readers is the backend's concern.
+func (s *storage) put(ctx context.Context, obj object) error {
+	return s.store.putConditionalHeaders(ctx, obj, "", false)
+}
+
+func (s *storage) putConditional(
+	ctx context.Context, obj object, ifMatch string,
+) error {
+	return s.store.putConditionalHeaders(ctx, obj, ifMatch, false)
+}
+
+func (s *storage) putIfAbsent(ctx context.Context, obj object) error {
+	return s.store.putConditionalHeaders(ctx, obj, "", true)
+}
+
+func (s *storage) putStream(ctx context.Context, obj streamObject) error {
+	return s.store.putStreamConditionalHeaders(ctx, obj, "", false)
+}
+
+func (s *storage) putStreamConditional(
+	ctx context.Context, obj streamObject, ifMatch string,
+) error {
+	return s.store.putStreamConditionalHeaders(ctx, obj, ifMatch, false)
+}
+
+func (s *storage) putStreamIfAbsent(
+	ctx context.Context, obj streamObject,
+) error {
+	return s.store.putStreamConditionalHeaders(ctx, obj, "", true)
+}
+
+// getBytes retains at most limit+1 bytes when limit is positive. The extra
+// byte lets strict callers identify oversized bodies.
+func (s *storage) getBytes(
+	ctx context.Context, key string, limit int64,
+) ([]byte, error) {
+	body, _, _, err := s.getBytesWithETag(ctx, key, limit)
+	return body, err
+}
+
+// getBytesWithETag also returns the ETag and content type the body was read
+// with, so a caller can make its next write conditional on what it saw.
+func (s *storage) getBytesWithETag(
+	ctx context.Context, key string, limit int64,
+) ([]byte, string, string, error) {
+	body, etag, contentType, _, err := s.store.openWithETag(ctx, key)
+	if err != nil {
+		return nil, "", "", err
+	}
+	defer func() { _ = body.Close() }()
+
+	var reader io.Reader = body
+	if limit > 0 {
+		reader = io.LimitReader(reader, limit+1)
+	}
+	data, err := io.ReadAll(reader)
+	if err != nil {
+		return nil, "", "", fmt.Errorf("airplan: read object %q: %w", key, err)
+	}
+	return data, etag, contentType, nil
+}
+
+// objectMetadata reads only the immutable identity and declared size needed
+// to validate a payload without transferring its body.
+func (s *storage) objectMetadata(
+	ctx context.Context, key string,
+) (string, int64, error) {
+	return s.store.objectMetadata(ctx, key)
+}
+
+func (s *storage) getTo(ctx context.Context, key string, dst io.Writer) error {
+	body, _, err := s.open(ctx, key)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = body.Close() }()
+	if _, err := io.Copy(dst, body); err != nil {
+		return fmt.Errorf("airplan: read object %q: %w", key, err)
+	}
+	return nil
+}
+
+// open returns the body and its content type. The caller must close the body.
+func (s *storage) open(
+	ctx context.Context, key string,
+) (io.ReadCloser, string, error) {
+	body, _, contentType, _, err := s.store.openWithETag(ctx, key)
+	return body, contentType, err
+}
+
+func (s *storage) openWithETag(
+	ctx context.Context, key string,
+) (io.ReadCloser, string, string, error) {
+	body, etag, contentType, _, err := s.store.openWithETag(ctx, key)
+	return body, etag, contentType, err
+}
+
+// openObject opens an object for serving. It returns everything a response
+// needs from the one read: the body, its content type, its ETag, and its size.
+// A size taken from a separate call could describe an object that a
+// concurrent write has since replaced.
+func (s *storage) openObject(
+	ctx context.Context, key string,
+) (io.ReadCloser, string, string, int64, error) {
+	return s.store.openWithETag(ctx, key)
+}
+
+// deleteMarker removes the ownership marker in a dedicated final request,
+// separately from the payload objects deleted before it.
+func (s *storage) deleteMarker(ctx context.Context, key string) error {
+	if err := s.store.deleteObject(ctx, key); err != nil {
+		return fmt.Errorf("airplan: delete marker %q: %w", key, err)
+	}
+	return nil
+}
+
+func (s *storage) deleteObject(ctx context.Context, key string) error {
+	if err := s.store.deleteObject(ctx, key); err != nil {
+		return fmt.Errorf("airplan: delete object %q: %w", key, err)
+	}
+	return nil
+}
+
+// listKeys returns every object under prefix.
+func (s *storage) listKeys(
+	ctx context.Context, prefix string,
+) ([]objectInfo, error) {
+	return s.store.listKeys(ctx, prefix)
+}
+
+// deleteKeys removes all keys and reports the first per-object failure, so a
+// caller can leave the upload un-tombstoned and retry (SPEC.md §9).
+func (s *storage) deleteKeys(ctx context.Context, keys []string) error {
+	return s.store.deleteKeys(ctx, keys)
+}
+
+// s3Storage is the objectStore implementation for S3-compatible endpoints.
+type s3Storage struct {
+	bucket string
+	client *s3.Client
+	creds  aws.CredentialsProvider
+}
+
+var _ objectStore = (*s3Storage)(nil)
+
+// newS3Storage builds the S3 client from cfg: custom endpoint support,
 // path-style addressing when a custom endpoint is set (R2, MinIO),
 // region defaulting to "auto", and request checksum calculation set to
 // when-required for R2 compatibility. Credentials fall back per
 // SPEC.md §7: explicit config values, else the standard AWS chain.
-func newStorage(ctx context.Context, cfg *Config) (*storage, error) {
+func newS3Storage(ctx context.Context, cfg *Config) (*s3Storage, error) {
 	region := cfg.Region
 	if region == "" {
 		region = "auto"
@@ -73,18 +305,18 @@ func newStorage(ctx context.Context, cfg *Config) (*storage, error) {
 		}
 	})
 
-	return &storage{
+	return &s3Storage{
 		bucket: cfg.Bucket,
 		client: client,
 		creds:  awsCfg.Credentials,
 	}, nil
 }
 
-// checkCredentials resolves the credential chain once, up front, so a
+// checkReady resolves the credential chain once, up front, so a
 // missing-credentials failure is a clear startup error instead of a
 // PutObject failure after input has already been consumed (SPEC.md §7
 // startup validation).
-func (s *storage) checkCredentials(ctx context.Context) error {
+func (s *s3Storage) checkReady(ctx context.Context) error {
 	if s.creds == nil {
 		return errors.New("airplan: no credential provider configured")
 	}
@@ -100,42 +332,7 @@ func (s *storage) checkCredentials(ctx context.Context) error {
 	return nil
 }
 
-// object is a single object to upload.
-type object struct {
-	Key         string
-	Body        []byte
-	ContentType string
-	// Metadata becomes x-amz-meta-* headers.
-	Metadata map[string]string
-}
-
-// streamObject is a known-length, rewindable object. The reader is consumed
-// from its current position and bounded to Size so a growing file cannot
-// append bytes that were not declared during collection preflight.
-type streamObject struct {
-	Key         string
-	Body        io.ReadSeeker
-	Size        int64
-	ContentType string
-	Metadata    map[string]string
-}
-
-// put uploads one object with Cache-Control: no-store (SPEC.md §5).
-func (s *storage) put(ctx context.Context, obj object) error {
-	return s.putConditionalHeaders(ctx, obj, "", false)
-}
-
-func (s *storage) putConditional(
-	ctx context.Context, obj object, ifMatch string,
-) error {
-	return s.putConditionalHeaders(ctx, obj, ifMatch, false)
-}
-
-func (s *storage) putIfAbsent(ctx context.Context, obj object) error {
-	return s.putConditionalHeaders(ctx, obj, "", true)
-}
-
-func (s *storage) putConditionalHeaders(
+func (s *s3Storage) putConditionalHeaders(
 	ctx context.Context, obj object, ifMatch string, ifNoneMatch bool,
 ) error {
 	input := &s3.PutObjectInput{
@@ -165,23 +362,7 @@ func (s *storage) putConditionalHeaders(
 	return nil
 }
 
-func (s *storage) putStream(ctx context.Context, obj streamObject) error {
-	return s.putStreamConditionalHeaders(ctx, obj, "", false)
-}
-
-func (s *storage) putStreamConditional(
-	ctx context.Context, obj streamObject, ifMatch string,
-) error {
-	return s.putStreamConditionalHeaders(ctx, obj, ifMatch, false)
-}
-
-func (s *storage) putStreamIfAbsent(
-	ctx context.Context, obj streamObject,
-) error {
-	return s.putStreamConditionalHeaders(ctx, obj, "", true)
-}
-
-func (s *storage) putStreamConditionalHeaders(
+func (s *s3Storage) putStreamConditionalHeaders(
 	ctx context.Context, obj streamObject, ifMatch string, ifNoneMatch bool,
 ) error {
 	if obj.Body == nil {
@@ -278,64 +459,14 @@ func (r *exactSizeReadSeeker) Seek(offset int64, whence int) (int64, error) {
 	return pos - r.start, nil
 }
 
-// getBytes fetches an object while retaining at most limit+1 bytes when limit
-// is positive. The extra byte lets strict callers identify oversized bodies.
-func (s *storage) getBytes(
-	ctx context.Context, key string, limit int64,
-) ([]byte, error) {
-	stream, _, err := s.open(ctx, key)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = stream.Close() }()
-
-	var reader io.Reader = stream
-	if limit > 0 {
-		reader = io.LimitReader(reader, limit+1)
-	}
-	body, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, fmt.Errorf("airplan: read object %q: %w", key, err)
-	}
-	return body, nil
-}
-
-func (s *storage) getBytesWithETag(
-	ctx context.Context, key string, limit int64,
-) ([]byte, string, string, error) {
-	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{
-		Bucket: aws.String(s.bucket), Key: aws.String(key),
-	})
-	if err != nil {
-		if storageNotFound(err) {
-			return nil, "", "", fmt.Errorf(
-				"airplan: get object %q: %w", key, errObjectNotFound,
-			)
-		}
-		return nil, "", "", fmt.Errorf("airplan: get object %q: %w", key, err)
-	}
-	defer func() { _ = out.Body.Close() }()
-	var reader io.Reader = out.Body
-	if limit > 0 {
-		reader = io.LimitReader(reader, limit+1)
-	}
-	body, err := io.ReadAll(reader)
-	if err != nil {
-		return nil, "", "", fmt.Errorf("airplan: read object %q: %w", key, err)
-	}
-	return body, aws.ToString(out.ETag), aws.ToString(out.ContentType), nil
-}
-
-// objectMetadata reads only the immutable identity and declared size needed
-// to validate a payload without transferring its body.
-func (s *storage) objectMetadata(
+func (s *s3Storage) objectMetadata(
 	ctx context.Context, key string,
 ) (string, int64, error) {
 	out, err := s.client.HeadObject(ctx, &s3.HeadObjectInput{
 		Bucket: aws.String(s.bucket), Key: aws.String(key),
 	})
 	if err != nil {
-		if storageNotFound(err) {
+		if s3NotFound(err) {
 			return "", 0, fmt.Errorf(
 				"airplan: inspect object %q: %w", key, errObjectNotFound,
 			)
@@ -345,43 +476,27 @@ func (s *storage) objectMetadata(
 	return aws.ToString(out.ETag), aws.ToInt64(out.ContentLength), nil
 }
 
-func (s *storage) getTo(ctx context.Context, key string, dst io.Writer) error {
-	body, _, err := s.open(ctx, key)
-	if err != nil {
-		return err
-	}
-	defer func() { _ = body.Close() }()
-	if _, err := io.Copy(dst, body); err != nil {
-		return fmt.Errorf("airplan: read object %q: %w", key, err)
-	}
-	return nil
-}
-
-func (s *storage) open(
+func (s *s3Storage) openWithETag(
 	ctx context.Context, key string,
-) (io.ReadCloser, string, error) {
-	body, _, contentType, err := s.openWithETag(ctx, key)
-	return body, contentType, err
-}
-
-func (s *storage) openWithETag(
-	ctx context.Context, key string,
-) (io.ReadCloser, string, string, error) {
+) (io.ReadCloser, string, string, int64, error) {
 	out, err := s.client.GetObject(ctx, &s3.GetObjectInput{
 		Bucket: aws.String(s.bucket), Key: aws.String(key),
 	})
 	if err != nil {
-		if storageNotFound(err) {
-			return nil, "", "", fmt.Errorf(
+		if s3NotFound(err) {
+			return nil, "", "", 0, fmt.Errorf(
 				"airplan: get object %q: %w", key, errObjectNotFound,
 			)
 		}
-		return nil, "", "", fmt.Errorf("airplan: get object %q: %w", key, err)
+		return nil, "", "", 0, fmt.Errorf(
+			"airplan: get object %q: %w", key, err,
+		)
 	}
-	return out.Body, aws.ToString(out.ETag), aws.ToString(out.ContentType), nil
+	return out.Body, aws.ToString(out.ETag), aws.ToString(out.ContentType),
+		aws.ToInt64(out.ContentLength), nil
 }
 
-func storageNotFound(err error) bool {
+func s3NotFound(err error) bool {
 	var noSuchKey *types.NoSuchKey
 	if errors.As(err, &noSuchKey) {
 		return true
@@ -390,29 +505,13 @@ func storageNotFound(err error) bool {
 	return errors.As(err, &responseErr) && responseErr.HTTPStatusCode() == 404
 }
 
-// deleteMarker removes the ownership marker in a dedicated final request.
-func (s *storage) deleteMarker(ctx context.Context, key string) error {
+// S3 deletion is idempotent, so removing an absent key succeeds.
+func (s *s3Storage) deleteObject(ctx context.Context, key string) error {
 	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
 		Bucket: aws.String(s.bucket),
 		Key:    aws.String(key),
 	})
-	if err != nil {
-		return fmt.Errorf("airplan: delete marker %q: %w", key, err)
-	}
-	return nil
-}
-
-// deleteObject removes one non-marker object in a dedicated request. S3
-// deletion is idempotent: removing an absent key succeeds.
-func (s *storage) deleteObject(ctx context.Context, key string) error {
-	_, err := s.client.DeleteObject(ctx, &s3.DeleteObjectInput{
-		Bucket: aws.String(s.bucket),
-		Key:    aws.String(key),
-	})
-	if err != nil {
-		return fmt.Errorf("airplan: delete object %q: %w", key, err)
-	}
-	return nil
+	return err
 }
 
 // PublicURL assembles the public URL for an object key:
@@ -460,15 +559,7 @@ func escapeObjectKey(key string) string {
 	return strings.Join(segments, "/")
 }
 
-// objectInfo describes one listed object (SPEC.md §9).
-type objectInfo struct {
-	Key          string
-	Size         int64
-	LastModified time.Time
-}
-
-// listKeys returns every object under prefix, paginating as needed.
-func (s *storage) listKeys(
+func (s *s3Storage) listKeys(
 	ctx context.Context, prefix string,
 ) ([]objectInfo, error) {
 	var out []objectInfo
@@ -493,10 +584,8 @@ func (s *storage) listKeys(
 	return out, nil
 }
 
-// deleteKeys removes objects in DeleteObjects batches (1000 max per
-// call). The first per-object failure is returned as an error so
-// callers can leave the upload un-tombstoned and retry (SPEC.md §9).
-func (s *storage) deleteKeys(ctx context.Context, keys []string) error {
+// deleteKeys sends at most 1000 keys per DeleteObjects request.
+func (s *s3Storage) deleteKeys(ctx context.Context, keys []string) error {
 	const batchSize = 1000
 	for start := 0; start < len(keys); start += batchSize {
 		end := min(start+batchSize, len(keys))

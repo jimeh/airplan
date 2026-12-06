@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -394,6 +395,13 @@ func TestHTTPAPIManifestListScopesSharedManifest(t *testing.T) {
 		result.Records[1].Title != "e" {
 		t.Fatalf("records = %+v", result.Records)
 	}
+	// Only a local server's bucket is a server path; an S3 server reports its
+	// bucket name as it is.
+	for _, record := range result.Records {
+		if record.Bucket != "plans" {
+			t.Fatalf("S3 record bucket = %q, want plans", record.Bucket)
+		}
+	}
 }
 
 // TestHTTPAPIManifestListOrdersByRecordTime covers the REST manifest endpoint,
@@ -464,6 +472,54 @@ func TestPlanPurgeScopesPrefixWithoutStorageConfig(t *testing.T) {
 	}
 	if len(plan.Candidates) != 1 || plan.Candidates[0].Record.Title != "a" {
 		t.Fatalf("candidates = %+v", plan.Candidates)
+	}
+}
+
+// public_base_url is a connection setting for local, so a local profile
+// without it still does manifest-only work, as an s3 profile without an
+// endpoint does (SPEC.md §7). Storage-dependent work still requires it.
+func TestPlanPurgeWorksForLocalProfileWithoutPublicBaseURL(t *testing.T) {
+	// A key_prefix that starts with a reserved serve route is valid beneath
+	// a base path, so without public_base_url it cannot be judged yet and
+	// must not block manifest-only work either.
+	for _, prefix := range []string{"", "api"} {
+		t.Run("key_prefix="+prefix, func(t *testing.T) {
+			testPlanPurgeForLocalProfileWithoutPublicBaseURL(t, prefix)
+		})
+	}
+}
+
+func testPlanPurgeForLocalProfileWithoutPublicBaseURL(t *testing.T, prefix string) {
+	ctx := context.Background()
+	manifestPath := filepath.Join(t.TempDir(), "manifest.jsonl")
+	storage := filepath.Join(t.TempDir(), "storage")
+	if err := appendManifestRecord(ctx, manifestPath, manifestUploadRecord(
+		time.Now().UTC().Truncate(time.Second), "work", storage, prefix, "a",
+	)); err != nil {
+		t.Fatal(err)
+	}
+	client, err := New(ctx, &Config{
+		Backend: BackendLocal, StorageDir: storage, Profile: "work",
+		KeyPrefix: prefix, ManifestPath: manifestPath, Repository: "none",
+	})
+	if err != nil {
+		t.Fatalf("New without public_base_url: %v", err)
+	}
+	plan, err := client.PlanPurge(ctx, PurgePlanOptions{
+		Source: UploadSourceManifest, All: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(plan.Candidates) != 1 || plan.Candidates[0].Record.Title != "a" {
+		t.Fatalf("candidates = %+v", plan.Candidates)
+	}
+	if _, err := client.ListRemote(ctx); err == nil ||
+		!strings.Contains(err.Error(), "public_base_url") {
+		t.Fatalf("storage listing without public_base_url = %v, want it required", err)
+	}
+	if _, err := os.Stat(storage); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("manifest-only work touched the storage directory: %v", err)
 	}
 }
 

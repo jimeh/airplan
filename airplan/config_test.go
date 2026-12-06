@@ -1,6 +1,7 @@
 package airplan
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -2033,4 +2034,278 @@ secret_access_key = "secret-sentinel"
 	if strings.Contains(result.Warnings[0], "secret-sentinel") {
 		t.Fatalf("warning leaked credential: %q", result.Warnings[0])
 	}
+}
+
+func TestLocalBackendConfig(t *testing.T) {
+	t.Run("requires storage_dir and public_base_url", func(t *testing.T) {
+		cfg := &Config{Backend: BackendLocal}
+		assertErrorContains(t, cfg.Validate(),
+			"storage_dir", "public_base_url", "AIRPLAN_STORAGE_DIR",
+			"AIRPLAN_PUBLIC_BASE_URL")
+		cfg.StorageDir, cfg.PublicBaseURL = "/plans", "not a url"
+		assertErrorContains(t, cfg.Validate(), "public_base_url")
+		cfg.PublicBaseURL = "https://plans.example.com"
+		if err := cfg.Validate(); err != nil {
+			t.Fatalf("Validate() = %v", err)
+		}
+	})
+
+	t.Run("refuses a served prefix serve cannot answer", func(t *testing.T) {
+		for _, test := range []struct {
+			base, prefix, wantErr string
+		}{
+			{base: "https://plans.example.com", prefix: ""},
+			{base: "https://plans.example.com/", prefix: "team"},
+			{base: "https://plans.example.com", prefix: "/team/plans/"},
+			{base: "https://plans.example.com", prefix: "apix"},
+			// The reserved check applies to the first segment of the whole
+			// served prefix, so a key_prefix beneath a base path is free.
+			{base: "https://plans.example.com/plans", prefix: "api"},
+			{base: "https://plans.example.com/team%20plans/", prefix: "mcp"},
+			{base: "https://plans.example.com/apix", prefix: ""},
+			{
+				base: "https://plans.example.com", prefix: "api/uploads",
+				wantErr: `key_prefix "api/uploads" starts with the reserved route segment "api"`,
+			},
+			{
+				base: "https://plans.example.com/", prefix: "/mcp",
+				wantErr: `reserved route segment "mcp"`,
+			},
+			{
+				base: "https://plans.example.com", prefix: "healthz",
+				wantErr: `reserved route segment "healthz"`,
+			},
+			{
+				base: "https://plans.example.com", prefix: "openapi.yaml",
+				wantErr: `reserved route segment "openapi.yaml"`,
+			},
+			{
+				base: "https://plans.example.com/api", prefix: "",
+				wantErr: `public_base_url "https://plans.example.com/api" path starts with the reserved route segment "api"`,
+			},
+			{
+				base: "https://plans.example.com/mcp/plans/", prefix: "team",
+				wantErr: `reserved route segment "mcp"`,
+			},
+			{
+				base: "https://plans.example.com/a//b", prefix: "",
+				wantErr: "empty, dot, or dot-dot segments",
+			},
+			{
+				base: "https://plans.example.com/a/./b", prefix: "",
+				wantErr: "empty, dot, or dot-dot segments",
+			},
+			{
+				// The path is checked decoded, as serve sees it.
+				base: "https://plans.example.com/a/%2E%2E/b", prefix: "",
+				wantErr: "empty, dot, or dot-dot segments",
+			},
+		} {
+			cfg := &Config{
+				Backend: BackendLocal, StorageDir: "/plans",
+				PublicBaseURL: test.base, KeyPrefix: test.prefix,
+			}
+			err := cfg.Validate()
+			switch {
+			case test.wantErr == "" && err != nil:
+				t.Errorf("base %q prefix %q = %v, want no error",
+					test.base, test.prefix, err)
+			case test.wantErr != "" &&
+				(err == nil || !strings.Contains(err.Error(), test.wantErr)):
+				t.Errorf("base %q prefix %q = %v, want it to contain %q",
+					test.base, test.prefix, err, test.wantErr)
+			}
+		}
+
+		// An S3 profile is served by its storage provider, so neither rule
+		// applies to it.
+		s3 := &Config{
+			Endpoint: "https://s3.example.com", Bucket: "plans",
+			PublicBaseURL: "https://plans.example.com/api//x", KeyPrefix: "api",
+		}
+		if err := s3.Validate(); err != nil {
+			t.Fatalf("S3 Validate() = %v", err)
+		}
+
+		// Client construction validates, so every storage-backed operation
+		// refuses the prefix, not only serve.
+		_, err := New(context.Background(), &Config{
+			Backend: BackendLocal, StorageDir: t.TempDir(),
+			PublicBaseURL: "https://plans.example.com", KeyPrefix: "api",
+			Repository: "none",
+		})
+		assertErrorContains(t, err, `reserved route segment "api"`)
+	})
+
+	t.Run("resolves the storage directory and uses it as the bucket identity",
+		func(t *testing.T) {
+			working, err := os.Getwd()
+			if err != nil {
+				t.Fatal(err)
+			}
+			path := writeConfig(t, `
+backend = "local"
+storage_dir = "plans"
+public_base_url = "https://plans.example.com"
+bucket = "ignored-bucket"
+`, 0o600)
+			cfg, err := LoadConfig(ConfigOptions{
+				Path: path, Getenv: envMap(nil),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The path is relative to the working directory, as template
+			// paths are, and not to the config file's directory.
+			want := filepath.Join(working, "plans")
+			assertEqual(t, cfg.StorageDir, want)
+			assertEqual(t, cfg.Bucket, want)
+
+			// The environment and an override each replace the file value.
+			// The paths are real temporary directories so that they are
+			// absolute in the platform's own form.
+			fromEnvironment := filepath.Join(t.TempDir(), "from-env")
+			cfg, err = LoadConfig(ConfigOptions{
+				Path:   path,
+				Getenv: envMap(map[string]string{"AIRPLAN_STORAGE_DIR": fromEnvironment}),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertEqual(t, cfg.Bucket, fromEnvironment)
+
+			fromOverride := filepath.Join(t.TempDir(), "from-override")
+			cfg, err = LoadConfig(ConfigOptions{
+				Path: path,
+				Getenv: envMap(map[string]string{
+					"AIRPLAN_STORAGE_DIR": fromEnvironment,
+				}),
+				Overrides: Settings{StorageDir: fromOverride},
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertEqual(t, cfg.Bucket, fromOverride)
+		})
+
+	t.Run("completes root-level resolution without a profile", func(t *testing.T) {
+		// Two named profiles keep rule 3 (the single-profile shortcut) from
+		// applying, so rule 4 runs on the complete root-level values.
+		path := writeConfig(t, `
+backend = "local"
+storage_dir = "/plans"
+public_base_url = "https://plans.example.com"
+
+[profiles.other]
+backend = "s3"
+endpoint = "https://s3.example.com"
+bucket = "plans"
+
+[profiles.another]
+backend = "s3"
+endpoint = "https://s3.example.com"
+bucket = "other"
+`, 0o600)
+		cfg, err := LoadConfig(ConfigOptions{
+			Path: path, Getenv: envMap(nil),
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		assertEqual(t, cfg.Profile, "")
+		assertEqual(t, cfg.EffectiveBackend(), BackendLocal)
+	})
+
+	t.Run("root-level storage_dir alone does not complete resolution",
+		func(t *testing.T) {
+			// A storage directory without public_base_url cannot print a
+			// usable URL, so it must not stand in for a profile choice.
+			path := writeConfig(t, `
+backend = "local"
+storage_dir = "/plans"
+
+[profiles.other]
+backend = "s3"
+endpoint = "https://s3.example.com"
+bucket = "plans"
+
+[profiles.another]
+backend = "s3"
+endpoint = "https://s3.example.com"
+bucket = "other"
+`, 0o600)
+			_, err := LoadConfig(ConfigOptions{
+				Path: path, Getenv: envMap(nil),
+			})
+			assertErrorContains(t, err,
+				"no profile selected and root-level values are incomplete",
+				"available profiles: another, other")
+		})
+
+	t.Run("warns about the settings each backend leaves inactive",
+		func(t *testing.T) {
+			for _, test := range []struct {
+				name    string
+				body    string
+				env     map[string]string
+				want    []string
+				notWant []string
+			}{
+				{
+					name: "local ignores S3 and API settings",
+					body: `
+backend = "local"
+storage_dir = "/plans"
+public_base_url = "https://plans.example.com"
+endpoint = "https://s3.example.com"
+bucket = "plans"
+region = "us-east-1"
+access_key_id = "id"
+`,
+					want: []string{
+						`config field endpoint is inactive when backend is "local"`,
+						`config field bucket is inactive when backend is "local"`,
+						`config field region is inactive when backend is "local"`,
+						`config field access_key_id is inactive when backend is "local"`,
+					},
+					notWant: []string{"storage_dir"},
+				},
+				{
+					name: "s3 ignores storage_dir and API settings",
+					body: `
+endpoint = "https://s3.example.com"
+bucket = "plans"
+storage_dir = "/plans"
+`,
+					want: []string{
+						`config field storage_dir is inactive when backend is "s3"`,
+					},
+				},
+				{
+					name:    "airplan ignores storage_dir",
+					body:    "backend = \"airplan\"\nstorage_dir = \"/plans\"\n",
+					want:    []string{`config field storage_dir is inactive when backend is "airplan"`},
+					notWant: []string{"endpoint"},
+				},
+			} {
+				t.Run(test.name, func(t *testing.T) {
+					path := writeConfig(t, test.body, 0o600)
+					cfg, err := LoadConfig(ConfigOptions{
+						Path: path, Getenv: envMap(test.env),
+					})
+					if err != nil {
+						t.Fatal(err)
+					}
+					joined := strings.Join(cfg.Warnings, "\n")
+					for _, want := range test.want {
+						assertContains(t, joined, want)
+					}
+					for _, notWant := range test.notWant {
+						if strings.Contains(joined, notWant) {
+							t.Fatalf("Warnings mention %q: %v", notWant, cfg.Warnings)
+						}
+					}
+				})
+			}
+		})
 }

@@ -31,7 +31,7 @@ func (c *Client) createBundleRevision(
 	if c.remote != nil {
 		return c.remote.CreateDocumentRevision(ctx, input)
 	}
-	if err := c.ensureStorage(ctx); err != nil {
+	if err := c.ensureWritableStorage(ctx); err != nil {
 		return nil, err
 	}
 	input.Document.Assets = append([]AssetInput(nil), input.Document.Assets...)
