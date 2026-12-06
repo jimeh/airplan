@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -344,6 +345,88 @@ func TestLocalStorageCheckReadyRejectsUnwritableDirectory(t *testing.T) {
 	}
 }
 
+// touchRecorder is an input that records whether anything read or rewound
+// it.
+type touchRecorder struct {
+	reader  *strings.Reader
+	touched bool
+}
+
+func (r *touchRecorder) Read(p []byte) (int, error) {
+	r.touched = true
+	return r.reader.Read(p)
+}
+
+func (r *touchRecorder) Seek(offset int64, whence int) (int64, error) {
+	r.touched = true
+	return r.reader.Seek(offset, whence)
+}
+
+// Every local operation that reads input and then writes confirms the store
+// is writable first (SPEC.md §7), so a storage_dir that cannot hold a store
+// fails without consuming the input.
+func TestLocalUploadsCheckStorageBeforeReadingInput(t *testing.T) {
+	ctx := context.Background()
+	for _, test := range []struct {
+		name   string
+		upload func(client *Client, input *touchRecorder) error
+	}{
+		{"document", func(client *Client, input *touchRecorder) error {
+			_, err := client.Upload(ctx, Input{Reader: input, Name: "plan.md"})
+			return err
+		}},
+		{"document bundle", func(client *Client, input *touchRecorder) error {
+			_, err := client.UploadDocument(ctx, DocumentInput{
+				Entry: PageInput{Reader: input, Path: "plan.md"},
+			})
+			return err
+		}},
+		{"collection", func(client *Client, input *touchRecorder) error {
+			_, err := client.UploadFiles(ctx, FilesInput{Files: []FileInput{{
+				Name: "notes.txt", Reader: input, Size: 6,
+			}}})
+			return err
+		}},
+		{"revision", func(client *Client, input *touchRecorder) error {
+			_, err := client.CreateDocumentRevision(ctx, CreateDocumentRevisionInput{
+				Target:   "abcdefghijklmnopqrstuvwxyz/plan.html",
+				Document: DocumentInput{Entry: PageInput{Reader: input, Path: "plan.md"}},
+			})
+			return err
+		}},
+		{"update", func(client *Client, input *touchRecorder) error {
+			_, err := client.UpdateDocument(ctx, UpdateDocumentInput{
+				Target: "abcdefghijklmnopqrstuvwxyz/plan.html",
+				Input:  Input{Reader: input, Name: "plan.md"},
+			})
+			return err
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			storage := filepath.Join(t.TempDir(), "storage")
+			if err := os.WriteFile(storage, []byte("not a directory"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			client, err := New(ctx, &Config{
+				Backend: BackendLocal, StorageDir: storage,
+				PublicBaseURL: "https://plans.example.com", Repository: "none",
+				ManifestPath: filepath.Join(t.TempDir(), "manifest.jsonl"),
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			input := &touchRecorder{reader: strings.NewReader("notes\n")}
+			err = test.upload(client, input)
+			if err == nil || !strings.Contains(err.Error(), "create storage directory") {
+				t.Fatalf("upload into a file = %v, want a storage directory error", err)
+			}
+			if input.touched {
+				t.Fatal("the upload read its input before checking the storage directory")
+			}
+		})
+	}
+}
+
 // writeRawObjectFile writes an object file by hand: its body, the bytes of
 // its trailer's JSON, and the footer length given. It lets a test produce
 // files the store itself would never write.
@@ -502,8 +585,131 @@ func TestLocalStorageListingIgnoresFilesThatAreNotObjects(t *testing.T) {
 		t.Fatalf("listKeys with an unreadable object file = %v, want errObjectCorrupt", err)
 	}
 	// The error names the file, so an operator can find it.
-	if !strings.Contains(err.Error(), broken) {
+	if !strings.Contains(err.Error(), strconv.Quote(broken)) {
 		t.Fatalf("listKeys error %q does not name %q", err, broken)
+	}
+}
+
+// A case-insensitive filesystem resolves an object's lowercase path to an
+// entry whose name differs only in case, so targeted reads reach it. A
+// listing matches names exactly, so it refuses such an entry rather than
+// omit an object that reads and writes can see. Each case is built directly,
+// which needs no case-insensitive filesystem.
+func TestLocalStorageListingRefusesCaseVariantsOfTheLayout(t *testing.T) {
+	ctx := context.Background()
+	// A key whose shard directory name has a letter, so it has an uppercase
+	// spelling.
+	var key, shard, digest string
+	for index := 0; shard == strings.ToUpper(shard); index++ {
+		key = "case-" + strconv.Itoa(index) + ".html"
+		shard, digest, _ = strings.Cut(
+			strings.TrimPrefix(localObjectPath(key), localObjectsDir+"/"), "/",
+		)
+	}
+
+	for _, test := range []struct {
+		name string
+		// relative is the variant's slash-separated path below objects/, and
+		// failing is the path the listing must name.
+		relative, failing string
+	}{
+		{
+			name:     "object file",
+			relative: shard + "/" + strings.ToUpper(digest),
+			failing:  shard + "/" + strings.ToUpper(digest),
+		},
+		{
+			name:     "shard directory",
+			relative: strings.ToUpper(shard) + "/" + digest,
+			failing:  strings.ToUpper(shard),
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			store := newTestLocalStorage(t)
+			if err := store.putConditionalHeaders(
+				ctx, object{Key: key, Body: []byte("plan")}, "", false,
+			); err != nil {
+				t.Fatal(err)
+			}
+			data, err := os.ReadFile(store.objectFilePath(localObjectPath(key)))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := os.RemoveAll(filepath.Join(store.dir, localObjectsDir, shard)); err != nil {
+				t.Fatal(err)
+			}
+			variant := filepath.Join(store.dir, localObjectsDir, filepath.FromSlash(test.relative))
+			if err := os.MkdirAll(filepath.Dir(variant), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(variant, data, 0o600); err != nil {
+				t.Fatal(err)
+			}
+
+			failing := filepath.Join(store.dir, localObjectsDir, filepath.FromSlash(test.failing))
+			_, err = store.listKeys(ctx, "")
+			if err == nil || !strings.Contains(err.Error(), strconv.Quote(failing)) {
+				t.Fatalf("listKeys with a case variant = %v, want an error naming %q", err, failing)
+			}
+		})
+	}
+}
+
+// An unconditional write replaces whatever file is at the object's path
+// without reading it, as an S3 PUT replaces any object: a corrupt file and a
+// file holding another key's trailer are both overwritten. A conditional
+// write still has to read the current file and fails closed on it.
+func TestLocalStorageUnconditionalWriteReplacesUnreadableFile(t *testing.T) {
+	ctx := context.Background()
+	store := newTestLocalStorage(t)
+	if err := store.putConditionalHeaders(
+		ctx, object{Key: "other.html", Body: []byte("other")}, "", false,
+	); err != nil {
+		t.Fatal(err)
+	}
+	copied, err := os.ReadFile(store.objectFilePath(localObjectPath("other.html")))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, test := range []struct {
+		name     string
+		contents []byte
+		put      func(key string, body []byte) error
+	}{
+		{"corrupt file", []byte("not an object file"), func(key string, body []byte) error {
+			return store.putConditionalHeaders(ctx, object{Key: key, Body: body}, "", false)
+		}},
+		{"another key's file", copied, func(key string, body []byte) error {
+			return store.putStreamConditionalHeaders(ctx, streamObject{
+				Key: key, Body: bytes.NewReader(body), Size: int64(len(body)),
+			}, "", false)
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			key := strings.ReplaceAll(test.name, " ", "-") + ".html"
+			file := store.objectFilePath(localObjectPath(key))
+			if err := os.MkdirAll(filepath.Dir(file), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(file, test.contents, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			err := store.putConditionalHeaders(ctx, object{
+				Key: key, Body: []byte("conditional"),
+			}, strings.Repeat("0", 64), false)
+			if !errors.Is(err, errObjectCorrupt) {
+				t.Fatalf("conditional write over %s = %v, want errObjectCorrupt", test.name, err)
+			}
+
+			if err := test.put(key, []byte("replacement")); err != nil {
+				t.Fatalf("unconditional write over %s: %v", test.name, err)
+			}
+			got, err := st(store).getBytes(ctx, key, 0)
+			if err != nil || string(got) != "replacement" {
+				t.Fatalf("read after the write = %q, %v; want the replacement", got, err)
+			}
+		})
 	}
 }
 
@@ -542,7 +748,7 @@ func TestLocalStorageListingRejectsTrailerAtAnotherKeysPath(t *testing.T) {
 			t.Errorf("%s of a copied object = %v, want errObjectCorrupt", operation, err)
 			return
 		}
-		if !strings.Contains(err.Error(), copied) {
+		if !strings.Contains(err.Error(), strconv.Quote(copied)) {
 			t.Errorf("%s error %q does not name %q", operation, err, copied)
 		}
 	}
@@ -647,7 +853,7 @@ func TestLocalStorageListingRefusesSymbolicLinks(t *testing.T) {
 			put(t, store, "plan.html")
 			link := test.link(t, store)
 			_, err := store.listKeys(ctx, "")
-			if err == nil || !strings.Contains(err.Error(), link) {
+			if err == nil || !strings.Contains(err.Error(), strconv.Quote(link)) {
 				t.Fatalf("listKeys with %s linked = %v, want an error naming %q",
 					test.name, err, link)
 			}

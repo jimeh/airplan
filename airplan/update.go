@@ -140,7 +140,7 @@ func (c *Client) updateDocument(
 	if c.remote != nil {
 		return c.remote.UpdateDocument(ctx, input)
 	}
-	if err := c.ensureStorage(ctx); err != nil {
+	if err := c.ensureWritableStorage(ctx); err != nil {
 		return nil, err
 	}
 

@@ -1862,11 +1862,13 @@ api_token = "..."
 `backend` is `s3` when omitted. An `s3` profile uses the existing storage,
 rendering, and manifest settings. A `local` profile requires `storage_dir`
 and runs the same in-process operations as `s3` against a directory on the
-local filesystem. It needs no credentials. The directory is created by the
-first write and by the readiness check `serve` performs at startup, which also
-confirms that it is writable. Read-only operations (`get`, `list --remote`,
-`sync`, and metadata reads) never create it: a missing directory is read as an
-empty listing or a not-found object.
+local filesystem. It needs no credentials. The directory is created by a
+readiness check that also confirms it is writable: `serve` performs it at
+startup, and every upload, document revision, and update performs it before
+reading any input, so an unusable `storage_dir` fails before input is
+consumed. Other writes create the directory when they first write. Read-only
+operations (`get`, `list --remote`, `sync`, and metadata reads) never create
+it: a missing directory is read as an empty listing or a not-found object.
 `storage_dir` follows the path rule of `template`: a leading `~/` names the
 home directory, and any other relative path is relative to the invocation
 working directory, not to the config file. An `airplan` profile requires an absolute
@@ -3265,12 +3267,15 @@ described below) returns the stored object with its stored
 `Cache-Control: no-store`, and `Content-Length`; a `HEAD` carries no body.
 Ownership markers are served like any other object, as they are in a public
 bucket. Object requests need no bearer token and are not subject to the MCP
-Origin allowlist. Every other method on an object path is a `405` with
-`Allow: GET, HEAD`. A `404` is returned for the root path, for a missing key,
-for any path that names a directory, and for any key the storage cannot hold,
-without distinguishing between them; there are no directory listings, no
-redirects to an index document, no range or conditional requests, and no
-`ETag` or `Last-Modified` headers. Paths beginning with a reserved first
+Origin allowlist. The path is judged before the method: a path that cannot
+name an object (the root path, a path outside the base path, a path with an
+empty, `.`, or `..` segment, or a key the storage cannot hold) is a `404` for
+every method. Every other method on an object path is a `405` with
+`Allow: GET, HEAD`, whether or not an object is stored there. A `GET` or
+`HEAD` also gets a `404` for a missing key and for any path that names a
+directory, without distinguishing between these cases; there are no directory
+listings, no redirects to an index document, no range or conditional
+requests, and no `ETag` or `Last-Modified` headers. Paths beginning with a reserved first
 segment (`api`, `healthz`, `openapi.yaml`, `mcp`) always go to the fixed
 routes with their existing authentication, which is why §7 rejects a `local`
 served prefix whose first segment is one of them.

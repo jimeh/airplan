@@ -831,7 +831,7 @@ func (c *Client) UploadDocument(ctx context.Context, in DocumentInput) (*Documen
 	if c.remote != nil {
 		return c.remote.UploadDocument(ctx, in)
 	}
-	if err := c.ensureStorage(ctx); err != nil {
+	if err := c.ensureWritableStorage(ctx); err != nil {
 		return nil, err
 	}
 	in.Assets = append([]AssetInput(nil), in.Assets...)

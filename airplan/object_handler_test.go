@@ -239,6 +239,54 @@ func TestStoredObjectHandlerRejectsOtherMethods(t *testing.T) {
 	}
 }
 
+// The path is judged before the method (SPEC.md §11): a path that cannot name
+// an object is a 404 for every method, and only an object path answers
+// another method with 405, whether or not an object is stored there.
+func TestStoredObjectHandlerJudgesThePathBeforeTheMethod(t *testing.T) {
+	client, err := New(context.Background(), &Config{
+		Backend: BackendLocal, StorageDir: t.TempDir(),
+		PublicBaseURL: "https://plans.example.com/plans", Repository: "none",
+		ManifestPath: filepath.Join(t.TempDir(), "manifest.jsonl"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	handler, err := NewStoredObjectHandler(client)
+	if err != nil {
+		t.Fatal(err)
+	}
+	server := httptest.NewServer(handler)
+	t.Cleanup(server.Close)
+
+	for _, method := range []string{http.MethodPost, http.MethodPut, http.MethodDelete} {
+		for _, target := range []string{
+			"/abcdefghij0123456789/page.html",
+			"/plansx/abcdefghij0123456789/page.html",
+			"/plans",
+			"/plans/",
+			"/plans//page.html",
+			"/plans/./page.html",
+			"/plans/../plans/page.html",
+			"/plans/%ff",
+		} {
+			response := get(t, server, method, target)
+			if response.StatusCode != http.StatusNotFound {
+				t.Errorf("%s %q = %d, want 404", method, target, response.StatusCode)
+			}
+			if got := response.Header.Get("Allow"); got != "" {
+				t.Errorf("%s %q Allow = %q, want none", method, target, got)
+			}
+		}
+		response := get(t, server, method, "/plans/abcdefghij0123456789/page.html")
+		if response.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("%s of an object path = %d, want 405", method, response.StatusCode)
+		}
+		if got := response.Header.Get("Allow"); got != "GET, HEAD" {
+			t.Errorf("%s of an object path Allow = %q", method, got)
+		}
+	}
+}
+
 func TestStoredObjectHandlerReturnsNotFoundWithoutLeakingWhy(t *testing.T) {
 	server, _ := newObjectServer(t)
 
@@ -425,7 +473,8 @@ func TestStoredObjectHandlerFailsClosedOnUnreadableObjects(t *testing.T) {
 		if response.StatusCode != http.StatusInternalServerError {
 			t.Errorf("GET %q = %d, want 500", target, response.StatusCode)
 		}
-		if strings.Contains(string(body), dir) {
+		if strings.Contains(string(body), dir) ||
+			strings.Contains(string(body), strings.Trim(strconv.Quote(dir), `"`)) {
 			t.Errorf("GET %q named the storage directory: %q", target, body)
 		}
 	}

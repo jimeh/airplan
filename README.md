@@ -393,9 +393,11 @@ api_token = "..."
 
 A `local` profile stores uploads in a directory on your own machine instead
 of a bucket, with no credentials to configure. It takes every command an `s3`
-profile takes. `storage_dir` is created on first write; a relative path is
-relative to the working directory. `public_base_url` is required, because
-Airplan has nothing else to build a link from:
+profile takes. `storage_dir` is created by the first upload or other write,
+and an upload checks that it is writable before reading any input; reads never
+create it. A relative path is relative to the working directory.
+`public_base_url` is required, because Airplan has nothing else to build a
+link from:
 
 ```toml
 backend = "local"
@@ -424,10 +426,13 @@ plans.example.com {
 The server serves each file at exactly the path its printed URL names. If
 `public_base_url` has a path, such as `https://example.com/plans`, the proxy
 must forward the full request path unchanged. Caddy's `reverse_proxy` does;
-`handle_path` strips the prefix and breaks every link. A `local` profile
-rejects a `key_prefix` or `public_base_url` path whose first segment is one of
-the server's own routes (`api`, `healthz`, `mcp`, `openapi.yaml`), because the
-server could not serve files there.
+`handle_path` strips the prefix and breaks every link. Every file URL path
+starts with the served prefix: the `public_base_url` path followed by
+`key_prefix`. A `local` profile rejects a served prefix whose first segment is
+one of the server's own routes (`api`, `healthz`, `mcp`, `openapi.yaml`),
+because the server could not serve files there. Only that first segment
+counts: `key_prefix = "api"` is rejected with a bare `public_base_url` but is
+valid beneath `https://example.com/plans`.
 
 With this setup, uploaded pages share an origin with the API and MCP. That is
 safe because both authenticate only with the bearer token, which a browser

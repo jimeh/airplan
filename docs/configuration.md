@@ -83,8 +83,9 @@ for that profile. API settings are inactive for an `s3` profile.
 A `local` profile needs `storage_dir` and `public_base_url`. It stores uploads
 in that directory on the local machine, takes every command an `s3` profile
 takes, and needs no credentials. `airplan serve` also serves the stored files
-at their public URLs. The directory is
-created on first write. A relative path is relative to the working directory,
+at their public URLs. The directory is created by the first upload or other
+write, and an upload confirms it is writable before reading any input; reads
+never create it. A relative path is relative to the working directory,
 and a leading `~/` names the home directory. `public_base_url` is required
 because a storage directory gives Airplan nothing to build a link from. S3
 connection settings and API settings are inactive for a `local` profile, and

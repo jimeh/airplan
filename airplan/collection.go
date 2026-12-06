@@ -183,7 +183,7 @@ func (c *Client) UploadFiles(ctx context.Context, in FilesInput) (*FilesResult, 
 	if c.remote != nil {
 		return c.remote.UploadFiles(ctx, in)
 	}
-	if err := c.ensureStorage(ctx); err != nil {
+	if err := c.ensureWritableStorage(ctx); err != nil {
 		return nil, err
 	}
 	repository := c.cfg.Repository

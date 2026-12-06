@@ -69,8 +69,8 @@ type objectTrailer struct {
 }
 
 // newLocalStorage returns a store rooted at dir. Nothing is created here: the
-// directory comes into existence on the first write, so read-only work against
-// a never-written store leaves no trace.
+// directory comes into existence on the first readiness check or write, so
+// read-only work against a never-written store leaves no trace.
 func newLocalStorage(dir string) (*localStorage, error) {
 	if dir == "" {
 		return nil, errors.New("airplan: storage_dir is empty")
@@ -144,9 +144,10 @@ func (s *localStorage) withLock(
 // checkReady prepares the store for writes: it creates the directories, and
 // under the same lock and in the same directory a real write uses, it creates
 // and removes a file. A directory that exists but is read-only fails here,
-// before any input has been consumed. Only the explicit readiness check calls
-// it; the lazy initialization that also runs before read-only operations does
-// not, which is what keeps a read from creating the directory.
+// before any input has been consumed. StorageReady and every operation that
+// reads input before writing call it (see Client.ensureWritableStorage); the
+// lazy initialization that also runs before read-only operations does not,
+// which is what keeps a read from creating the directory.
 func (s *localStorage) checkReady(ctx context.Context) error {
 	return s.withLock(ctx, func(root *os.Root) error {
 		for _, dir := range []string{localObjectsDir, localTempDir} {
@@ -307,16 +308,42 @@ type objectBody struct {
 func (b *objectBody) Read(p []byte) (int, error) { return b.reader.Read(p) }
 func (b *objectBody) Close() error               { return b.file.Close() }
 
-// openObjectFile opens key's file and returns its trailer and a reader over the
-// object bytes. The size in the trailer is that of the bytes in this very
-// file, so it can never describe another generation of the object.
-func (s *localStorage) openObjectFile(
-	root *os.Root, key string,
-) (objectTrailer, *objectBody, error) {
-	name := localObjectPath(key)
-	file, err := root.Open(name)
+// openLocalObjectFile opens the root-relative name for reading and confirms
+// that it is a regular file. Every read of an object file goes through it:
+// targeted reads, metadata reads, the write precondition, and listings. The
+// open never waits on an entry that is not a regular file, such as a FIFO,
+// and such an entry is errObjectCorrupt. A link inside the storage directory
+// is resolved as os.Root resolves it.
+func openLocalObjectFile(root *os.Root, name string) (*os.File, error) {
+	file, err := root.OpenFile(name, os.O_RDONLY|localOpenNonblock, 0)
 	if err != nil {
-		return objectTrailer{}, nil, err
+		return nil, err
+	}
+	info, err := file.Stat()
+	if err == nil && !info.Mode().IsRegular() {
+		err = fmt.Errorf("%w: not a regular file", errObjectCorrupt)
+	}
+	if err != nil {
+		_ = file.Close()
+		return nil, err
+	}
+	return file, nil
+}
+
+// openObject opens key's file and reads its trailer. An absent file is
+// errObjectNotFound. A present file that is not a regular file, whose trailer
+// cannot be read, or whose trailer names another key is an error that names
+// the file. The file offset is left at zero.
+func (s *localStorage) openObject(
+	root *os.Root, key string,
+) (*os.File, objectTrailer, error) {
+	name := localObjectPath(key)
+	file, err := openLocalObjectFile(root, name)
+	if errors.Is(err, fs.ErrNotExist) {
+		return nil, objectTrailer{}, errObjectNotFound
+	}
+	if err != nil {
+		return nil, objectTrailer{}, objectFileError(s.objectFilePath(name), err)
 	}
 	trailer, err := readObjectTrailer(file)
 	if err == nil {
@@ -324,7 +351,20 @@ func (s *localStorage) openObjectFile(
 	}
 	if err != nil {
 		_ = file.Close()
-		return objectTrailer{}, nil, objectFileError(s.objectFilePath(name), err)
+		return nil, objectTrailer{}, objectFileError(s.objectFilePath(name), err)
+	}
+	return file, trailer, nil
+}
+
+// openObjectFile returns key's trailer and a reader over the object bytes.
+// The size in the trailer is that of the bytes in this very file, so it can
+// never describe another generation of the object.
+func (s *localStorage) openObjectFile(
+	root *os.Root, key string,
+) (objectTrailer, *objectBody, error) {
+	file, trailer, err := s.openObject(root, key)
+	if err != nil {
+		return objectTrailer{}, nil, err
 	}
 	return trailer, &objectBody{
 		reader: io.LimitReader(file, trailer.Size), file: file,
@@ -332,10 +372,15 @@ func (s *localStorage) openObjectFile(
 }
 
 // checkLocalWritePrecondition applies an if-match-ETag or if-absent condition
-// against the trailer that is current under the lock.
+// against the trailer that is current under the lock. A write with neither
+// condition is unconditional, as it is on S3: it replaces whatever file is at
+// the object's path, a corrupt one included, without reading it.
 func (s *localStorage) checkLocalWritePrecondition(
 	root *os.Root, key, ifMatch string, ifNoneMatch bool,
 ) error {
+	if ifMatch == "" && !ifNoneMatch {
+		return nil
+	}
 	current, err := s.readCurrentTrailer(root, key)
 	switch {
 	case errors.Is(err, errObjectNotFound):
@@ -347,7 +392,7 @@ func (s *localStorage) checkLocalWritePrecondition(
 		return err
 	case ifNoneMatch:
 		return fmt.Errorf("%w: %q", ErrConflict, key)
-	case ifMatch != "" && ifMatch != current.ETag:
+	case ifMatch != current.ETag:
 		return fmt.Errorf("%w: %q", ErrConflict, key)
 	}
 	return nil
@@ -358,22 +403,11 @@ func (s *localStorage) checkLocalWritePrecondition(
 func (s *localStorage) readCurrentTrailer(
 	root *os.Root, key string,
 ) (objectTrailer, error) {
-	name := localObjectPath(key)
-	file, err := root.Open(name)
+	file, trailer, err := s.openObject(root, key)
 	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			return objectTrailer{}, errObjectNotFound
-		}
 		return objectTrailer{}, err
 	}
-	defer func() { _ = file.Close() }()
-	trailer, err := readObjectTrailer(file)
-	if err == nil {
-		err = checkStoredKey(trailer, key)
-	}
-	if err != nil {
-		return objectTrailer{}, objectFileError(s.objectFilePath(name), err)
-	}
+	_ = file.Close()
 	return trailer, nil
 }
 
@@ -403,7 +437,7 @@ func (s *localStorage) putConditionalHeaders(
 		); err != nil {
 			return err
 		}
-		return commitLocalObject(
+		return s.commitLocalObject(
 			ctx, root, obj.Key, obj.ContentType, obj.Metadata,
 			newBytesReader(obj.Body), int64(len(obj.Body)),
 		)
@@ -425,7 +459,7 @@ func (s *localStorage) putStreamConditionalHeaders(
 		); err != nil {
 			return err
 		}
-		return commitLocalObject(
+		return s.commitLocalObject(
 			ctx, root, obj.Key, obj.ContentType, obj.Metadata,
 			obj.Body, obj.Size,
 		)
@@ -449,12 +483,12 @@ func (s *localStorage) putStreamConditionalHeaders(
 // between the final check and the rename. The directory syncs that follow
 // make the new entries durable where the platform and filesystem support
 // it; they are best effort and never fail a published write.
-func commitLocalObject(
+func (s *localStorage) commitLocalObject(
 	ctx context.Context, root *os.Root, key, contentType string,
 	metadata map[string]string, source io.Reader, size int64,
 ) error {
 	target := localObjectPath(key)
-	created, err := makeLocalDirs(root, parentDir(target))
+	err := root.MkdirAll(parentDir(target), 0o700)
 	if err == nil {
 		err = root.MkdirAll(localTempDir, 0o700)
 	}
@@ -496,42 +530,28 @@ func commitLocalObject(
 		return fmt.Errorf("airplan: put object %q: %w", key, err)
 	}
 
-	syncLocalDir(root, parentDir(target))
-	for _, dir := range created {
-		syncLocalDir(root, dir)
-	}
+	s.syncPublishedDirs(root, parentDir(target))
 	return nil
 }
 
-// makeLocalDirs creates each missing directory along the root-relative,
-// slash-separated path dir. It returns the parent of every directory it
-// created, because a new directory's own entry is only durable once its
-// parent is synced.
-func makeLocalDirs(root *os.Root, dir string) ([]string, error) {
-	var parents []string
-	parts := strings.Split(dir, "/")
-	for index := range parts {
-		err := root.Mkdir(strings.Join(parts[:index+1], "/"), 0o700)
-		switch {
-		case err == nil:
-			parent := "."
-			if index > 0 {
-				parent = strings.Join(parts[:index], "/")
-			}
-			parents = append(parents, parent)
-		case !errors.Is(err, fs.ErrExist):
-			return nil, err
+// syncPublishedDirs flushes, after a rename, every directory whose entries a
+// write to a fresh store may have created: the shard directory, the objects
+// directory, the storage directory, and the storage directory's parent. The
+// storage directory itself can be created by the lock file, and the objects
+// directory by the readiness check, so the syncs do not depend on which step
+// created what. They are best effort: some platforms, Windows among them,
+// and some filesystems cannot sync a directory, and the object is already
+// published, so every error is ignored.
+func (s *localStorage) syncPublishedDirs(root *os.Root, shard string) {
+	for _, dir := range []string{shard, localObjectsDir, "."} {
+		file, err := root.Open(dir)
+		if err != nil {
+			continue
 		}
+		_ = file.Sync()
+		_ = file.Close()
 	}
-	return parents, nil
-}
-
-// syncLocalDir flushes a directory's entries to stable storage. It is best
-// effort: some platforms, Windows among them, and some filesystems cannot
-// sync a directory, and the object it follows is already published, so every
-// error is ignored.
-func syncLocalDir(root *os.Root, dir string) {
-	file, err := root.Open(dir)
+	file, err := os.Open(filepath.Dir(s.dir))
 	if err != nil {
 		return
 	}
@@ -705,7 +725,10 @@ func (s *localStorage) deleteKeys(ctx context.Context, keys []string) error {
 // a symbolic link or not a directory, and a symbolic link or any other entry
 // that is neither a regular file nor a directory beneath it, fail the listing
 // and name the offending path. A symbolic link at or above the storage
-// directory is not inspected and keeps working.
+// directory is not inspected and keeps working. A shard directory or object
+// file whose name matches the layout except for the case of its letters fails
+// the listing too, because a case-insensitive filesystem lets a targeted read
+// reach it.
 func (s *localStorage) listKeys(
 	ctx context.Context, prefix string,
 ) ([]objectInfo, error) {
@@ -742,10 +765,7 @@ func (s *localStorage) listKeys(
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if entry.IsDir() {
-			return nil
-		}
-		if !entry.Type().IsRegular() {
+		if !entry.IsDir() && !entry.Type().IsRegular() {
 			return fmt.Errorf(
 				"%q is not a regular file or directory", path,
 			)
@@ -754,10 +774,20 @@ func (s *localStorage) listKeys(
 		if err != nil {
 			return err
 		}
+		relative = filepath.ToSlash(relative)
+		if isObjectLayoutCaseVariant(relative, entry.IsDir()) {
+			return fmt.Errorf(
+				"%q differs only in case from the object layout, which "+
+					"uses lowercase hexadecimal names", path,
+			)
+		}
+		if entry.IsDir() {
+			return nil
+		}
 		// Only a file at the path an object's key hashes to can be an
 		// object. Anything else in the tree, such as a probe file or a
 		// file left by an older layout, is not listed and is not an error.
-		digest, isObject := objectFileDigest(filepath.ToSlash(relative))
+		digest, isObject := objectFileDigest(relative)
 		if !isObject {
 			return nil
 		}
@@ -804,12 +834,31 @@ func objectFileDigest(relative string) (string, bool) {
 	return name, true
 }
 
+// isObjectLayoutCaseVariant reports whether relative, a slash-separated path
+// below the objects directory, would be a shard directory (when dir is true)
+// or an object file but for the case of its letters. A case-insensitive
+// filesystem, the default on Windows and macOS, resolves an object's
+// lowercase path to such an entry, so targeted reads and the write
+// precondition would reach an object that a listing, which matches names
+// exactly, would silently omit.
+func isObjectLayoutCaseVariant(relative string, dir bool) bool {
+	lower := strings.ToLower(relative)
+	if lower == relative {
+		return false
+	}
+	if dir {
+		return isLowerHex(lower, 2)
+	}
+	_, isObject := objectFileDigest(lower)
+	return isObject
+}
+
 // listObjectInfo reads one object file's key and size from its trailer and
 // its modification time from the same open file. digest is the hexadecimal
 // hash the file's name encodes.
 func listObjectInfo(root *os.Root, digest string) (objectInfo, error) {
-	file, err := root.Open(
-		localObjectsDir + "/" + digest[:2] + "/" + digest,
+	file, err := openLocalObjectFile(
+		root, localObjectsDir+"/"+digest[:2]+"/"+digest,
 	)
 	if err != nil {
 		return objectInfo{}, err

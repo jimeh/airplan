@@ -812,7 +812,7 @@ creation, inspect, get, delete, protect/unprotect,
 manifest list, storage
 list, purge planning/execution, document-upgrade planning/execution, bulk
 upgrade preview/execution, and sync—not S3 object primitives. The local
-transport calls the S3-backed service in memory. The HTTP transport wraps the
+transport calls the storage-backed service in memory. The HTTP transport wraps the
 generated OpenAPI client and maps wire results and problems back to public
 Airplan types. REST handlers and hosted MCP receive the same service directly;
 they do not make loopback HTTP requests or reimplement selection/deletion
@@ -822,10 +822,17 @@ hosted requests never initiate Git discovery against server-local paths.
 
 Local service construction resolves profile identity and manifest state before
 it creates storage. Storage is initialized lazily at the start of each
-S3-dependent operation. This preserves config-free manifest list and manifest
-purge preview, and keeps credential failure before input consumption or state
-mutation. `serve` calls the explicit readiness check during startup so a
-long-running service fails before listening.
+storage-dependent operation. This preserves config-free manifest list and
+manifest purge preview; the connection settings, including a `local`
+profile's `public_base_url`, are only required once storage is used. For S3
+the lazy initialization resolves credentials, which keeps credential failure
+before input consumption or state mutation. For `local` it creates nothing,
+so read-only operations leave a missing directory missing; instead every
+operation that reads input and then writes (document, bundle, and collection
+upload, document revision, and update) runs the store's readiness check
+first, through `ensureWritableStorage`, so an unusable `storage_dir` fails
+before input is read. `serve` calls the explicit readiness check during
+startup so a long-running service fails before listening.
 
 Operations never name the S3 client. They use one unexported concrete
 `storage` type in `storage.go` that holds an `objectStore`, the interface of
@@ -876,11 +883,24 @@ renames. Every failure before the rename, including the copy, the fsync, the
 close, a cancellation, and the rename itself, removes the staged file through
 one cleanup path and publishes nothing. The rename is the publication point:
 once it succeeds the write has succeeded, so a cancellation that races past
-the final check publishes and reports success. After the rename the store
-fsyncs the shard directory and the parent of each directory the write
-created. Those directory syncs are best effort and their errors are ignored
-on every platform, which covers Windows and filesystems that cannot sync a
-directory. A batched delete checks the context between keys.
+the final check publishes and reports success. After every successful rename
+the store fsyncs the shard directory, `objects/`, the storage directory, and
+the storage directory's parent. It does not track which step created which
+directory, because on a fresh store the lock file creates the storage
+directory and the readiness check may create `objects/`. Those directory
+syncs are best effort and their errors are ignored on every platform, which
+covers Windows and filesystems that cannot sync a directory. A batched delete
+checks the context between keys. A staged file that a crash leaves in `tmp/`
+is not cleaned up automatically; it is never read, and it is safe to delete
+while no write is running.
+
+A write without a precondition is unconditional, as an S3 PUT is: it replaces
+whatever is at the object's path, a corrupt file included, without reading
+it. Every read of an object file, whether a targeted read, a metadata read,
+the conditional-write precondition, or a listing, opens it through one
+helper that opens without waiting (with `O_NONBLOCK` on Unix, so a FIFO
+cannot block while the store lock is held) and rejects anything that is not a
+regular file as a corrupt object naming its path.
 
 Every write and delete holds one exclusive cross-process lock on the storage
 directory, the same advisory file lock the manifest uses, which is what lets an
@@ -895,14 +915,18 @@ trailer whose key does not hash to the file's own name or whose ETag is not
 in the stored hexadecimal form. A listing considers only files whose path
 below `objects/` is exactly `<h[0:2]>/<h>`, a directory of two hexadecimal
 characters and a file named with the full 64-character digest, so a readiness
-probe left behind by a crash, or a file nested any deeper, is ignored.
+probe left behind by a crash, or a file nested any deeper, is ignored. A
+shard directory or object file whose name matches that layout except for
+letter case fails the listing and is named, because a case-insensitive
+filesystem, the default on Windows and macOS, resolves a targeted read of the
+lowercase path to it.
 The readiness probe itself is staged like a write and renamed into the objects
 directory under a name outside that shape. Files are reached through an
 `os.Root`, and object and staging files are named only by hash or by random
-names. The directory is
-created by the first write and by `StorageReady`, which also writes and
-removes a probe file on the path a real write uses; lazy initialization and
-every read leave a missing directory missing.
+names. The directory is created by the readiness check, which `StorageReady`
+and every input-reading upload run and which also writes and removes a probe
+file on the path a real write uses, and by any other first write; lazy
+initialization and every read leave a missing directory missing.
 
 Symbolic links follow one policy: a listing never follows one and never skips
 one. `objects/` is checked with `Lstat`; absent is an empty store, while a
@@ -927,8 +951,11 @@ keep the absolute path.
 `airplan serve` serves those objects on its own listener through
 `StoredObjectHandler` (`airplan/object_handler.go`), which exists only for
 the local backend and reads a key through the client's storage: one open
-yields the body, its size, and its content type. Every path that names no
-object is the same 404, and a corrupt or key-mismatched object file is a 500.
+yields the body, its size, and its content type. It derives the key from the
+path before it looks at the method, so a path that cannot name an object is
+a 404 for every method, and any method other than GET or HEAD on an object
+path is a 405 without a lookup. Every path that names no object is the same
+404, and a corrupt or key-mismatched object file is a 500.
 The handler checks the whole decoded request path for empty, `.`, and `..`
 segments first, then removes the decoded `public_base_url` path only at a
 segment boundary to find the key, so an object is served at exactly the path
@@ -1056,11 +1083,11 @@ ambiguous upload POSTs, and converts problem codes into typed public failures.
 Partial sync, purge, and bulk-upgrade results survive error mapping so the CLI
 preserves its existing output and exit behavior.
 
-Global `--manifest` resolution happens before client construction. Local S3
-and server construction receive that path; the HTTP transport rejects an
-explicit flag and ignores `AIRPLAN_MANIFEST`. Client-supplied filesystem
-templates and other server-owned local policy overrides are likewise rejected
-before input is opened.
+Global `--manifest` resolution happens before client construction. Direct S3
+and `local` clients and server construction receive that path; the HTTP
+transport rejects an explicit flag and ignores `AIRPLAN_MANIFEST`.
+Client-supplied filesystem templates and other server-owned local policy
+overrides are likewise rejected before input is opened.
 
 Before streaming a bundle, the transport requires the advertised bundle
 capability. Before a revision, it chooses the canonical route only when the
@@ -1072,7 +1099,7 @@ are not generally replayable.
 
 `github.com/modelcontextprotocol/go-sdk` provides both transports.
 `airplan mcp` uses `StdioTransport` and builds the normal client,
-so its selected backend may be local S3 or HTTP. Protocol frames are the only
+so its selected backend may be `s3`, `local`, or HTTP. Protocol frames are the only
 stdout output. The server uses the SDK Streamable HTTP handler at `/mcp` and
 passes the operation service directly.
 

@@ -239,7 +239,7 @@ func (c *Client) Upload(ctx context.Context, in Input) (*Result, error) {
 	if c.remote != nil {
 		return c.remote.Upload(ctx, in)
 	}
-	if err := c.ensureStorage(ctx); err != nil {
+	if err := c.ensureWritableStorage(ctx); err != nil {
 		return nil, err
 	}
 	repository := c.cfg.Repository
@@ -425,6 +425,12 @@ func validatePartialConfig(cfg *Config) error {
 	if probe.StorageDir == "" {
 		probe.StorageDir = "manifest-only"
 	}
+	// public_base_url is optional for s3 but a connection setting for local
+	// (see connectionSettingsComplete), so a local profile without it can
+	// still do manifest-only work.
+	if probe.PublicBaseURL == "" {
+		probe.PublicBaseURL = "https://manifest-only.invalid"
+	}
 	return probe.Validate()
 }
 
@@ -461,7 +467,7 @@ func (c *Client) ensureStorage(ctx context.Context) error {
 	// is consumed. The local backend's check creates the storage directory,
 	// and this lazy initialization also runs before read-only operations such
 	// as get and list --remote, which must leave no trace on a store that was
-	// never written. StorageReady performs that check for local.
+	// never written. ensureWritableStorage performs that check for local.
 	if c.cfg.EffectiveBackend() == BackendS3 {
 		if err := backend.checkReady(ctx); err != nil {
 			return err
@@ -476,9 +482,8 @@ func (c *Client) ensureStorage(ctx context.Context) error {
 // start of the first storage-dependent operation.
 //
 // For the local backend it also creates the storage directory and confirms it
-// is writable. Otherwise the directory is created by the first write, so this
-// is the one step that touches the filesystem before a server has anything
-// to store.
+// is writable, as every upload does before it reads its input, so a server
+// fails before listening rather than at its first upload.
 func (c *Client) StorageReady(ctx context.Context) error {
 	if err := c.validate(ctx); err != nil {
 		return err
@@ -486,6 +491,15 @@ func (c *Client) StorageReady(ctx context.Context) error {
 	if c.remote != nil {
 		return errors.New("airplan: storage readiness requires an s3 or local backend")
 	}
+	return c.ensureWritableStorage(ctx)
+}
+
+// ensureWritableStorage is ensureStorage for an operation that reads its
+// input and then writes. For the local backend it also creates the storage
+// directory and confirms it is writable, every time, so a storage_dir that
+// cannot be written fails before any input is read (SPEC.md §7). S3
+// readiness is already checked once by ensureStorage.
+func (c *Client) ensureWritableStorage(ctx context.Context) error {
 	if err := c.ensureStorage(ctx); err != nil {
 		return err
 	}

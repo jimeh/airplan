@@ -50,8 +50,16 @@ func NewStoredObjectHandler(client *Client) (*StoredObjectHandler, error) {
 // directory are indistinguishable to the client on purpose: the difference
 // would tell a probing client how the storage is laid out without helping a
 // legitimate reader, who always arrives with a key Airplan itself generated.
-// An object file that is present but unreadable is a 500 (see respondError).
+// The path is judged before the method, so a path that cannot name an object
+// is a 404 whatever the method; only an object path answers another method
+// with 405, and without looking the object up. An object file that is present
+// but unreadable is a 500 (see respondError).
 func (h *StoredObjectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	key, served := servedObjectKey(r.URL.Path, h.basePath)
+	if !served {
+		h.respondError(w, errObjectNotFound)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		respondObjectStatus(
@@ -59,9 +67,7 @@ func (h *StoredObjectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 		)
 		return
 	}
-	body, size, contentType, err := h.client.openStoredObject(
-		r.Context(), r.URL.Path, h.basePath,
-	)
+	body, size, contentType, err := h.client.openStoredObject(r.Context(), key)
 	if err != nil {
 		h.respondError(w, err)
 		return
@@ -100,14 +106,18 @@ func (h *StoredObjectHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) 
 // The whole path is checked before basePath is removed, and basePath is only
 // removed at a segment boundary: with a base of "/plans", "/plans/x" names
 // the key "x" and "/plansx/y" names nothing. A path outside basePath names no
-// object.
+// object, and neither does a key the store cannot hold.
 func servedObjectKey(path, basePath string) (string, bool) {
 	for _, segment := range strings.Split(strings.TrimPrefix(path, "/"), "/") {
 		if segment == "" || segment == "." || segment == ".." {
 			return "", false
 		}
 	}
-	return strings.CutPrefix(path, basePath+"/")
+	key, inside := strings.CutPrefix(path, basePath+"/")
+	if !inside || validateLocalKey(key) != nil {
+		return "", false
+	}
+	return key, true
 }
 
 // respondError maps a failed read to its response. Only an absent object is
@@ -143,18 +153,8 @@ func (h *StoredObjectHandler) setObjectHeaders(
 // openStoredObject opens one stored object for serving and returns its body,
 // size, and content type from a single read.
 func (c *Client) openStoredObject(
-	ctx context.Context, path, basePath string,
+	ctx context.Context, key string,
 ) (io.ReadCloser, int64, string, error) {
-	// A path that cannot name a served object, and a key the store cannot
-	// hold, both name no object. Each is reported as not found, the same as
-	// a key that is simply absent.
-	key, served := servedObjectKey(path, basePath)
-	if !served {
-		return nil, 0, "", errObjectNotFound
-	}
-	if err := validateLocalKey(key); err != nil {
-		return nil, 0, "", errObjectNotFound
-	}
 	if err := c.validate(ctx); err != nil {
 		return nil, 0, "", err
 	}

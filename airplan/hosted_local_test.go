@@ -1,13 +1,13 @@
 package airplan
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -61,8 +61,8 @@ func newHostedLocalFixture(t *testing.T) *hostedLocalFixture {
 
 	seed := newClient("0.0.1", manifest)
 	// unrecorded writes to the same storage through another manifest, so a
-	// sync of the server's manifest finds its upload to add and finds the
-	// upload it deletes to tombstone.
+	// sync of the server's manifest finds uploads to add, enrich, and
+	// tombstone, and protection state to mirror.
 	unrecorded := newClient("0.0.1", filepath.Join(t.TempDir(), "other.jsonl"))
 	fixture := &hostedLocalFixture{
 		storage: storage,
@@ -73,16 +73,43 @@ func newHostedLocalFixture(t *testing.T) *hostedLocalFixture {
 	if _, err := unrecorded.DeleteUpload(ctx, gone.URL); err != nil {
 		t.Fatal(err)
 	}
+	// Protected in the server's manifest, so a manifest purge preview lists
+	// it as protected.
+	protected := upload(seed, "protected.md")
+	if _, err := seed.ProtectUpload(ctx, protected.URL, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Protected without the server's manifest knowing, so a sync plans a
+	// protection record.
+	remotelyProtected := upload(seed, "remotely-protected.md")
+	if _, err := unrecorded.ProtectUpload(ctx, remotelyProtected.URL, ""); err != nil {
+		t.Fatal(err)
+	}
+	// Revised without the server's manifest knowing, so a sync enriches the
+	// standalone record the server holds for it.
+	promoted := upload(seed, "promoted.md")
+	if _, err := unrecorded.CreateDocumentRevision(ctx, CreateDocumentRevisionInput{
+		Target: promoted.URL,
+		Document: DocumentInput{Entry: PageInput{
+			Reader: strings.NewReader("# promoted.md, revised\n"), Path: "promoted.md",
+		}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	fixture.server = newClient("9.9.9", manifest)
 	return fixture
+}
+
+// objectFile returns the path of key's object file.
+func (f *hostedLocalFixture) objectFile(key string) string {
+	return filepath.Join(f.storage, filepath.FromSlash(localObjectPath(key)))
 }
 
 // corrupt replaces key's object file with bytes that are not an object.
 func (f *hostedLocalFixture) corrupt(t *testing.T, key string) {
 	t.Helper()
 
-	path := filepath.Join(f.storage, filepath.FromSlash(localObjectPath(key)))
-	if err := os.WriteFile(path, []byte("not an object file"), 0o600); err != nil {
+	if err := os.WriteFile(f.objectFile(key), []byte("not an object file"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -100,6 +127,41 @@ func (f *hostedLocalFixture) assertNoStoragePath(t *testing.T, what, text string
 		strings.Contains(text, strings.Trim(string(escaped), `"`)) {
 		t.Fatalf("%s exposes the storage directory %q: %s", what, f.storage, text)
 	}
+}
+
+// assertLocalBuckets decodes a JSON document and requires every "bucket"
+// value in it, at any depth, to be the string "local". It returns how many
+// it found, so a caller can tell that a nested bucket was checked rather
+// than dropped.
+func assertLocalBuckets(t *testing.T, what string, document []byte) int {
+	t.Helper()
+
+	var decoded any
+	if err := json.Unmarshal(document, &decoded); err != nil {
+		t.Fatalf("%s is not JSON: %v: %s", what, err, document)
+	}
+	found := 0
+	var walk func(value any)
+	walk = func(value any) {
+		switch value := value.(type) {
+		case map[string]any:
+			for name, field := range value {
+				if name == "bucket" {
+					found++
+					if field != hostedLocalBucket {
+						t.Errorf("%s has bucket %#v, want %q", what, field, hostedLocalBucket)
+					}
+				}
+				walk(field)
+			}
+		case []any:
+			for _, item := range value {
+				walk(item)
+			}
+		}
+	}
+	walk(decoded)
+	return found
 }
 
 // responseLog records every response body a handler sends.
@@ -123,10 +185,10 @@ func (l *responseLog) wrap(next http.Handler) http.Handler {
 	})
 }
 
-func (l *responseLog) String() string {
+func (l *responseLog) all() []string {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	return strings.Join(l.bodies, "\n")
+	return append([]string(nil), l.bodies...)
 }
 
 // A local server's bucket is its absolute storage directory. Hosted REST
@@ -208,6 +270,24 @@ func TestHostedRESTReportsLocalBucketWithoutStoragePath(t *testing.T) {
 		assertBucket("manifest record", record.Bucket)
 	}
 
+	// A dry run changes nothing, so it runs before the upgrades rewrite the
+	// record a sync would otherwise enrich.
+	synced, err := remote.SyncManifest(ctx, SyncManifestOptions{DryRun: true, Prune: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(synced.Added) == 0 || len(synced.Enriched) == 0 ||
+		len(synced.Tombstoned) == 0 || len(synced.Protection) == 0 {
+		t.Fatalf("sync = %+v, want added, enriched, tombstoned, and protection records", synced)
+	}
+	for _, records := range [][]ManifestRecord{
+		synced.Added, synced.Enriched, synced.Tombstoned, synced.Protection,
+	} {
+		for _, record := range records {
+			assertBucket("sync record", record.Bucket)
+		}
+	}
+
 	plan, err := remote.PlanUpgradeDocument(ctx, fixture.seeded[0].URL, UpgradeDocumentOptions{})
 	if err != nil {
 		t.Fatal(err)
@@ -250,38 +330,29 @@ func TestHostedRESTReportsLocalBucketWithoutStoragePath(t *testing.T) {
 		assertBucket("bulk upgrade item result", item.Result.Result.Bucket)
 	}
 
-	synced, err := remote.SyncManifest(ctx, SyncManifestOptions{DryRun: true, Prune: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(synced.Added) == 0 || len(synced.Tombstoned) == 0 {
-		t.Fatalf("sync = %+v, want added and tombstoned records", synced)
-	}
-	for _, records := range [][]ManifestRecord{
-		synced.Added, synced.Enriched, synced.Tombstoned, synced.Protection,
-	} {
-		for _, record := range records {
-			assertBucket("sync record", record.Bucket)
-		}
-	}
-
 	purge, err := remote.PlanPurge(ctx, PurgePlanOptions{All: true})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(purge.Candidates) == 0 {
-		t.Fatalf("purge preview = %+v, want candidates", purge)
+	if len(purge.Candidates) == 0 || len(purge.Protected) == 0 ||
+		len(purge.Versioned) == 0 {
+		t.Fatalf("purge preview = %+v, want candidates, protected, and versioned", purge)
 	}
-	for _, candidate := range purge.Candidates {
-		assertBucket("purge candidate", candidate.Record.Bucket)
+	for _, candidates := range [][]PurgeCandidate{
+		purge.Candidates, purge.Protected, purge.Versioned,
+	} {
+		for _, candidate := range candidates {
+			assertBucket("purge candidate", candidate.Record.Bucket)
+		}
 	}
 
 	// A corrupt object fails with an error that names its file on the
 	// server, and the hosted failure carries none of it.
 	fixture.corrupt(t, fixture.seeded[1].MarkerKey)
+	corrupt := strconv.Quote(fixture.objectFile(fixture.seeded[1].MarkerKey))
 	if _, err := fixture.server.InspectUpload(ctx, fixture.seeded[1].URL); err == nil ||
-		!strings.Contains(err.Error(), fixture.storage) {
-		t.Fatalf("direct inspection of a corrupt upload = %v, want an error naming its file", err)
+		!strings.Contains(err.Error(), corrupt) {
+		t.Fatalf("direct inspection of a corrupt upload = %v, want an error naming %s", err, corrupt)
 	}
 	if _, err := remote.InspectUpload(ctx, fixture.seeded[1].URL); err == nil {
 		t.Fatal("hosted inspection of a corrupt upload succeeded")
@@ -290,14 +361,24 @@ func TestHostedRESTReportsLocalBucketWithoutStoragePath(t *testing.T) {
 		t.Fatal("hosted storage listing with a corrupt object succeeded")
 	}
 
-	body := responses.String()
-	if !strings.Contains(body, `"bucket":"local"`) {
-		t.Fatalf("no hosted response reported the local bucket:\n%s", body)
+	// Every bucket in every response body, at any depth, is the public one.
+	// The typed checks above only see fields the client decodes.
+	buckets := 0
+	for _, body := range responses.all() {
+		if body != "" {
+			buckets += assertLocalBuckets(t, "hosted REST response", []byte(body))
+		}
+		fixture.assertNoStoragePath(t, "hosted REST response", body)
 	}
-	fixture.assertNoStoragePath(t, "hosted REST responses", body)
+	if buckets == 0 {
+		t.Fatal("no hosted response reported a bucket")
+	}
 	encoded, err := json.Marshal(updated)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if assertLocalBuckets(t, "update result", encoded) == 0 {
+		t.Fatalf("update result reported no bucket: %s", encoded)
 	}
 	fixture.assertNoStoragePath(t, "update result", string(encoded))
 }
@@ -353,8 +434,8 @@ func TestHostedMCPReportsLocalBucketWithoutStoragePath(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if !wantError && !bytes.Contains(structured, []byte(`"bucket":"local"`)) {
-			t.Fatalf("%s did not report the local bucket: %s", name, structured)
+		if buckets := assertLocalBuckets(t, name, structured); !wantError && buckets == 0 {
+			t.Fatalf("%s did not report a bucket: %s", name, structured)
 		}
 		return structured
 	}
@@ -374,6 +455,16 @@ func TestHostedMCPReportsLocalBucketWithoutStoragePath(t *testing.T) {
 		"url_or_key": uploaded.URL, "content": "# Hosted, updated\n", "name": "hosted.md",
 	}, false)
 	call("list_uploads", map[string]any{}, false)
+	// Without apply the sync is a dry run, so it runs before the upgrades
+	// rewrite the record it would otherwise enrich.
+	var synced SyncManifestResult
+	if err := json.Unmarshal(call("sync_manifest", map[string]any{"prune": true}, false), &synced); err != nil {
+		t.Fatal(err)
+	}
+	if len(synced.Added) == 0 || len(synced.Enriched) == 0 ||
+		len(synced.Tombstoned) == 0 || len(synced.Protection) == 0 {
+		t.Fatalf("sync = %+v, want added, enriched, tombstoned, and protection records", synced)
+	}
 	call("upgrade_document", map[string]any{"url_or_key": fixture.seeded[0].URL}, false)
 	call("upgrade_document", map[string]any{
 		"url_or_key": fixture.seeded[0].URL, "apply": true,
@@ -401,8 +492,14 @@ func TestHostedMCPReportsLocalBucketWithoutStoragePath(t *testing.T) {
 	if applied.Upgraded != len(upgradeable) || applied.Failed != 0 {
 		t.Fatalf("bulk apply = %+v, want %d upgraded", applied, len(upgradeable))
 	}
-	call("sync_manifest", map[string]any{"prune": true}, false)
-	call("preview_purge", map[string]any{"all": true}, false)
+	var purge PurgePlan
+	if err := json.Unmarshal(call("preview_purge", map[string]any{"all": true}, false), &purge); err != nil {
+		t.Fatal(err)
+	}
+	if len(purge.Candidates) == 0 || len(purge.Protected) == 0 ||
+		len(purge.Versioned) == 0 {
+		t.Fatalf("purge preview = %+v, want candidates, protected, and versioned", purge)
+	}
 
 	fixture.corrupt(t, fixture.seeded[1].MarkerKey)
 	call("inspect_upload", map[string]any{"url_or_key": fixture.seeded[1].URL}, true)
