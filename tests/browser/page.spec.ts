@@ -2546,7 +2546,8 @@ test("rendered page controls work", async ({ context, page }, testInfo) => {
   await expect(page.locator("#rendered").getByText("This fixture verifies")).toBeVisible();
   const toolbar = page.getByRole("navigation", { name: "Document controls" });
   const narrow = testInfo.project.name.startsWith("narrow-");
-  await expect(toolbar).toHaveCSS("justify-content", "flex-end");
+  // Chromium 159 serializes the computed flex-end keyword as flow-end.
+  await expect(toolbar).toHaveCSS("justify-content", /^(flex|flow)-end$/);
   await expect
     .poll(() =>
       toolbar.evaluate((element) =>
