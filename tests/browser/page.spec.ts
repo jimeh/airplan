@@ -2746,6 +2746,14 @@ test("authored disclosures look clickable and keep native behavior", async ({ pa
   await expect(frontmatterSummary).toHaveCSS("outline-style", "solid");
   await expect(frontmatterSummary).toHaveCSS("outline-offset", "-2px");
   await expect(frontmatterSummary).toHaveCSS("margin-left", "0px");
+
+  // Interaction state never reaches print.
+  await page.keyboard.press("Tab");
+  await expect(summary).toBeFocused();
+  await page.emulateMedia({ media: "print" });
+  await expect(summary).toHaveCSS("outline-style", "none");
+  await page.emulateMedia({ media: "screen" });
+  await expect(summary).toHaveCSS("outline-style", "solid");
 });
 
 test("toggling a disclosure keeps its summary in place on a scrolled page", async ({ page }) => {

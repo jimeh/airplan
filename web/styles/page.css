@@ -1024,16 +1024,17 @@ dd {
 /* Native disclosures keep their marker and selectable text; the negative
    inline margin offsets the hover padding so summary text stays aligned. */
 .content summary {
-  max-width: var(--prose-width);
   margin-inline: -0.35rem;
   padding: 0.1rem 0.35rem;
   border-radius: 6px;
   cursor: pointer;
 }
 
+/* A foreground tint stays visible on any surface, including alerts and
+   table rows. Hovering a link inside the summary follows the link instead. */
 @media (hover: hover) {
-  .content summary:hover {
-    background: var(--control-hover);
+  .content summary:hover:not(:has(a:hover)) {
+    background: color-mix(in srgb, currentcolor 8%, transparent);
   }
 }
 
@@ -1050,7 +1051,6 @@ dd {
 }
 
 .frontmatter summary {
-  max-width: none;
   margin: 0;
   border-radius: 0;
   color: var(--muted);
@@ -1843,5 +1843,10 @@ mark {
      The print event handlers provide the cross-browser path. */
   details::details-content {
     content-visibility: visible !important;
+  }
+
+  .content summary {
+    outline: none !important;
+    background: none !important;
   }
 }

@@ -1317,7 +1317,6 @@ dd {
 }
 
 .content summary {
-  max-width: var(--prose-width);
   cursor: pointer;
   border-radius: 6px;
   margin-inline-start: -.35rem;
@@ -1326,8 +1325,8 @@ dd {
 }
 
 @media (hover: hover) {
-  .content summary:hover {
-    background: var(--control-hover);
+  .content summary:hover:not(:has(a:hover)) {
+    background: color-mix(in srgb, currentcolor 8%, transparent);
   }
 }
 
@@ -1348,7 +1347,6 @@ dd {
   cursor: pointer;
   user-select: none;
   border-radius: 0;
-  max-width: none;
   margin: 0;
   padding: .55rem .75rem;
   font-size: .82rem;
@@ -2082,5 +2080,10 @@ mark {
 
   details::details-content {
     content-visibility: visible !important;
+  }
+
+  .content summary {
+    outline: none !important;
+    background: none !important;
   }
 }
