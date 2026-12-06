@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -37,7 +38,8 @@ func TestUpdateMinimumAge(t *testing.T) {
 					body := ""
 					status := http.StatusOK
 					if req.URL.Host == "registry.npmjs.org" {
-						body = `{"dist-tags":{"latest":"11.16.0"},"time":{` +
+						body = `{"dist-tags":{"latest":"11.16.0"},` +
+							`"versions":{"11.15.0":{},"11.16.0":{}},"time":{` +
 							`"11.15.0":"2026-06-01T00:00:00Z",` +
 							`"11.16.0":"` + tc.published.Format(time.RFC3339Nano) + `"}}`
 					} else {
@@ -51,7 +53,7 @@ func TestUpdateMinimumAge(t *testing.T) {
 					}, nil
 				},
 			)}
-			if err := update(now, client, true); err != nil {
+			if err := update(now, client, options{dryRun: true, major: majorFail}); err != nil {
 				t.Fatal(err)
 			}
 			if probed != tc.wantProbe {
@@ -61,14 +63,49 @@ func TestUpdateMinimumAge(t *testing.T) {
 	}
 }
 
-func TestUpdateFailsClosedOnMalformedTime(t *testing.T) {
+func TestUpdateFailsClosedOnIncompleteRegistry(t *testing.T) {
 	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
-	withManifest(t, `{"package":"mermaid","version":"11.15.0",`+
-		`"released_at":"2026-06-01T00:00:00Z"}`)
-	client := registryClient(`{"dist-tags":{"latest":"11.16.0"},` +
-		`"time":{"11.16.0":"not-a-time"}}`)
-	if err := update(now, client, true); err == nil {
-		t.Fatal("malformed registry time was accepted")
+	const currentTime = `"11.15.0":"2026-06-01T00:00:00Z"`
+	for _, tc := range []struct {
+		name    string
+		body    string
+		wantErr string
+	}{
+		{
+			name: "malformed latest time",
+			body: `{"dist-tags":{"latest":"11.16.0"},` +
+				`"versions":{"11.16.0":{}},"time":{"11.16.0":"not-a-time"}}`,
+			wantErr: "malformed registry time for latest release",
+		},
+		{
+			name: "malformed candidate time",
+			body: `{"dist-tags":{"latest":"11.15.0"},` +
+				`"versions":{"11.15.0":{},"11.16.0":{}},` +
+				`"time":{` + currentTime + `,"11.16.0":"not-a-time"}}`,
+			wantErr: "malformed registry time for 11.16.0",
+		},
+		{
+			name: "missing candidate time",
+			body: `{"dist-tags":{"latest":"11.15.0"},` +
+				`"versions":{"11.15.0":{},"11.16.0":{}},"time":{` + currentTime + `}}`,
+			wantErr: "npm registry time is missing for 11.16.0",
+		},
+		{
+			name: "empty versions",
+			body: `{"dist-tags":{"latest":"11.15.0"},` +
+				`"versions":{},"time":{` + currentTime + `}}`,
+			wantErr: "npm registry metadata is incomplete",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withManifest(t, `{"package":"mermaid","version":"11.15.0",`+
+				`"released_at":"2026-06-01T00:00:00Z"}`)
+			err := update(now, registryClient(tc.body),
+				options{dryRun: true, major: majorFail})
+			if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+				t.Fatalf("error = %v, want %q", err, tc.wantErr)
+			}
+		})
 	}
 }
 
@@ -104,7 +141,8 @@ func TestUpdateSelectsEligibleReleaseBehindTooNewLatest(t *testing.T) {
 			body := ""
 			status := http.StatusOK
 			if req.URL.Host == "registry.npmjs.org" {
-				body = `{"dist-tags":{"latest":"11.16.0"},"time":{` +
+				body = `{"dist-tags":{"latest":"11.16.0"},` +
+					`"versions":{"11.14.0":{},"11.15.0":{},"11.16.0":{}},"time":{` +
 					`"11.14.0":"2026-06-01T00:00:00Z",` +
 					`"11.15.0":"` + now.Add(-72*time.Hour).Format(time.RFC3339Nano) + `",` +
 					`"11.16.0":"` + now.Add(-24*time.Hour).Format(time.RFC3339Nano) + `"}}`
@@ -119,7 +157,7 @@ func TestUpdateSelectsEligibleReleaseBehindTooNewLatest(t *testing.T) {
 			}, nil
 		},
 	)}
-	if err := update(now, client, true); err != nil {
+	if err := update(now, client, options{dryRun: true, major: majorFail}); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(probedURL, "mermaid@11.15.0/") {
@@ -127,38 +165,149 @@ func TestUpdateSelectsEligibleReleaseBehindTooNewLatest(t *testing.T) {
 	}
 }
 
-func TestUpdateSelectsEligibleReleaseWithinCurrentMajor(t *testing.T) {
+func TestUpdateNewerMajorPolicy(t *testing.T) {
 	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
+	eligibleAt := now.Add(-72 * time.Hour).Format(time.RFC3339Nano)
+	tooNewAt := now.Add(-24 * time.Hour).Format(time.RFC3339Nano)
+	for _, tc := range []struct {
+		name      string
+		current   string
+		major12At string
+		policy    majorPolicy
+		wantProbe string
+		wantMajor string
+	}{
+		{
+			name: "fail updates same major then reports major", current: "11.14.0",
+			major12At: eligibleAt, policy: majorFail,
+			wantProbe: "11.15.0", wantMajor: "12.0.0",
+		},
+		{
+			name: "fail reports major without same-major update", current: "11.15.0",
+			major12At: eligibleAt, policy: majorFail, wantMajor: "12.0.0",
+		},
+		{
+			name: "fail ignores major inside minimum age", current: "11.14.0",
+			major12At: tooNewAt, policy: majorFail, wantProbe: "11.15.0",
+		},
+		{
+			name: "warn updates same major without failing", current: "11.14.0",
+			major12At: eligibleAt, policy: majorWarn, wantProbe: "11.15.0",
+		},
+		{
+			name: "allow crosses to newest eligible major", current: "11.14.0",
+			major12At: eligibleAt, policy: majorAllow, wantProbe: "12.0.0",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			withManifest(t, `{"package":"mermaid","version":"`+tc.current+`",`+
+				`"released_at":"2026-06-01T00:00:00Z"}`)
+			probedURL := ""
+			client := registryProbeClient(
+				newerMajorRegistry(eligibleAt, tc.major12At, tooNewAt), &probedURL,
+			)
+
+			err := update(now, client, options{dryRun: true, major: tc.policy})
+
+			var majorErr *newerMajorError
+			if tc.wantMajor == "" {
+				if err != nil {
+					t.Fatal(err)
+				}
+			} else if !errors.As(err, &majorErr) || majorErr.version != tc.wantMajor {
+				t.Fatalf("error = %v, want newer major %s", err, tc.wantMajor)
+			}
+			wantURL := ""
+			if tc.wantProbe != "" {
+				wantURL = "https://cdn.jsdelivr.net/npm/mermaid@" + tc.wantProbe +
+					"/dist/mermaid.esm.min.mjs"
+			}
+			if probedURL != wantURL {
+				t.Fatalf("probed URL = %q, want %q", probedURL, wantURL)
+			}
+		})
+	}
+}
+
+func TestUpdateFailWritesSameMajorBeforeReportingMajor(t *testing.T) {
+	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
+	eligibleAt := now.Add(-72 * time.Hour).Format(time.RFC3339Nano)
 	withManifest(t, `{"package":"mermaid","version":"11.14.0",`+
 		`"released_at":"2026-06-01T00:00:00Z"}`)
 	probedURL := ""
-	client := &http.Client{Transport: roundTripFunc(
-		func(req *http.Request) (*http.Response, error) {
-			body := ""
-			status := http.StatusOK
-			if req.URL.Host == "registry.npmjs.org" {
-				body = `{"dist-tags":{"latest":"12.0.0"},"time":{` +
-					`"11.14.0":"2026-06-01T00:00:00Z",` +
-					`"11.15.0":"` +
-					now.Add(-72*time.Hour).Format(time.RFC3339Nano) + `",` +
-					`"12.0.0":"` +
-					now.Add(-72*time.Hour).Format(time.RFC3339Nano) + `"}}`
-			} else {
-				probedURL = req.URL.String()
-				status = http.StatusPartialContent
-			}
-			return &http.Response{
-				StatusCode: status,
-				Status:     http.StatusText(status),
-				Body:       io.NopCloser(strings.NewReader(body)),
-			}, nil
-		},
-	)}
-	if err := update(now, client, true); err != nil {
-		t.Fatal(err)
+	client := registryProbeClient(
+		newerMajorRegistry(eligibleAt, eligibleAt, eligibleAt), &probedURL,
+	)
+	var applied []string
+	record := func(_ map[string][]byte, _ string, next release) error {
+		applied = append(applied, next.raw)
+		return nil
+	}
+
+	err := update(now, client, options{major: majorFail, apply: record})
+
+	if len(applied) != 1 || applied[0] != "11.15.0" {
+		t.Fatalf("applied = %q, want same-major [11.15.0]", applied)
+	}
+	var majorErr *newerMajorError
+	if !errors.As(err, &majorErr) || majorErr.version != "12.1.0" {
+		t.Fatalf("error = %v, want newer major 12.1.0", err)
+	}
+}
+
+func TestUpdateFailedApplyStillReportsMajor(t *testing.T) {
+	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
+	eligibleAt := now.Add(-72 * time.Hour).Format(time.RFC3339Nano)
+	tooNewAt := now.Add(-24 * time.Hour).Format(time.RFC3339Nano)
+	withManifest(t, `{"package":"mermaid","version":"11.14.0",`+
+		`"released_at":"2026-06-01T00:00:00Z"}`)
+	probedURL := ""
+	client := registryProbeClient(
+		newerMajorRegistry(eligibleAt, eligibleAt, tooNewAt), &probedURL,
+	)
+	errApply := errors.New("apply failed")
+	failing := func(map[string][]byte, string, release) error { return errApply }
+
+	err := update(now, client, options{major: majorFail, apply: failing})
+
+	if !errors.Is(err, errApply) {
+		t.Fatalf("error = %v, want apply failure", err)
+	}
+	var majorErr *newerMajorError
+	if !errors.As(err, &majorErr) || majorErr.version != "12.0.0" {
+		t.Fatalf("error = %v, want newer major 12.0.0", err)
+	}
+}
+
+func TestUpdateIgnoresWithdrawnReleases(t *testing.T) {
+	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
+	eligibleAt := now.Add(-72 * time.Hour).Format(time.RFC3339Nano)
+	withManifest(t, `{"package":"mermaid","version":"11.14.0",`+
+		`"released_at":"2026-06-01T00:00:00Z"}`)
+	probedURL := ""
+	// 11.16.0 and 12.0.0 keep eligible timestamps after being withdrawn.
+	client := registryProbeClient(`{"dist-tags":{"latest":"11.15.0"},`+
+		`"versions":{"11.14.0":{},"11.15.0":{}},"time":{`+
+		`"11.14.0":"2026-06-01T00:00:00Z",`+
+		`"11.15.0":"`+eligibleAt+`",`+
+		`"11.16.0":"`+eligibleAt+`",`+
+		`"12.0.0":"`+eligibleAt+`"}}`, &probedURL)
+
+	if err := update(now, client, options{dryRun: true, major: majorFail}); err != nil {
+		t.Fatalf("withdrawn release was reported: %v", err)
 	}
 	if !strings.Contains(probedURL, "mermaid@11.15.0/") {
-		t.Fatalf("probed URL = %q, want same-major 11.15.0", probedURL)
+		t.Fatalf("probed URL = %q, want published 11.15.0", probedURL)
+	}
+}
+
+func TestMajorPolicySet(t *testing.T) {
+	var policy majorPolicy
+	if err := policy.Set("allow"); err != nil || policy != majorAllow {
+		t.Fatalf("Set(allow) = %v, policy %q", err, policy)
+	}
+	if err := policy.Set("cross"); err == nil {
+		t.Fatal("unknown major policy was accepted")
 	}
 }
 
@@ -293,6 +442,40 @@ func withManifest(t *testing.T, contents string) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = os.Chdir(old) })
+}
+
+// newerMajorRegistry returns registry metadata with an eligible 11.15.0, the
+// given 12.0.0 and 12.1.0 publish times, and an eligible 13.0.0 prerelease.
+func newerMajorRegistry(eligibleAt, major12At, minor12At string) string {
+	return `{"dist-tags":{"latest":"12.1.0"},` +
+		`"versions":{"11.14.0":{},"11.15.0":{},"12.0.0":{},"12.1.0":{},` +
+		`"13.0.0-beta.1":{}},"time":{` +
+		`"11.14.0":"2026-06-01T00:00:00Z",` +
+		`"11.15.0":"` + eligibleAt + `",` +
+		`"12.0.0":"` + major12At + `",` +
+		`"12.1.0":"` + minor12At + `",` +
+		`"13.0.0-beta.1":"` + eligibleAt + `"}}`
+}
+
+// registryProbeClient serves body as registry metadata and records the CDN
+// probe URL.
+func registryProbeClient(body string, probedURL *string) *http.Client {
+	return &http.Client{Transport: roundTripFunc(
+		func(req *http.Request) (*http.Response, error) {
+			status := http.StatusOK
+			responseBody := body
+			if req.URL.Host != "registry.npmjs.org" {
+				*probedURL = req.URL.String()
+				status = http.StatusPartialContent
+				responseBody = ""
+			}
+			return &http.Response{
+				StatusCode: status,
+				Status:     http.StatusText(status),
+				Body:       io.NopCloser(strings.NewReader(responseBody)),
+			}, nil
+		},
+	)}
 }
 
 func registryClient(body string) *http.Client {

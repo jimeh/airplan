@@ -3,7 +3,7 @@
 How _our_ implementation of [SPEC.md](SPEC.md) is built: language,
 dependencies, code structure, repo deliverables, phasing, and
 testing. Behavior is defined exclusively by the spec; nothing here
-may contradict it. Targets spec version 0.63.0.
+may contradict it. Targets spec version 0.64.0.
 
 ---
 
@@ -238,7 +238,8 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   `mermaid` fences ahead of Chroma and emits escaped source containers. The
   built-in template bakes a document-specific Mermaid module into its
   conditional script, imports the generated exact module URL, initializes
-  Mermaid's `base` theme with explicit variables, and serially renders only the
+  Mermaid's `base` theme with explicit variables and the classic look (which
+  those palettes target), and serially renders only the
   two assigned slot themes plus fixed GitHub Light print output at startup.
   Theme-ID caches, a latest-request guard, and per-theme failures make lazy
   switching race-safe while the synchronous print path uses prepared output.
@@ -251,11 +252,13 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   continuous zoom curve, while the shared pointer path combines one-finger pan
   with midpoint-anchored two-finger pinch zoom. Pointer-opened viewers suppress
   Safari's keyboard-only canvas focus ring until keyboard input resumes. It keeps
-  an open clone synchronized with theme swaps while retaining its view. The pin manifest
-  under `internal/deps` generates exported
-  constants; a networked updater observes a 72-hour minimum age, stays within
-  the current major, verifies jsDelivr, and refreshes generated/rendered
-  artifacts. Dependency-only updates do not alter this document or SPEC.md.
+  an open clone synchronized with theme swaps while retaining its view. The pin
+  manifest under `internal/deps` generates exported constants; a networked
+  updater observes a 72-hour minimum age, stays within the current major unless
+  run with `-major=allow`, verifies jsDelivr, and refreshes generated/rendered
+  artifacts. By default an eligible newer major fails the run after any
+  same-major update is written; dry runs write nothing. Dependency-only updates
+  do not alter this document or SPEC.md.
 - Built-in document and collection templates share authored TypeScript and CSS
   for base styling, early theme selection, runtime theme behavior, and
   theme-control markup. `web/build.ts` uses explicit Bun browser targets and

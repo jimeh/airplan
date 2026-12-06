@@ -125,6 +125,11 @@ coverage has no equivalent local task on non-Windows hosts.
   go:embed. `generate:web:check` byte-compares a temporary rebuild. Mermaid is the
   only airplan-managed external load and is conditional. Update its pin with
   `mise run update:mermaid`; dependency-only updates never bump SPEC.md. The
+  updater fails when an eligible newer major exists, after writing any
+  same-major update. Review that major's breaking changes and its effect on
+  `web/src/mermaid.ts`, then cross it with
+  `mise run update:mermaid -- -major=allow`. The weekly workflow uses
+  `-major=warn` to propose same-major updates and fails in a final dry run. The
   exact Mermaid version is also a development dependency for the real-runtime
   browser test. The updater changes the manifest, package pin, Bun lockfile,
   generated Go, and render goldens as one transaction.

@@ -480,9 +480,11 @@ try {
         mermaid.initialize({
           startOnLoad: false,
           securityLevel: "strict",
+          suppressErrorRendering: true,
           secure: ["theme", "themeVariables", "themeCSS", "darkMode"],
           theme: "base",
-          themeVariables: variables
+          themeVariables: variables,
+          look: "classic"
         });
       } catch (error) {
         failedVariants.forEach((failures, index) => {

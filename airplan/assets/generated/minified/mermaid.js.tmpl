@@ -305,9 +305,11 @@ try {
         n.initialize({
           startOnLoad: !1,
           securityLevel: "strict",
+          suppressErrorRendering: !0,
           secure: ["theme", "themeVariables", "themeCSS", "darkMode"],
           theme: "base",
-          themeVariables: V
+          themeVariables: V,
+          look: "classic"
         });
       } catch (h) {
         G.forEach((C, f) => {

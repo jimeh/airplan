@@ -93,7 +93,7 @@ description = "Check .go-version matches the go.mod Go directive"
 run = "go run ./internal/cmd/checkgoversion"
 
 [tasks."update:mermaid"]
-description = "Update the pinned Mermaid release after its minimum age"
+description = "Update the pinned Mermaid release after its minimum age; fail on a newer major unless -major=allow"
 run = "go run ./internal/cmd/updatemermaid"
 
 [tasks.lint]
