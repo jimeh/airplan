@@ -34,18 +34,56 @@ exposes:
 - unauthenticated liveness at `/healthz`; and
 - the authoritative OpenAPI 3.0.3 schema at `/openapi.yaml`.
 
-With a `local` profile, `serve` additionally serves the stored objects for
-anonymous `GET` and `HEAD` requests, with no bearer token. Each object is
+With a `local` profile (always) or an `s3` profile with `--serve-objects`
+(`AIRPLAN_SERVER_SERVE_OBJECTS=true`), `serve` additionally serves the stored
+objects for anonymous `GET` and `HEAD` requests, with no bearer token. This
+lets an `s3` deployment proxy object reads from a private bucket through
+`airplan serve` instead of exposing the bucket publicly. Each object is
 served at exactly the path its printed URL names: `/<key>`, or
-`/plans/<key>` when `public_base_url` is `https://example.com/plans`. In the
-official image, set `AIRPLAN_STORAGE_DIR` to a location inside the state volume
-such as `/var/lib/airplan/storage`. Point the reverse proxy that serves your
-`public_base_url` at the server and forward the full request path unchanged;
-a proxy that strips the base path breaks every link. Paths that start with
-`api`, `healthz`, `mcp`, or `openapi.yaml` stay fixed routes, so every
-operation on a `local` profile rejects a `key_prefix` or `public_base_url`
-path whose first segment is one of them. A `key_prefix` of `api` is fine
-beneath a base path such as `/plans`.
+`/plans/<key>` when `public_base_url` is `https://example.com/plans`. On `s3`,
+set `public_base_url` to the proxy's public address when you want shareable
+links: if `public_base_url` is omitted, `--serve-objects` serves objects at
+`/<key>` while printed URLs still use `<endpoint>/<bucket>/<key>` (which will
+fail against a private bucket). When `key_prefix` is set, only keys beneath
+`<key_prefix>/` are served and keys outside it return `404`; when `key_prefix`
+is empty, anonymous reads can reach any object readable by the configured S3
+credentials (excluding the four control filenames withheld under
+`--hide-markers`), so deployments sharing a bucket must configure a dedicated
+`key_prefix` or use a dedicated bucket to isolate anonymous reads. In the
+official image with `local`, set `AIRPLAN_STORAGE_DIR` to a location inside the
+state volume such as `/var/lib/airplan/storage`. Point the reverse proxy that
+serves your `public_base_url` at the server and forward the full request path
+unchanged; a proxy that strips the base path breaks every link. Paths that start
+with `api`, `healthz`, `mcp`, or `openapi.yaml` stay fixed routes, so `local`
+profiles and `s3` profiles with `--serve-objects` reject a `key_prefix` or
+`public_base_url` path whose first segment is one of them. A `key_prefix` of
+`api` is fine beneath a base path such as `/plans`. `--serve-objects=false` is
+rejected for `local` profiles.
+
+When object serving is active (`local` or `s3 --serve-objects`), optional
+hardening flags control what is exposed and which headers are emitted:
+
+- `--hide-markers` (`AIRPLAN_SERVER_HIDE_MARKERS=true`): withholds ownership
+  markers (`.airplan.json`, `.airplan-collection.json`), purge-protection
+  sentinels (`.airplan-protected.json`), and revision-index metadata
+  (`.airplan-versions.json`) with a `404` before consulting storage.
+  `.airplan-changes.diff` remains served so published revision diff links keep
+  working (client-side revision-history pickers on rendered pages are disabled
+  while `.airplan-versions.json` returns `404`).
+- `--object-security-headers` (`AIRPLAN_SERVER_OBJECT_SECURITY_HEADERS=true`):
+  sets `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer`, and
+  — when `indexable` is `false` — `X-Robots-Tag: noindex, nofollow` on every
+  object response, including `404` and `405`.
+- `--object-sandbox-csp` (`AIRPLAN_SERVER_OBJECT_SANDBOX_CSP=true`): sets
+  `Content-Security-Policy: sandbox allow-scripts allow-popups allow-downloads`
+  on every object response, including `404` and `405`. Because this omits
+  `allow-same-origin`, sandboxed pages execute in an opaque origin: it isolates
+  served content from `/api` and `/mcp` on the same origin, but per
+  [SPEC.md section 10](../SPEC.md#10-security--privacy-notes), a sandbox CSP has
+  compatibility trade-offs for authored HTML, custom scripts, Mermaid,
+  same-origin `localStorage` preferences, and `.airplan-versions.json`
+  revision discovery. Test your authored pages and Mermaid diagrams with it
+  enabled before turning it on in production.
 
 Uploaded pages then share an origin with `/api` and `/mcp`. Both authenticate
 only with the bearer token, which a browser never attaches on its own, and
@@ -266,14 +304,18 @@ utility, credentials, config, token, or in-image healthcheck.
 An explicit flag wins over its environment fallback, followed by the native
 default:
 
-| Concern                | Flag                   | Environment fallback                         |
-| ---------------------- | ---------------------- | -------------------------------------------- |
-| Listen address         | `--listen`             | `AIRPLAN_SERVER_HOST`, `AIRPLAN_SERVER_PORT` |
-| Non-loopback consent   | `--allow-non-loopback` | `AIRPLAN_SERVER_ALLOW_NON_LOOPBACK`          |
-| Token file             | `--token-file`         | `AIRPLAN_SERVER_TOKEN_FILE`                  |
-| Hosted MCP origins     | `--allowed-origin`     | `AIRPLAN_SERVER_ALLOWED_ORIGINS`             |
-| Upload spool directory | `--temp-dir`           | `AIRPLAN_SERVER_TEMP_DIR`                    |
-| Log level              | `--log-level`          | `AIRPLAN_SERVER_LOG_LEVEL`                   |
+| Concern                | Flag                        | Environment fallback                         |
+| ---------------------- | --------------------------- | -------------------------------------------- |
+| Listen address         | `--listen`                  | `AIRPLAN_SERVER_HOST`, `AIRPLAN_SERVER_PORT` |
+| Non-loopback consent   | `--allow-non-loopback`      | `AIRPLAN_SERVER_ALLOW_NON_LOOPBACK`          |
+| Token file             | `--token-file`              | `AIRPLAN_SERVER_TOKEN_FILE`                  |
+| Hosted MCP origins     | `--allowed-origin`          | `AIRPLAN_SERVER_ALLOWED_ORIGINS`             |
+| Upload spool directory | `--temp-dir`                | `AIRPLAN_SERVER_TEMP_DIR`                    |
+| Log level              | `--log-level`               | `AIRPLAN_SERVER_LOG_LEVEL`                   |
+| Object proxy serving   | `--serve-objects`           | `AIRPLAN_SERVER_SERVE_OBJECTS`               |
+| Hide control markers   | `--hide-markers`            | `AIRPLAN_SERVER_HIDE_MARKERS`                |
+| Object security header | `--object-security-headers` | `AIRPLAN_SERVER_OBJECT_SECURITY_HEADERS`     |
+| Object sandbox CSP     | `--object-sandbox-csp`      | `AIRPLAN_SERVER_OBJECT_SANDBOX_CSP`          |
 
 `AIRPLAN_SERVER_TOKEN` is the alternative token-value source. Do not set it
 together with a resolved token file. The origins environment value is a

@@ -961,28 +961,43 @@ every outgoing `bucket` through `serverSafeBucket`, which reports `local` for
 a local server and leaves an S3 bucket unchanged. CLI output and stdio MCP
 keep the absolute path.
 
-`airplan serve` serves those objects on its own listener through
-`StoredObjectHandler` (`airplan/object_handler.go`), which exists only for
-the local backend and reads a key through the client's storage: one open
+`airplan serve` serves stored objects on its own listener through
+`StoredObjectHandler` (`airplan/object_handler.go`), which is always active for
+the `local` backend and opt-in for the `s3` backend (`--serve-objects` /
+`AIRPLAN_SERVER_SERVE_OBJECTS`) via `NewStoredObjectHandlerWithOptions` and
+`StoredObjectOptions`. `NewStoredObjectHandler` preserves the zero-option
+`local`-only constructor. It reads a key through the client's storage: one open
 yields the body, its size, and its content type. It derives the key from the
-path before it looks at the method, so a path that cannot name an object is
-a 404 for every method, and any method other than GET or HEAD on an object
-path is a 405 without a lookup. Every path that names no object is the same
-404, and a corrupt or key-mismatched object file is a 500.
+path before it looks at the method, enforces `key_prefix` segment-boundary
+confinement before touching storage, and optionally withholds control objects
+(`HideMarkers`: `.airplan.json`, `.airplan-collection.json`,
+`.airplan-protected.json`, and `.airplan-versions.json`, while keeping
+`.airplan-changes.diff` served) with `404`. So a path that cannot name an
+object or is withheld is a 404 for every method, and any method other than GET
+or HEAD on an object path is a 405 without a lookup. Every path that names no
+object is the same 404; S3 `NoSuchKey`, `NotFound`, `NoSuchBucket`, and HTTP
+404 responses map to `errObjectNotFound`, while corrupt local files or genuine
+S3 failures return `500` without leaking credentials, endpoints, or paths.
+Optional `SecurityHeaders` and `SandboxCSP` policies apply headers at request
+entry so 200, 404, 405, and 500 responses all carry them when enabled while
+preserving zero-option behavior by default.
 The handler checks the whole decoded request path for empty, `.`, and `..`
-segments first, then removes the decoded `public_base_url` path only at a
-segment boundary to find the key, so an object is served at exactly the path
-its printed URL names. The CLI routes by first path segment: reserved
+segments first, removes the decoded `public_base_url` path only at a
+segment boundary to find the key, and enforces any normalized `key_prefix`, so an
+object is served at exactly the path its printed URL names. The CLI routes by
+first path segment: reserved
 segments go to the serve mux and everything else goes to the object handler.
 The split happens before the mux, and a path holding a `.` or `..` segment or
 a repeated separator always goes to the object handler, because the mux
 answers such a path with a redirect, which would turn an object request into a
 request for a different key. A single trailing slash is left to the mux, which
 registers routes with one such as `/mcp/`. `airplan.IsReservedServeSegment`
-holds the one reserved list, which `Config.validateLocal` also uses to reject
+holds the one reserved list, which `Config.ValidateServedPrefix` uses to reject
 a served prefix (the `public_base_url` path joined with `key_prefix`) whose
-first segment is reserved. Client construction runs that validation, so every
-storage-backed operation refuses such a prefix, not only `serve`.
+first segment is reserved — called during `local` validation and by `serve`
+when object serving is enabled on `s3`. Client construction runs `local`
+validation, so every storage-backed `local` operation refuses such a prefix, not
+only `serve`.
 
 The service owns its manifest. A direct-storage client and `serve` use the same
 platform default or global override and coordinate appends with the existing

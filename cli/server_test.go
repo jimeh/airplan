@@ -107,6 +107,10 @@ func TestResolveServeOptionsDefaults(t *testing.T) {
 	if opts.allowNonLoopback {
 		t.Fatal("non-loopback acknowledgement enabled by default")
 	}
+	if opts.serveObjects || opts.serveObjectsSet || opts.hideMarkers ||
+		opts.objectSecurityHeaders || opts.objectSandboxCSP {
+		t.Fatalf("unexpected object serving defaults: %+v", opts)
+	}
 	if opts.tokenFile != "" || len(opts.allowedOrigins) != 0 ||
 		opts.tempDir != "" {
 		t.Fatalf("unexpected defaults: %+v", opts)
@@ -124,6 +128,10 @@ func TestResolveServeOptionsEnvironment(t *testing.T) {
 		"https://one.example, https://two.example",
 	)
 	t.Setenv("AIRPLAN_SERVER_TEMP_DIR", "/var/tmp/airplan")
+	t.Setenv("AIRPLAN_SERVER_SERVE_OBJECTS", "true")
+	t.Setenv("AIRPLAN_SERVER_HIDE_MARKERS", "true")
+	t.Setenv("AIRPLAN_SERVER_OBJECT_SECURITY_HEADERS", "true")
+	t.Setenv("AIRPLAN_SERVER_OBJECT_SANDBOX_CSP", "true")
 
 	opts := &serveOptions{}
 	command := newServeCmdWithOptions(opts)
@@ -135,6 +143,10 @@ func TestResolveServeOptionsEnvironment(t *testing.T) {
 	}
 	if !opts.allowNonLoopback {
 		t.Fatal("non-loopback acknowledgement was not enabled")
+	}
+	if !opts.serveObjects || !opts.serveObjectsSet || !opts.hideMarkers ||
+		!opts.objectSecurityHeaders || !opts.objectSandboxCSP {
+		t.Fatalf("object serving env options not resolved: %+v", opts)
 	}
 	if opts.tokenFile != "/run/secrets/airplan-token" {
 		t.Fatalf("token file = %q", opts.tokenFile)
@@ -162,15 +174,23 @@ func TestResolveServeOptionsFlagPrecedence(t *testing.T) {
 		"https://environment.example",
 	)
 	t.Setenv("AIRPLAN_SERVER_TEMP_DIR", "/environment/tmp")
+	t.Setenv("AIRPLAN_SERVER_SERVE_OBJECTS", "true")
+	t.Setenv("AIRPLAN_SERVER_HIDE_MARKERS", "true")
+	t.Setenv("AIRPLAN_SERVER_OBJECT_SECURITY_HEADERS", "true")
+	t.Setenv("AIRPLAN_SERVER_OBJECT_SANDBOX_CSP", "true")
 
 	opts := &serveOptions{}
 	command := newServeCmdWithOptions(opts)
 	for name, value := range map[string]string{
-		"listen":             "localhost:7070",
-		"allow-non-loopback": "false",
-		"token-file":         "/flag/token",
-		"allowed-origin":     "https://flag.example",
-		"temp-dir":           "/flag/tmp",
+		"listen":                  "localhost:7070",
+		"allow-non-loopback":      "false",
+		"token-file":              "/flag/token",
+		"allowed-origin":          "https://flag.example",
+		"temp-dir":                "/flag/tmp",
+		"serve-objects":           "false",
+		"hide-markers":            "false",
+		"object-security-headers": "false",
+		"object-sandbox-csp":      "false",
 	} {
 		if err := command.Flags().Set(name, value); err != nil {
 			t.Fatalf("set %s: %v", name, err)
@@ -181,7 +201,10 @@ func TestResolveServeOptionsFlagPrecedence(t *testing.T) {
 	}
 	if opts.listen != "localhost:7070" || opts.allowNonLoopback ||
 		opts.tokenFile != "/flag/token" ||
-		opts.tempDir != "/flag/tmp" {
+		opts.tempDir != "/flag/tmp" ||
+		opts.serveObjects || !opts.serveObjectsSet ||
+		opts.hideMarkers || opts.objectSecurityHeaders ||
+		opts.objectSandboxCSP {
 		t.Fatalf("resolved options = %+v", opts)
 	}
 	if len(opts.allowedOrigins) != 1 ||
@@ -239,6 +262,30 @@ func TestResolveServeOptionsRejectsInvalidEnvironment(t *testing.T) {
 		{
 			name:        "invalid boolean",
 			environment: "AIRPLAN_SERVER_ALLOW_NON_LOOPBACK",
+			value:       "1",
+		},
+		{
+			name:        "invalid serve objects boolean",
+			environment: "AIRPLAN_SERVER_SERVE_OBJECTS",
+			value:       "1",
+		},
+		{
+			name:        "empty serve objects boolean",
+			environment: "AIRPLAN_SERVER_SERVE_OBJECTS",
+		},
+		{
+			name:        "invalid hide markers boolean",
+			environment: "AIRPLAN_SERVER_HIDE_MARKERS",
+			value:       "yes",
+		},
+		{
+			name:        "invalid security headers boolean",
+			environment: "AIRPLAN_SERVER_OBJECT_SECURITY_HEADERS",
+			value:       "1",
+		},
+		{
+			name:        "invalid sandbox csp boolean",
+			environment: "AIRPLAN_SERVER_OBJECT_SANDBOX_CSP",
 			value:       "1",
 		},
 		{
@@ -302,6 +349,11 @@ func unsetServerEnvironment(t *testing.T) {
 		"AIRPLAN_SERVER_TOKEN_FILE",
 		"AIRPLAN_SERVER_ALLOWED_ORIGINS",
 		"AIRPLAN_SERVER_TEMP_DIR",
+		"AIRPLAN_SERVER_LOG_LEVEL",
+		"AIRPLAN_SERVER_SERVE_OBJECTS",
+		"AIRPLAN_SERVER_HIDE_MARKERS",
+		"AIRPLAN_SERVER_OBJECT_SECURITY_HEADERS",
+		"AIRPLAN_SERVER_OBJECT_SANDBOX_CSP",
 	} {
 		value, exists := os.LookupEnv(name)
 		if err := os.Unsetenv(name); err != nil {

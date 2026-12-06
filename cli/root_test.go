@@ -780,6 +780,7 @@ func isolateEnv(t *testing.T) {
 	t.Setenv("XDG_STATE_HOME", t.TempDir())
 	t.Setenv("AWS_MAX_ATTEMPTS", "1")
 	t.Setenv("AWS_EC2_METADATA_DISABLED", "true")
+	unsetServerEnvironment(t)
 }
 
 func assertOneJSONLine(t *testing.T, stdout string) {

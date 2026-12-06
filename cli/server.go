@@ -22,15 +22,20 @@ import (
 )
 
 type serveOptions struct {
-	config           string
-	profile          string
-	listen           string
-	tokenFile        string
-	allowedOrigins   []string
-	tempDir          string
-	logLevel         string
-	allowNonLoopback bool
-	maxFiles         int
+	config                string
+	profile               string
+	listen                string
+	tokenFile             string
+	allowedOrigins        []string
+	tempDir               string
+	logLevel              string
+	allowNonLoopback      bool
+	maxFiles              int
+	serveObjects          bool
+	serveObjectsSet       bool
+	hideMarkers           bool
+	objectSecurityHeaders bool
+	objectSandboxCSP      bool
 }
 
 func newServeCmd() *cobra.Command {
@@ -66,6 +71,17 @@ func newServeCmdWithOptions(opts *serveOptions) *cobra.Command {
 		"acknowledge non-loopback serving requires trusted reverse-proxy TLS")
 	flags.IntVar(&opts.maxFiles, "max-files", airplan.DefaultMaxFiles,
 		"document bundle item and collection file count limit; must be positive")
+	flags.BoolVar(&opts.serveObjects, "serve-objects", false,
+		"serve stored objects for anonymous GET and HEAD requests "+
+			"(default: true for local, false for s3)")
+	flags.BoolVar(&opts.hideMarkers, "hide-markers", false,
+		"withhold ownership markers, protection sentinels, and revision-index "+
+			"metadata from served objects")
+	flags.BoolVar(&opts.objectSecurityHeaders, "object-security-headers", false,
+		"set X-Content-Type-Options, Referrer-Policy, and X-Robots-Tag headers "+
+			"on served object responses")
+	flags.BoolVar(&opts.objectSandboxCSP, "object-sandbox-csp", false,
+		"set a sandbox Content-Security-Policy header on served object responses")
 	return cmd
 }
 
@@ -100,6 +116,15 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 		cfg.EffectiveBackend() != airplan.BackendLocal {
 		return errors.New("airplan serve requires an s3 or local backend profile")
 	}
+	serveObjects := opts.serveObjects
+	if !opts.serveObjectsSet {
+		serveObjects = cfg.EffectiveBackend() == airplan.BackendLocal
+	}
+	if cfg.EffectiveBackend() == airplan.BackendLocal && !serveObjects {
+		return errors.New(
+			"airplan: --serve-objects cannot be disabled for a local backend",
+		)
+	}
 	client, err := airplan.New(cmd.Context(), cfg)
 	if err != nil {
 		return err
@@ -107,12 +132,24 @@ func runServe(cmd *cobra.Command, opts *serveOptions) error {
 	if err := client.StorageReady(cmd.Context()); err != nil {
 		return err
 	}
-	// A local profile serves its stored objects on the same listener. The S3
-	// backend leaves objects nil: its bucket is served by the storage
-	// provider, not by this server.
+	// A local profile always serves stored objects on the same listener, and
+	// an s3 profile can opt in via --serve-objects. Validate the served prefix
+	// for s3 just as validateLocal does before constructing the object handler.
 	var objects http.Handler
-	if cfg.EffectiveBackend() == airplan.BackendLocal {
-		handler, err := airplan.NewStoredObjectHandler(client)
+	if serveObjects {
+		if cfg.EffectiveBackend() == airplan.BackendS3 {
+			if err := cfg.ValidateServedPrefix(); err != nil {
+				return err
+			}
+		}
+		handler, err := airplan.NewStoredObjectHandlerWithOptions(
+			client,
+			airplan.StoredObjectOptions{
+				HideMarkers:     opts.hideMarkers,
+				SecurityHeaders: opts.objectSecurityHeaders,
+				SandboxCSP:      opts.objectSandboxCSP,
+			},
+		)
 		if err != nil {
 			return err
 		}
@@ -203,17 +240,11 @@ func resolveServeOptions(cmd *cobra.Command, opts *serveOptions) error {
 		}
 		opts.listen = net.JoinHostPort(host, strconv.Itoa(port))
 	}
-	if !flags.Changed("allow-non-loopback") {
-		value, ok := os.LookupEnv("AIRPLAN_SERVER_ALLOW_NON_LOOPBACK")
-		if ok {
-			parsed, err := parseServerBool(
-				"AIRPLAN_SERVER_ALLOW_NON_LOOPBACK", value,
-			)
-			if err != nil {
-				return err
-			}
-			opts.allowNonLoopback = parsed
-		}
+	if _, err := resolveServerBoolOption(
+		cmd, "allow-non-loopback", "AIRPLAN_SERVER_ALLOW_NON_LOOPBACK",
+		&opts.allowNonLoopback,
+	); err != nil {
+		return err
 	}
 	if !flags.Changed("token-file") {
 		opts.tokenFile = os.Getenv("AIRPLAN_SERVER_TOKEN_FILE")
@@ -231,7 +262,57 @@ func resolveServeOptions(cmd *cobra.Command, opts *serveOptions) error {
 	if !flags.Changed("temp-dir") {
 		opts.tempDir = os.Getenv("AIRPLAN_SERVER_TEMP_DIR")
 	}
+	serveObjectsSet, err := resolveServerBoolOption(
+		cmd, "serve-objects", "AIRPLAN_SERVER_SERVE_OBJECTS",
+		&opts.serveObjects,
+	)
+	if err != nil {
+		return err
+	}
+	opts.serveObjectsSet = serveObjectsSet
+	for _, opt := range []struct {
+		flag, env string
+		target    *bool
+	}{
+		{
+			"hide-markers", "AIRPLAN_SERVER_HIDE_MARKERS",
+			&opts.hideMarkers,
+		},
+		{
+			"object-security-headers",
+			"AIRPLAN_SERVER_OBJECT_SECURITY_HEADERS",
+			&opts.objectSecurityHeaders,
+		},
+		{
+			"object-sandbox-csp", "AIRPLAN_SERVER_OBJECT_SANDBOX_CSP",
+			&opts.objectSandboxCSP,
+		},
+	} {
+		if _, err := resolveServerBoolOption(
+			cmd, opt.flag, opt.env, opt.target,
+		); err != nil {
+			return err
+		}
+	}
 	return nil
+}
+
+func resolveServerBoolOption(
+	cmd *cobra.Command, flagName, envName string, target *bool,
+) (bool, error) {
+	if cmd.Flags().Changed(flagName) {
+		return true, nil
+	}
+	value, ok := os.LookupEnv(envName)
+	if !ok {
+		return false, nil
+	}
+	parsed, err := parseServerBool(envName, value)
+	if err != nil {
+		return false, err
+	}
+	*target = parsed
+	return true, nil
 }
 
 func parseServerPort(value string) (int, error) {
@@ -299,9 +380,9 @@ func serveLogLevel(cmd *cobra.Command, flagValue string) (slog.Level, error) {
 	return serverlog.ParseLevel(value)
 }
 
-// newServeHandler builds the serve handler. objects serves stored objects for
-// a local profile and is nil otherwise, in which case the serve mux answers
-// every path as before.
+// newServeHandler builds the serve handler. objects serves stored objects when
+// object serving is enabled (always for local, optional for s3) and is nil
+// otherwise, in which case the serve mux answers every path as before.
 func newServeHandler(
 	rest, mcpHandler http.Handler,
 	auth *httpapi.BearerAuth,
@@ -340,8 +421,8 @@ func reservedServeRoute(path string) bool {
 	return airplan.IsReservedServeSegment(segment)
 }
 
-// localServeRoot routes requests for a local profile: fixed routes go to the
-// serve mux and every other path addresses a stored object.
+// localServeRoot routes requests when object serving is active: fixed routes go
+// to the serve mux and every other path addresses a stored object.
 //
 // The split happens before the serve mux sees a path. The mux cleans paths and
 // answers a non-canonical one, such as "/a/../b", with a redirect, which is
