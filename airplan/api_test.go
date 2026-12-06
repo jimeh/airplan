@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestClientOperationsRejectUninitializedClient(t *testing.T) {
@@ -276,6 +277,30 @@ func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	setRenderGeneration := func(doc *Result, generation int) {
+		t.Helper()
+		raw, _, _, err := customClient.st.getBytesWithETag(ctx, doc.MarkerKey, MaxMarkerSize)
+		if err != nil {
+			t.Fatal(err)
+		}
+		marker, err := DecodeUploadMarker(raw, doc.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		marker.Render.Generation = generation
+		encoded, err := EncodeUploadMarker(*marker)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := customClient.st.put(ctx, object{
+			Key:         doc.MarkerKey,
+			Body:        encoded,
+			ContentType: markerContentType,
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
 	olderCustomDoc, err := customClient.Upload(ctx, Input{
 		Reader: strings.NewReader("# Older custom\n\nInitial.\n"),
 		Name:   "plan.md",
@@ -283,26 +308,64 @@ func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	olderMarkerBytes, _, _, err := customClient.st.getBytesWithETag(ctx, olderCustomDoc.MarkerKey, MaxMarkerSize)
+	setRenderGeneration(olderCustomDoc, RendererGeneration-1)
+
+	damagedOlderCustomDoc, err := customClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Damaged older custom\n\nInitial.\n"),
+		Name:   "plan.md",
+	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	olderMarker, err := DecodeUploadMarker(olderMarkerBytes, olderCustomDoc.ID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	olderMarker.Render.Generation = RendererGeneration - 1
-	updatedOlderMarker, err := EncodeUploadMarker(*olderMarker)
-	if err != nil {
-		t.Fatal(err)
-	}
+	setRenderGeneration(damagedOlderCustomDoc, RendererGeneration-1)
 	if err := customClient.st.put(ctx, object{
-		Key:         olderCustomDoc.MarkerKey,
-		Body:        updatedOlderMarker,
+		Key:         damagedOlderCustomDoc.Key,
+		Body:        []byte("<html>damaged</html>"),
+		ContentType: pageContentType,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	missingPageCustomDoc, err := customClient.Upload(ctx, Input{
+		Reader: strings.NewReader("# Missing page custom\n\nInitial.\n"),
+		Name:   "plan.md",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := customClient.st.deleteObject(ctx, missingPageCustomDoc.Key); err != nil {
+		t.Fatal(err)
+	}
+
+	v3MissingSourceDir := strings.Repeat("v", 26)
+	v3Page := []byte("old")
+	v3Source := []byte("# Plan\n")
+	v3MarkerBody, err := EncodeUploadMarker(UploadMarker{
+		Schema: MarkerSchema, Version: 3, Directory: v3MissingSourceDir,
+		CreatedAt: time.Now().UTC().Truncate(time.Second), Kind: UploadKindDocument,
+		Slug: "plan", Format: "md", Objects: []MarkerObject{
+			{Name: "plan.html", Role: MarkerRolePage, Bytes: int64(len(v3Page)), ContentType: pageContentType},
+			{Name: "plan.md", Role: MarkerRoleSource, Bytes: int64(len(v3Source)), ContentType: sourceContentType},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := client.st.put(ctx, object{
+		Key:         v3MissingSourceDir + "/" + MarkerFilename,
+		Body:        v3MarkerBody,
 		ContentType: markerContentType,
 	}); err != nil {
 		t.Fatal(err)
 	}
+	if err := client.st.put(ctx, object{
+		Key:         v3MissingSourceDir + "/plan.html",
+		Body:        v3Page,
+		ContentType: pageContentType,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	v3MissingSourceURL := "https://plans.example.com/" + v3MissingSourceDir + "/plan.html"
 
 	missingDir := strings.Repeat("z", 26)
 	missingURL := "https://plans.example.com/" + missingDir + "/plan.html"
@@ -457,6 +520,12 @@ func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
 		_, err = client.UpdateDocument(ctx, newLegacy(missingURL))
 		assertSentinel(t, "UpdateDocument missing", err, ErrNotFound, ErrInvalidTarget)
 
+		_, err = client.CreateDocumentRevision(ctx, newRev(v3MissingSourceURL))
+		assertSentinel(t, "CreateDocumentRevision v3 missing source", err, ErrNotFound, ErrInvalidTarget)
+
+		_, err = client.UpdateDocument(ctx, newLegacy(v3MissingSourceURL))
+		assertSentinel(t, "UpdateDocument v3 missing source", err, ErrNotFound, ErrInvalidTarget)
+
 		for _, target := range []string{
 			"",
 			"   ",
@@ -468,6 +537,8 @@ func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
 			collection.URL,
 			customDoc.URL,
 			olderCustomDoc.URL,
+			damagedOlderCustomDoc.URL,
+			missingPageCustomDoc.URL,
 		} {
 			_, err := client.CreateDocumentRevision(ctx, newRev(target))
 			assertSentinel(t, "CreateDocumentRevision invalid "+target, err, ErrInvalidTarget, ErrNotFound)
@@ -475,6 +546,26 @@ func TestClientManagementOperationsMatchNotFoundAndInvalidTarget(t *testing.T) {
 			_, err = client.UpdateDocument(ctx, newLegacy(target))
 			assertSentinel(t, "UpdateDocument invalid "+target, err, ErrInvalidTarget, ErrNotFound)
 		}
+
+		_, err = client.CreateDocumentRevision(ctx, CreateDocumentRevisionInput{
+			Target: customDoc.URL,
+			Document: DocumentInput{
+				Entry: PageInput{
+					Reader: strings.NewReader("# Custom\n\nInitial.\n"),
+					Path:   "plan.md",
+				},
+			},
+		})
+		assertSentinel(t, "CreateDocumentRevision identical custom template mismatch", err, ErrInvalidTarget, ErrNotFound)
+
+		_, err = client.UpdateDocument(ctx, UpdateDocumentInput{
+			Target: customDoc.URL,
+			Input: Input{
+				Reader: strings.NewReader("# Custom\n\nInitial.\n"),
+				Name:   "plan.md",
+			},
+		})
+		assertSentinel(t, "UpdateDocument identical custom template mismatch", err, ErrInvalidTarget, ErrNotFound)
 
 		mismatchRev := newRev(mdDoc.URL)
 		mismatchRev.Document.Entry.Path = "other.md"

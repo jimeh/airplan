@@ -196,6 +196,26 @@ func (c *Client) updateDocument(
 		}
 	}
 
+	recipe := cloneRenderRecipe(latest.marker.Render)
+	if recipe == nil {
+		recipe = documentRenderRecipe(c.cfg, c.templateDigest)
+	}
+	if !c.upgradeTemplateMatches(recipe) {
+		return nil, &updateRefusalError{
+			kind: updateRefusalInvalidTarget,
+			err:  errors.New("airplan: latest revision's rendering template cannot be reproduced"),
+		}
+	}
+	if !themeRecipeMatches(recipe.Themes, c.cfg.ThemeBundle) {
+		return nil, &updateRefusalError{
+			kind: updateRefusalInvalidTarget,
+			err: errors.New(
+				"airplan: latest revision's themes do not match the configured catalog; " +
+					"run airplan upgrade --force on the target before updating",
+			),
+		}
+	}
+
 	if bytes.Equal(proposed, latest.sourceBody) {
 		if err := c.reconcileRevisionMetadata(ctx, latest); err != nil {
 			return nil, err
@@ -232,25 +252,6 @@ func (c *Client) updateDocument(
 	title := latest.marker.Title
 	if input.Input.Title != "" {
 		title = input.Input.Title
-	}
-	recipe := cloneRenderRecipe(latest.marker.Render)
-	if recipe == nil {
-		recipe = documentRenderRecipe(c.cfg, c.templateDigest)
-	}
-	if !c.upgradeTemplateMatches(recipe) {
-		return nil, &updateRefusalError{
-			kind: updateRefusalInvalidTarget,
-			err:  errors.New("airplan: latest revision's rendering template cannot be reproduced"),
-		}
-	}
-	if !themeRecipeMatches(recipe.Themes, c.cfg.ThemeBundle) {
-		return nil, &updateRefusalError{
-			kind: updateRefusalInvalidTarget,
-			err: errors.New(
-				"airplan: latest revision's themes do not match the configured catalog; " +
-					"run airplan upgrade --force on the target before updating",
-			),
-		}
 	}
 	pageName := latest.marker.Slug + ".html"
 	sourceName := latest.marker.Slug + ".md"
@@ -645,7 +646,7 @@ func (c *Client) prepareRevisionTarget(
 			ctx, targetValue, UpgradeDocumentOptions{},
 		)
 		if planErr != nil {
-			if errors.Is(planErr, ErrInvalidTarget) {
+			if errors.Is(planErr, ErrInvalidTarget) || errors.Is(planErr, ErrNotFound) {
 				return nil, nil, planErr
 			}
 			return nil, nil, err
@@ -654,9 +655,19 @@ func (c *Client) prepareRevisionTarget(
 			return nil, nil, err
 		}
 		if plan.State != UpgradeStateUpgradeable {
-			return nil, nil, &updateRefusalError{
-				kind: upgradeRefusalKindForState(plan.State), err: err,
+			kind := upgradeRefusalKindForState(plan.State)
+			refusalErr := err
+			if (kind != updateRefusalMissing && errors.Is(err, ErrNotFound)) ||
+				(kind != updateRefusalInvalidTarget && errors.Is(err, ErrInvalidTarget)) {
+				if plan.Reason != "" {
+					refusalErr = fmt.Errorf(
+						"airplan: revision target cannot be upgraded: %s", plan.Reason,
+					)
+				} else {
+					refusalErr = errors.New(err.Error())
+				}
 			}
+			return nil, nil, &updateRefusalError{kind: kind, err: refusalErr}
 		}
 		if _, upgradeErr := c.UpgradeDocument(ctx, *plan); upgradeErr != nil {
 			return nil, nil, fmt.Errorf(
@@ -1178,7 +1189,10 @@ func (c *Client) repairRevisionPage(
 		return nil, err
 	}
 	if plan.State != UpgradeStateUpgradeable {
-		return nil, fmt.Errorf("airplan: revision page requires repair: %s", plan.Reason)
+		return nil, &updateRefusalError{
+			kind: upgradeRefusalKindForState(plan.State),
+			err:  fmt.Errorf("airplan: revision page requires repair: %s", plan.Reason),
+		}
 	}
 	if _, err := c.UpgradeDocument(ctx, *plan); err != nil {
 		return nil, fmt.Errorf("airplan: repair revision page: %w", err)
