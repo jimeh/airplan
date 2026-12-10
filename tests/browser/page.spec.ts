@@ -824,6 +824,49 @@ test("wide rail headings remain outside their scroll areas", async ({ page }, te
   }
 });
 
+for (const fixedNavbar of [true, false]) {
+  test(`wide rails fit the viewport before scrolling with fixed navbar ${fixedNavbar ? "on" : "off"}`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail geometry");
+
+    if (!fixedNavbar) {
+      await page.addInitScript(() => localStorage.setItem("airplan-fixed-navbar", "false"));
+    }
+    await page.setViewportSize({ width: 1400, height: 200 });
+    await page.goto(`${baseURL}/bundle/docs/design.html`);
+    await expect(page.locator("html")).toHaveAttribute(
+      "data-airplan-fixed-navbar",
+      String(fixedNavbar),
+    );
+    const pagesList = page.locator(".page-shell > .pages-nav .pages-list");
+    // The rail's height cap must be in effect, or fitting proves nothing.
+    expect(await pagesList.evaluate((list) => list.scrollHeight > list.clientHeight)).toBe(true);
+
+    for (const selector of [".pages-nav", ".toc"]) {
+      const geometry = await page.locator(selector).evaluate((rail) => {
+        const bounds = rail.getBoundingClientRect();
+        const toolbar = document.querySelector(".top-controls")!.getBoundingClientRect();
+        return {
+          scrollY: window.scrollY,
+          viewportHeight: document.documentElement.clientHeight,
+          toolbarBottom: toolbar.bottom,
+          railTop: bounds.top,
+          railBottom: bounds.bottom,
+          stuckTop: parseFloat(getComputedStyle(rail).top),
+        };
+      });
+      expect(geometry.scrollY).toBe(0);
+      expect(geometry.railTop).toBeGreaterThanOrEqual(geometry.toolbarBottom);
+      expect(geometry.railBottom, selector).toBeLessThanOrEqual(geometry.viewportHeight);
+      if (fixedNavbar) {
+        // Resting where it sticks means scrolling never changes what fits.
+        expect(geometry.railTop, selector).toBeCloseTo(geometry.stuckTop, 0);
+      }
+    }
+  });
+}
+
 test("bundle navigation keeps its narrow no-JavaScript fallback", async ({ browser }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-light", "one project covers the no-JS fallback");
   const context = await browser.newContext({
