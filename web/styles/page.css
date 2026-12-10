@@ -14,6 +14,21 @@
   --toc-width: 14rem;
   --airplan-toolbar-height: 3.5rem;
   --airplan-sticky-height: 0px;
+  /* Rails rest below the toolbar even when it scrolls away, so they fit the
+     viewport before sticking whether or not the navbar is fixed. */
+  --airplan-rail-max-height: calc(
+    100vh - var(--airplan-toolbar-height) - env(safe-area-inset-top) - 3rem
+  );
+}
+
+/* A var()-based declaration with an unsupported unit computes to its initial
+   value instead of falling back, so only switch to svh where it exists. */
+@supports (height: 100svh) {
+  :root {
+    --airplan-rail-max-height: calc(
+      100svh - var(--airplan-toolbar-height) - env(safe-area-inset-top) - 3rem
+    );
+  }
 }
 
 html {
@@ -180,7 +195,7 @@ body.all-changes-active .toolbar-context-history {
 
 .toc {
   grid-column: 1;
-  grid-row: 3;
+  grid-row: 2 / 4;
   position: sticky;
   display: flex;
   flex-direction: column;
@@ -188,7 +203,7 @@ body.all-changes-active .toolbar-context-history {
   align-self: start;
   justify-self: end;
   width: min(var(--toc-width), calc(100% - 2rem));
-  max-height: calc(100vh - var(--airplan-sticky-height) - 3rem);
+  max-height: var(--airplan-rail-max-height);
   margin: 1.5rem 1.25rem 0 0;
   overflow: hidden;
   font-size: 0.85rem;
@@ -214,7 +229,7 @@ body.all-changes-active .toolbar-context-history {
 
 .pages-nav {
   grid-column: 1;
-  grid-row: 3;
+  grid-row: 2 / 4;
   position: sticky;
   display: flex;
   flex-direction: column;
@@ -222,7 +237,7 @@ body.all-changes-active .toolbar-context-history {
   align-self: start;
   justify-self: end;
   width: min(var(--toc-width), calc(100% - 2rem));
-  max-height: calc(100vh - var(--airplan-sticky-height) - 3rem);
+  max-height: var(--airplan-rail-max-height);
   margin: 1.5rem 1.25rem 0 0;
   overflow: hidden;
   font-size: 0.85rem;

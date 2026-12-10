@@ -1,6 +1,6 @@
 # airplan — Tool Specification
 
-**Spec version: 0.66.0**
+**Spec version: 0.67.0**
 
 Semantic versioning, applied to the spec itself: while below 1.0,
 **minor** covers observable behavior changes — including breaking
@@ -392,7 +392,10 @@ described below.
     Explicit or frontmatter titles that differ leave the authored H1 in the
     body. Later H1 headings remain top-level entries.
   - Heading links and hierarchy work without JavaScript. On wide screens the
-    table of contents occupies a sticky rail beside the centered document. Its
+    table of contents occupies a sticky rail beside the centered document,
+    starting level with the document header. The rail fits within the viewport
+    before it sticks as well as after, so its whole list is reachable by
+    scrolling the rail alone. Its
     rail heading remains fixed while only the heading list scrolls. At
     the rail-collapse breakpoint, progressive enhancement replaces the inline
     list with a permanent bottom-right Contents trigger throughout the rendered
@@ -526,7 +529,8 @@ Every built-in page in a multi-page document receives the same ordered page
 inventory, its current logical identity, and the entry link. Wide layouts use
 the left rail for **Pages**, the center for the current document, and the right
 rail for **On this page**. Each rail keeps its heading outside the independently
-scrollable item list. Single-page documents retain the existing table of
+scrollable item list and follows the table of contents rail's placement and
+viewport fit. Single-page documents retain the existing table of
 contents placement. The active page has a non-color indicator and
 `aria-current="page"`. Assets do not appear in the Pages rail. Compact previous
 and next links follow the page content. Narrow layouts reserve additional

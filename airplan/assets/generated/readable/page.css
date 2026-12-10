@@ -312,6 +312,13 @@ body {
   --toc-width: 14rem;
   --airplan-toolbar-height: 3.5rem;
   --airplan-sticky-height: 0px;
+  --airplan-rail-max-height: calc(100vh - var(--airplan-toolbar-height)  - env(safe-area-inset-top)  - 3rem);
+}
+
+@supports (height: 100svh) {
+  :root {
+    --airplan-rail-max-height: calc(100svh - var(--airplan-toolbar-height)  - env(safe-area-inset-top)  - 3rem);
+  }
 }
 
 html {
@@ -477,12 +484,12 @@ body.all-changes-active .toolbar-context-history {
 
 .toc {
   grid-column: 1;
-  grid-row: 3;
+  grid-row: 2 / 4;
   position: sticky;
   display: flex;
   top: calc(var(--airplan-sticky-height)  + 1.5rem);
   width: min(var(--toc-width), calc(100% - 2rem));
-  max-height: calc(100vh - var(--airplan-sticky-height)  - 3rem);
+  max-height: var(--airplan-rail-max-height);
   overflow: hidden;
   flex-direction: column;
   place-self:  start end;
@@ -509,12 +516,12 @@ body.all-changes-active .toolbar-context-history {
 
 .pages-nav {
   grid-column: 1;
-  grid-row: 3;
+  grid-row: 2 / 4;
   position: sticky;
   display: flex;
   top: calc(var(--airplan-sticky-height)  + 1.5rem);
   width: min(var(--toc-width), calc(100% - 2rem));
-  max-height: calc(100vh - var(--airplan-sticky-height)  - 3rem);
+  max-height: var(--airplan-rail-max-height);
   overflow: hidden;
   flex-direction: column;
   place-self:  start end;

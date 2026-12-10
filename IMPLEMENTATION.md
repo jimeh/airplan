@@ -3,7 +3,7 @@
 How _our_ implementation of [SPEC.md](SPEC.md) is built: language,
 dependencies, code structure, repo deliverables, phasing, and
 testing. Behavior is defined exclusively by the spec; nothing here
-may contradict it. Targets spec version 0.66.0.
+may contradict it. Targets spec version 0.67.0.
 
 ---
 
@@ -292,7 +292,10 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   centered inner row at every width, with Pages pinned left when the rails
   collapse. The early appearance initializer applies the persisted navbar
   choice before first paint. Runtime changes update the sticky offset used by
-  headings and side rails. Wide rail
+  headings and side rails. Wide rails span the header and content rows, so with
+  the fixed navbar they rest where they stick. Their height comes from the
+  toolbar's layout height and the small viewport height, so they fit before
+  sticking even when the navbar scrolls away. Wide rail
   headings sit outside their scrollable lists, and the
   title-led document header owns page identity and a segmented path breadcrumb
   only when collapsed bundle navigation replaces the toolbar breadcrumb,
