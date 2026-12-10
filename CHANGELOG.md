@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.1](https://github.com/jimeh/airplan/compare/v0.15.0...v0.15.1) (2026-12-10)
+
+
+### Bug Fixes
+
+* **page:** keep wide rails within the viewport before they stick ([#159](https://github.com/jimeh/airplan/issues/159)) ([365bf25](https://github.com/jimeh/airplan/commit/365bf25634b8d4a1e4d692aa234696c5706231aa))
+
 ## [0.15.0](https://github.com/jimeh/airplan/compare/v0.14.0...v0.15.0) (2026-12-06)
 
 
