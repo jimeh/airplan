@@ -16,8 +16,8 @@
   --airplan-sticky-height: 0px;
   /* Rails rest below the toolbar even when it scrolls away, so they fit the
      viewport before sticking whether or not the navbar is fixed. */
-  --airplan-rail-max-height: calc(
-    100vh - var(--airplan-toolbar-height) - env(safe-area-inset-top) - 3rem
+  --airplan-rail-reserved-height: calc(
+    var(--airplan-toolbar-height) + env(safe-area-inset-top) + 3rem
   );
 }
 
@@ -193,7 +193,8 @@ body.all-changes-active .toolbar-context-history {
   align-self: start;
   justify-self: end;
   width: min(var(--toc-width), calc(100% - 2rem));
-  max-height: var(--airplan-rail-max-height);
+  max-height: calc(100vh - var(--airplan-rail-reserved-height));
+  max-height: calc(100svh - var(--airplan-rail-reserved-height));
   margin: 1.5rem 1.25rem 0 0;
   overflow: hidden;
   font-size: 0.85rem;
@@ -227,7 +228,8 @@ body.all-changes-active .toolbar-context-history {
   align-self: start;
   justify-self: end;
   width: min(var(--toc-width), calc(100% - 2rem));
-  max-height: var(--airplan-rail-max-height);
+  max-height: calc(100vh - var(--airplan-rail-reserved-height));
+  max-height: calc(100svh - var(--airplan-rail-reserved-height));
   margin: 1.5rem 1.25rem 0 0;
   overflow: hidden;
   font-size: 0.85rem;

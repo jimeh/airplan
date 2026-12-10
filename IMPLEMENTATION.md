@@ -292,9 +292,10 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   centered inner row at every width, with Pages pinned left when the rails
   collapse. The early appearance initializer applies the persisted navbar
   choice before first paint. Runtime changes update the sticky offset used by
-  headings and side rails. Wide rails span the header and content rows so they
-  rest where they stick, and size their height from the toolbar's layout height
-  so they fit before sticking even when the navbar scrolls away. Wide rail
+  headings and side rails. Wide rails span the header and content rows, so with
+  the fixed navbar they rest where they stick. Their height comes from the
+  toolbar's layout height and the small viewport height, so they fit before
+  sticking even when the navbar scrolls away. Wide rail
   headings sit outside their scrollable lists, and the
   title-led document header owns page identity and a segmented path breadcrumb
   only when collapsed bundle navigation replaces the toolbar breadcrumb,

@@ -864,6 +864,23 @@ for (const fixedNavbar of [true, false]) {
         expect(geometry.railTop, selector).toBeCloseTo(geometry.stuckTop, 0);
       }
     }
+
+    const lastLink = await pagesList.evaluate((list) => {
+      list.scrollTop = list.scrollHeight;
+      const links = list.querySelectorAll("a");
+      const link = links[links.length - 1]!.getBoundingClientRect();
+      return {
+        scrollY: window.scrollY,
+        viewportHeight: document.documentElement.clientHeight,
+        listBottom: list.getBoundingClientRect().bottom,
+        linkHeight: link.height,
+        linkBottom: link.bottom,
+      };
+    });
+    expect(lastLink.scrollY).toBe(0);
+    expect(lastLink.linkHeight).toBeGreaterThan(0);
+    expect(lastLink.linkBottom).toBeLessThanOrEqual(lastLink.listBottom + 1);
+    expect(lastLink.linkBottom).toBeLessThanOrEqual(lastLink.viewportHeight);
   });
 }
 
