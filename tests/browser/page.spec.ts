@@ -872,13 +872,15 @@ for (const fixedNavbar of [true, false]) {
       return {
         scrollY: window.scrollY,
         viewportHeight: document.documentElement.clientHeight,
+        listTop: list.getBoundingClientRect().top,
         listBottom: list.getBoundingClientRect().bottom,
-        linkHeight: link.height,
+        linkTop: link.top,
         linkBottom: link.bottom,
       };
     });
     expect(lastLink.scrollY).toBe(0);
-    expect(lastLink.linkHeight).toBeGreaterThan(0);
+    // A collapsed list would clip the link above its own bounds.
+    expect(lastLink.linkTop).toBeGreaterThanOrEqual(lastLink.listTop - 1);
     expect(lastLink.linkBottom).toBeLessThanOrEqual(lastLink.listBottom + 1);
     expect(lastLink.linkBottom).toBeLessThanOrEqual(lastLink.viewportHeight);
   });

@@ -312,7 +312,13 @@ body {
   --toc-width: 14rem;
   --airplan-toolbar-height: 3.5rem;
   --airplan-sticky-height: 0px;
-  --airplan-rail-reserved-height: calc(var(--airplan-toolbar-height)  + env(safe-area-inset-top)  + 3rem);
+  --airplan-rail-max-height: calc(100vh - var(--airplan-toolbar-height)  - env(safe-area-inset-top)  - 3rem);
+}
+
+@supports (height: 100svh) {
+  :root {
+    --airplan-rail-max-height: calc(100svh - var(--airplan-toolbar-height)  - env(safe-area-inset-top)  - 3rem);
+  }
 }
 
 html {
@@ -483,8 +489,7 @@ body.all-changes-active .toolbar-context-history {
   display: flex;
   top: calc(var(--airplan-sticky-height)  + 1.5rem);
   width: min(var(--toc-width), calc(100% - 2rem));
-  max-height: calc(100vh - var(--airplan-rail-reserved-height));
-  max-height: calc(100svh - var(--airplan-rail-reserved-height));
+  max-height: var(--airplan-rail-max-height);
   overflow: hidden;
   flex-direction: column;
   place-self:  start end;
@@ -516,8 +521,7 @@ body.all-changes-active .toolbar-context-history {
   display: flex;
   top: calc(var(--airplan-sticky-height)  + 1.5rem);
   width: min(var(--toc-width), calc(100% - 2rem));
-  max-height: calc(100vh - var(--airplan-rail-reserved-height));
-  max-height: calc(100svh - var(--airplan-rail-reserved-height));
+  max-height: var(--airplan-rail-max-height);
   overflow: hidden;
   flex-direction: column;
   place-self:  start end;
