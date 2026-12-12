@@ -2061,8 +2061,17 @@ func TestLocalBackendConfig(t *testing.T) {
 			// The reserved check applies to the first segment of the whole
 			// served prefix, so a key_prefix beneath a base path is free.
 			{base: "https://plans.example.com/plans", prefix: "api"},
+			{base: "https://plans.example.com/plans", prefix: ".well-known"},
 			{base: "https://plans.example.com/team%20plans/", prefix: "mcp"},
 			{base: "https://plans.example.com/apix", prefix: ""},
+			{
+				base: "https://plans.example.com", prefix: ".well-known/oauth-protected-resource",
+				wantErr: `key_prefix ".well-known/oauth-protected-resource" starts with the reserved route segment ".well-known"`,
+			},
+			{
+				base: "https://plans.example.com/.well-known", prefix: "",
+				wantErr: `public_base_url "https://plans.example.com/.well-known" path starts with the reserved route segment ".well-known"`,
+			},
 			{
 				base: "https://plans.example.com", prefix: "api/uploads",
 				wantErr: `key_prefix "api/uploads" starts with the reserved route segment "api"`,
@@ -2308,4 +2317,17 @@ storage_dir = "/plans"
 				})
 			}
 		})
+}
+
+func TestValidateKeyPrefix(t *testing.T) {
+	for _, valid := range []string{"", "team", "org/team", "/team/", "team/Jiméh plans"} {
+		if err := ValidateKeyPrefix(valid); err != nil {
+			t.Errorf("ValidateKeyPrefix(%q) = %v, want nil", valid, err)
+		}
+	}
+	for _, invalid := range []string{"team//plans", "team/./plans", "team/../plans", ".", "..", string([]byte{0xff})} {
+		if err := ValidateKeyPrefix(invalid); err == nil {
+			t.Errorf("ValidateKeyPrefix(%q) = nil, want error", invalid)
+		}
+	}
 }

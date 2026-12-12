@@ -1298,22 +1298,29 @@ type MCPHTTPOptions struct {
 	MaxFiles int
 }
 
+// NewMCPCORSMiddleware returns HTTP middleware that enforces the explicit MCP
+// Origin allowlist, emits CORS headers, and answers OPTIONS preflight requests
+// with 204 No Content before authentication runs.
+func NewMCPCORSMiddleware(
+	allowedOrigins []string, logger *slog.Logger,
+) (func(http.Handler) http.Handler, error) {
+	allowed, err := parseAllowedOrigins(allowedOrigins)
+	if err != nil {
+		return nil, err
+	}
+	return func(next http.Handler) http.Handler {
+		return wrapMCPCORS(allowed, logger, next)
+	}, nil
+}
+
 // NewMCPHTTPHandlerWithOptions returns the current stateless Streamable HTTP
 // MCP transport with optional serve-only logging.
 func NewMCPHTTPHandlerWithOptions(
 	client *Client, version string, options MCPHTTPOptions,
 ) (http.Handler, error) {
-	allowed := make(map[string]struct{}, len(options.AllowedOrigins))
-	for _, origin := range options.AllowedOrigins {
-		u, err := url.Parse(origin)
-		if err != nil || u.Scheme == "" || u.Host == "" ||
-			u.User != nil || u.Path != "" || u.RawQuery != "" ||
-			u.Fragment != "" {
-			return nil, fmt.Errorf(
-				"airplan: invalid allowed origin %q", origin,
-			)
-		}
-		allowed[origin] = struct{}{}
+	allowed, err := parseAllowedOrigins(options.AllowedOrigins)
+	if err != nil {
+		return nil, err
 	}
 	server := NewMCPServerWithOptions(client, version, MCPServerOptions{
 		Logger: options.Logger, MaxFiles: options.MaxFiles,
@@ -1325,26 +1332,82 @@ func NewMCPHTTPHandlerWithOptions(
 			Logger:    serverlog.SafeMCPLogger(options.Logger),
 		},
 	)
-	originHandler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	limited := limitMCPRequestBodyWithLogger(
+		handler, mcpHTTPMaxRequestBytes, options.Logger,
+	)
+	corsed := wrapMCPCORS(allowed, options.Logger, limited)
+	return serverlog.RequestIDMiddleware(corsed), nil
+}
+
+func parseAllowedOrigins(origins []string) (map[string]struct{}, error) {
+	allowed := make(map[string]struct{}, len(origins))
+	for _, origin := range origins {
+		u, err := url.Parse(origin)
+		if err != nil || strings.TrimSpace(origin) != origin ||
+			(u.Scheme != "http" && u.Scheme != "https") ||
+			u.Host == "" || u.Hostname() == "" || u.User != nil ||
+			u.Path != "" || u.RawQuery != "" || u.ForceQuery ||
+			u.Fragment != "" || strings.Contains(origin, "#") {
+			return nil, fmt.Errorf(
+				"airplan: invalid allowed origin %q", origin,
+			)
+		}
+		allowed[origin] = struct{}{}
+	}
+	return allowed, nil
+}
+
+func wrapMCPCORS(
+	allowed map[string]struct{}, logger *slog.Logger, next http.Handler,
+) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		addVaryOrigin(w.Header())
 		origins := r.Header.Values("Origin")
 		if len(origins) > 1 {
-			logMCPRejection(r, options.Logger, "origin_duplicate")
+			logMCPRejection(r, logger, "origin_duplicate")
 			http.Error(w, "forbidden origin", http.StatusForbidden)
 			return
 		}
 		if len(origins) == 1 {
-			if _, ok := allowed[origins[0]]; !ok {
-				logMCPRejection(r, options.Logger, "origin_not_allowed")
+			origin := origins[0]
+			if _, ok := allowed[origin]; !ok {
+				logMCPRejection(r, logger, "origin_not_allowed")
 				http.Error(w, "forbidden origin", http.StatusForbidden)
 				return
 			}
+			w.Header().Set("Access-Control-Allow-Origin", origin)
+			w.Header().Set(
+				"Access-Control-Expose-Headers",
+				"Mcp-Session-Id, WWW-Authenticate",
+			)
 		}
-		handler.ServeHTTP(w, r)
+		if r.Method == http.MethodOptions {
+			w.Header().Set(
+				"Access-Control-Allow-Methods",
+				"GET, POST, DELETE, OPTIONS",
+			)
+			w.Header().Set(
+				"Access-Control-Allow-Headers",
+				"Accept, Authorization, Content-Type, Last-Event-ID, "+
+					"Mcp-Protocol-Version, Mcp-Session-Id",
+			)
+			w.Header().Set("Access-Control-Max-Age", "86400")
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
-	limited := limitMCPRequestBodyWithLogger(
-		originHandler, mcpHTTPMaxRequestBytes, options.Logger,
-	)
-	return serverlog.RequestIDMiddleware(limited), nil
+}
+
+func addVaryOrigin(header http.Header) {
+	for _, existing := range header.Values("Vary") {
+		for _, token := range strings.Split(existing, ",") {
+			if strings.EqualFold(strings.TrimSpace(token), "Origin") {
+				return
+			}
+		}
+	}
+	header.Add("Vary", "Origin")
 }
 
 const mcpHTTPMaxRequestBytes = 6*DefaultMaxInputSize + (1 << 20)

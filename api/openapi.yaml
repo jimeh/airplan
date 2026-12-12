@@ -5,7 +5,11 @@ info:
   description: |
     Single-user API for marker-managed Airplan uploads. Capability URLs and
     object keys are sent in request bodies so they do not appear in access
-    logs. The server is intentionally single-instance in version 1.
+    logs. Client authentication depends on the server's deployment mode: default
+    bearer mode requires the static server bearer token, while reverse-proxy
+    header mode relies on a trusted reverse proxy to authenticate callers and
+    supply the configured proxy-owned identity header (never client-supplied).
+    The server is intentionally single-instance in version 1.
 servers:
   - url: /
 security:
@@ -505,7 +509,13 @@ components:
     bearerAuth:
       type: http
       scheme: bearer
-      description: Static single-user server token.
+      description: |
+        Static single-user server token used in default bearer mode
+        (--auth-mode=bearer). When deployed in proxy header mode
+        (--auth-mode=header), authentication is enforced by a trusted reverse
+        proxy that strips client-supplied identity headers and restricts direct
+        listener access; the trusted identity header is strictly proxy-owned and
+        is not declared as a client-supplied security scheme.
   responses:
     Problem:
       description: RFC 9457 problem details.

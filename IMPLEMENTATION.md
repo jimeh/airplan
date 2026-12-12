@@ -1029,8 +1029,15 @@ while spooling.
 
 The REST adapter:
 
-- accepts one static bearer token, compares fixed-size digests in constant
-  time, and rejects authentication before body parsing;
+- authenticates via `Authenticator` — either `BearerAuth` (constant-time digest
+  comparison of one static bearer token) or `HeaderAuth` (validating an
+  RFC 9110 reverse-proxy user header, rejecting missing, duplicate, empty,
+  whitespace, and control-character values, and attaching the user identity via
+  `WithAuthenticatedUser` / `AuthenticatedUser`), rejecting authentication
+  before body parsing and returning configurable `WWW-Authenticate` challenges
+  through `AuthWrapOptions`, plus optional `RequireValidUser` /
+  `Options.ValidateUser` pre-body enforcement returning sanitized `403`
+  `forbidden` problems;
 - maps typed failures to RFC 9457 problems with stable codes, generic
   code-selected detail, and request IDs;
 - replaces internal warning and per-item error detail with stable hosted
@@ -1064,10 +1071,19 @@ and ordered descriptors. Conflicting old and new per-page limit spellings fail.
 Capabilities advertise bundle support, canonical revision-route support, every
 logical limit, the metadata limit, and the complete request envelope.
 
-`airplan serve` constructs one operation service, readiness-checks storage,
+`airplan serve` constructs one base operation service, readiness-checks storage,
 mounts REST and hosted MCP on one `net/http.Server`, and handles SIGINT/SIGTERM
-with bounded graceful shutdown. It sets header, idle, and header-size limits
-but no short whole-request write timeout that would truncate large transfers.
+with bounded graceful shutdown. When `--multi-user-prefix` is enabled, a
+mutex-guarded bounded LRU runtime manager (`serveUserManager`, 256-entry
+capacity) coalesces concurrent in-flight runtime builds per username and clones
+the base `*airplan.Config` for each validated user with `<base_key_prefix>/<user>`
+and a case-collision-safe isolated `users/<hex(user)>/` manifest path, lazily
+constructing per-user `*airplan.Client`, `*airplan.HTTPOperations`, and stateless
+inner Streamable HTTP MCP handlers after pre-body username validation while
+keeping `StoredObjectHandler` bound to the base local client so anonymous
+capability URLs resolve identically across users. It sets header, idle, and
+header-size limits but no short whole-request write timeout that would truncate
+large transfers.
 The process is deliberately single-instance and relies on persistent
 file-backed manifest state.
 
@@ -1139,10 +1155,19 @@ mutation requires `apply: true`, and bulk mutation accepts only the exact
 previewed plan items. Each handler derives a fresh configured-timeout context from the
 long-lived MCP session context.
 
-Hosted MCP is wrapped by the REST bearer middleware. A dedicated Origin
-verifier rejects every present Origin outside the configured allowlist and
-allows absent Origin for non-browser clients. The default allowlist is empty.
-The endpoint bounds POST bodies before the SDK's stateless body inspection. It
+Hosted MCP shares the server's `Authenticator` (`BearerAuth` or `HeaderAuth`)
+with configurable `WWW-Authenticate` challenge (`Bearer resource_metadata="..."`
+when RFC 9728 metadata is configured). A shared CORS and Origin verifier
+(`NewMCPCORSMiddleware` / `wrapMCPCORS`) runs before authentication on `/mcp`
+and `/mcp/` (and standalone `NewMCPHTTPHandler*`): it rejects duplicate or
+non-allowlisted `Origin` headers with `403` and `Vary: Origin`, handles `OPTIONS`
+preflights with `204` before auth, and reflects allowlisted `Origin` headers
+with `Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate` even on
+`401` responses while never emitting `Access-Control-Allow-Origin: *`. When
+RFC 9728 metadata is configured, `airplan serve` mounts unauthenticated CORS-open
+JSON metadata routes under `/.well-known/oauth-protected-resource` (and
+`.well-known` is reserved alongside `api`, `healthz`, `mcp`, and `openapi.yaml`).
+The endpoint bounds POST bodies before the SDK's stateless body inspection and
 uses current Streamable HTTP only; no legacy HTTP+SSE adapter or OAuth
 token-issuance implementation is installed.
 

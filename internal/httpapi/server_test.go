@@ -983,6 +983,502 @@ func TestOriginGuard(t *testing.T) {
 	}
 }
 
+func TestBearerAuthWrapWithOptionsChallenge(t *testing.T) {
+	auth, err := NewBearerAuth(testToken)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const challenge = `Bearer resource_metadata="https://plans.example.com/.well-known/oauth-protected-resource/mcp"`
+	handler := requestIDMiddleware(auth.WrapWithOptions(
+		http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(http.StatusOK)
+		}),
+		AuthWrapOptions{Challenge: challenge},
+	))
+	recorder := httptest.NewRecorder()
+	handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodPost, "/mcp", nil))
+	if recorder.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", recorder.Code)
+	}
+	if got := recorder.Header().Get("WWW-Authenticate"); got != challenge {
+		t.Fatalf("WWW-Authenticate = %q, want %q", got, challenge)
+	}
+	problem := decodeProblem(t, recorder)
+	if problem.Detail != bearerUnauthorizedDetail {
+		t.Fatalf("problem.Detail = %q, want %q", problem.Detail, bearerUnauthorizedDetail)
+	}
+}
+
+func TestNewHeaderAuthValidation(t *testing.T) {
+	for _, valid := range []string{
+		"Remote-User",
+		"remote-user",
+		"X-Forwarded-User",
+		"X_Custom.Auth!Header~1",
+	} {
+		auth, err := NewHeaderAuth(valid)
+		if err != nil {
+			t.Fatalf("NewHeaderAuth(%q) error = %v", valid, err)
+		}
+		if auth.headerName != textproto.CanonicalMIMEHeaderKey(valid) {
+			t.Fatalf("headerName = %q, want %q",
+				auth.headerName, textproto.CanonicalMIMEHeaderKey(valid))
+		}
+	}
+	for _, invalid := range []string{
+		"",
+		"Remote User",
+		"Remote\tUser",
+		"Remote\nUser",
+		"Remote:User",
+		"Remote/User",
+		"Remote(User)",
+		" Remote-User",
+		"Remote-User ",
+		"X-\x7f-User",
+		"X-Üser",
+	} {
+		if _, err := NewHeaderAuth(invalid); err == nil {
+			t.Errorf("NewHeaderAuth(%q) succeeded, want error", invalid)
+		}
+	}
+}
+
+func TestHeaderAuthRejectsInvalidAndLogsSafely(t *testing.T) {
+	const (
+		headerSentinel = "private-user-sentinel"
+		bodySentinel   = "private-body-sentinel"
+	)
+	auth, err := NewHeaderAuth("x-forwarded-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tests := []struct {
+		name   string
+		values []string
+		reason authFailureReason
+	}{
+		{name: "missing", reason: authMissing},
+		{
+			name:   "duplicate",
+			values: []string{"alice", headerSentinel},
+			reason: authDuplicate,
+		},
+		{name: "empty", values: []string{""}, reason: authMalformed},
+		{name: "leading space", values: []string{" " + headerSentinel}, reason: authMalformed},
+		{name: "trailing space", values: []string{headerSentinel + " "}, reason: authMalformed},
+		{name: "embedded space", values: []string{"alice " + headerSentinel}, reason: authMalformed},
+		{name: "embedded tab", values: []string{"alice\t" + headerSentinel}, reason: authMalformed},
+		{name: "control char 0x00", values: []string{"alice\x00" + headerSentinel}, reason: authMalformed},
+		{name: "control char 0x1f", values: []string{"alice\x1f" + headerSentinel}, reason: authMalformed},
+		{name: "control char 0x7f", values: []string{"alice\x7f" + headerSentinel}, reason: authMalformed},
+		{name: "unicode control char 0x009f", values: []string{"alice\u009f" + headerSentinel}, reason: authMalformed},
+		{name: "invalid utf8", values: []string{"alice\xff" + headerSentinel}, reason: authMalformed},
+	}
+	const challenge = `Bearer resource_metadata="https://plans.example.com/.well-known/oauth-protected-resource"`
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			var logs bytes.Buffer
+			logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{
+				Level: slog.LevelDebug,
+			}))
+			downstream := false
+			handler := requestIDMiddleware(auth.WrapWithOptions(
+				http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+					downstream = true
+				}),
+				AuthWrapOptions{
+					Logger:    logger,
+					Transport: "mcp",
+					Challenge: challenge,
+				},
+			))
+			body := &recordingBody{Reader: strings.NewReader(bodySentinel)}
+			request := httptest.NewRequest(http.MethodPost, "/mcp", body)
+			request.Body = body
+			for _, value := range test.values {
+				request.Header.Add("X-Forwarded-User", value)
+			}
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+
+			if recorder.Code != http.StatusUnauthorized {
+				t.Fatalf("status = %d, want 401", recorder.Code)
+			}
+			if downstream || body.reads != 0 {
+				t.Fatalf("downstream = %t, body.reads = %d", downstream, body.reads)
+			}
+			if got := recorder.Header().Get("WWW-Authenticate"); got != challenge {
+				t.Fatalf("WWW-Authenticate = %q, want %q", got, challenge)
+			}
+			problem := decodeProblem(t, recorder)
+			if problem.Code != "unauthorized" ||
+				problem.Title != "Unauthorized" ||
+				problem.Detail != headerUnauthorizedDetail ||
+				problem.RequestID == "" {
+				t.Fatalf("unexpected problem: %+v", problem)
+			}
+			if strings.Contains(recorder.Body.String(), headerSentinel) {
+				t.Fatalf("response leaked header value: %s", recorder.Body.String())
+			}
+			output := logs.String()
+			if !strings.Contains(output, "reason="+string(test.reason)) {
+				t.Fatalf("logs missing reason %q: %s", test.reason, output)
+			}
+			if strings.Contains(output, headerSentinel) ||
+				strings.Contains(output, bodySentinel) ||
+				strings.Contains(output, "X-Forwarded-User") {
+				t.Fatalf("logs leaked sensitive value: %s", output)
+			}
+		})
+	}
+}
+
+func TestHeaderAuthAcceptsAndAttachesContextUser(t *testing.T) {
+	if _, ok := AuthenticatedUser(context.Background()); ok {
+		t.Fatal("empty context reported an authenticated user")
+	}
+	if _, ok := AuthenticatedUser(WithAuthenticatedUser(context.Background(), "")); ok {
+		t.Fatal("blank context user reported as authenticated")
+	}
+
+	auth, err := NewHeaderAuth("remote-user")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, user := range []string{"alice", "alice@example.com", "josé"} {
+		t.Run(user, func(t *testing.T) {
+			var gotUser string
+			var gotOK bool
+			handler := requestIDMiddleware(auth.Wrap(http.HandlerFunc(
+				func(w http.ResponseWriter, r *http.Request) {
+					gotUser, gotOK = AuthenticatedUser(r.Context())
+					w.WriteHeader(http.StatusNoContent)
+				},
+			)))
+			request := httptest.NewRequest(http.MethodGet, "/api/v1/capabilities", nil)
+			request.Header.Set("Remote-User", user)
+			recorder := httptest.NewRecorder()
+			handler.ServeHTTP(recorder, request)
+			if recorder.Code != http.StatusNoContent {
+				t.Fatalf("status = %d, want 204", recorder.Code)
+			}
+			if !gotOK || gotUser != user {
+				t.Fatalf("AuthenticatedUser = (%q, %t), want (%q, true)", gotUser, gotOK, user)
+			}
+		})
+	}
+}
+
+func TestNewServerAuthOptions(t *testing.T) {
+	auth, err := NewHeaderAuth("Remote-User")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := NewServer(&stubOperations{}, Options{
+		Token: testToken,
+		Auth:  auth,
+	}); err == nil {
+		t.Fatal("NewServer accepted both Token and Auth")
+	}
+	if _, err := NewServer(&stubOperations{}, Options{}); err == nil {
+		t.Fatal("NewServer accepted neither Token nor Auth")
+	}
+	var typedNilHeader *HeaderAuth
+	if _, err := NewServer(&stubOperations{}, Options{Auth: typedNilHeader}); err == nil {
+		t.Fatal("NewServer accepted typed-nil *HeaderAuth")
+	}
+	var typedNilBearer *BearerAuth
+	if _, err := NewServer(&stubOperations{}, Options{Auth: typedNilBearer, Token: testToken}); err == nil {
+		t.Fatal("NewServer accepted typed-nil *BearerAuth with Token")
+	}
+
+	// Nil receiver guards never panic if invoked directly.
+	nilRec := httptest.NewRecorder()
+	typedNilHeader.Wrap(http.NotFoundHandler()).ServeHTTP(
+		nilRec, httptest.NewRequest(http.MethodGet, "/api/v1/capabilities", nil),
+	)
+	if nilRec.Code != http.StatusUnauthorized {
+		t.Fatalf("typedNilHeader status = %d, want 401", nilRec.Code)
+	}
+
+	var gotUser string
+	operations := &stubOperations{
+		capabilities: func(ctx context.Context) (Capabilities, error) {
+			gotUser, _ = AuthenticatedUser(ctx)
+			return Capabilities{
+				APIVersion:     "v1",
+				ServerVersion:  "test",
+				Operations:     []string{},
+				UploadFormats:  []CapabilitiesUploadFormats{},
+				Limits:         UploadLimits{},
+				MarkerVersions: []int{},
+			}, nil
+		},
+	}
+	handler, err := NewHandler(operations, Options{Auth: auth})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Public routes stay unauthenticated.
+	rec := httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /healthz = %d, want 200", rec.Code)
+	}
+
+	// API route without header returns 401 with plain Bearer challenge.
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/api/v1/capabilities", nil))
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("unauthenticated /api/v1/capabilities = %d, want 401", rec.Code)
+	}
+	if got := rec.Header().Get("WWW-Authenticate"); got != "Bearer" {
+		t.Fatalf("WWW-Authenticate = %q, want Bearer", got)
+	}
+	if problem := decodeProblem(t, rec); problem.Detail != headerUnauthorizedDetail {
+		t.Fatalf("problem.Detail = %q, want %q", problem.Detail, headerUnauthorizedDetail)
+	}
+
+	// API route with Remote-User succeeds and propagates user into operation context.
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/capabilities", nil)
+	req.Header.Set("Remote-User", "alice")
+	rec = httptest.NewRecorder()
+	handler.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("authenticated /api/v1/capabilities = %d, want 200: %s",
+			rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("/api/v1/capabilities Cache-Control = %q, want no-store", got)
+	}
+	if gotUser != "alice" {
+		t.Fatalf("operation AuthenticatedUser = %q, want alice", gotUser)
+	}
+
+	// Protected GET /api/v1/uploads returns Cache-Control: no-store in header mode.
+	uploadsReq := httptest.NewRequest(http.MethodGet, "/api/v1/uploads", nil)
+	uploadsReq.Header.Set("Remote-User", "alice")
+	uploadsRec := httptest.NewRecorder()
+	handler.ServeHTTP(uploadsRec, uploadsReq)
+	if uploadsRec.Code != http.StatusOK {
+		t.Fatalf("authenticated /api/v1/uploads = %d, want 200: %s",
+			uploadsRec.Code, uploadsRec.Body.String())
+	}
+	if got := uploadsRec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("/api/v1/uploads Cache-Control = %q, want no-store", got)
+	}
+}
+
+func TestHeaderAuthRejectsCrossOriginWritesAndAllowsMCPWhenConfigured(t *testing.T) {
+	auth, err := NewHeaderAuth("Remote-User")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var opCalls int
+	operations := &stubOperations{
+		uploadDocument: func(context.Context, DocumentUpload) (UploadResult, error) {
+			opCalls++
+			return UploadResult{
+				ID: "doc", Kind: "document", URL: "https://example/doc",
+				Key: "doc/plan.html", Bucket: "plans", ContentType: "text/html",
+				Warnings: []string{},
+			}, nil
+		},
+	}
+	handler, err := NewHandler(operations, Options{Auth: auth})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	rejectCases := []struct {
+		name         string
+		secFetchSite []string
+		origins      []string
+		host         string
+		proto        string
+	}{
+		{
+			name:         "cross-site Sec-Fetch-Site",
+			secFetchSite: []string{"cross-site"},
+			origins:      []string{"https://evil.example"},
+			host:         "api.example.com",
+		},
+		{
+			name:         "same-site sibling origin",
+			secFetchSite: []string{"same-site"},
+			origins:      []string{"https://plans.example.com"},
+			host:         "api.example.com",
+		},
+		{
+			name:         "null Origin",
+			secFetchSite: []string{"same-origin"},
+			origins:      []string{"null"},
+			host:         "api.example.com",
+		},
+		{
+			name:    "mismatched Origin without Sec-Fetch-Site",
+			origins: []string{"https://plans.example.com"},
+			host:    "api.example.com",
+		},
+		{
+			name:         "mismatched Origin even with Sec-Fetch-Site same-origin",
+			secFetchSite: []string{"same-origin"},
+			origins:      []string{"https://plans.example.com"},
+			host:         "api.example.com",
+		},
+		{
+			name:         "duplicate Sec-Fetch-Site",
+			secFetchSite: []string{"same-origin", "cross-site"},
+			origins:      []string{"https://api.example.com"},
+			host:         "api.example.com",
+		},
+		{
+			name:    "duplicate Origin",
+			origins: []string{"https://api.example.com", "https://evil.example"},
+			host:    "api.example.com",
+		},
+		{
+			name:    "http Origin for https forwarded request",
+			origins: []string{"http://api.example.com"},
+			host:    "api.example.com",
+			proto:   "https",
+		},
+		{
+			name:    "https Origin for direct http target",
+			origins: []string{"https://api.example.com"},
+			host:    "api.example.com",
+		},
+		{
+			name:    "https Origin for explicit http forwarded target",
+			origins: []string{"https://api.example.com"},
+			host:    "api.example.com",
+			proto:   "http",
+		},
+		{
+			name:    "invalid X-Forwarded-Proto with Origin",
+			origins: []string{"https://api.example.com"},
+			host:    "api.example.com",
+			proto:   "ftp",
+		},
+		{
+			name:         "empty Sec-Fetch-Site",
+			secFetchSite: []string{""},
+			host:         "api.example.com",
+		},
+	}
+
+	for _, tc := range rejectCases {
+		for _, target := range []struct {
+			label       string
+			path        string
+			contentType string
+			body        string
+		}{
+			{"multipart", "/api/v1/uploads/documents", "multipart/form-data; boundary=abc", "--abc--\r\n"},
+			{"json", "/api/v1/sync", "application/json", `{}`},
+		} {
+			t.Run(tc.name+"/"+target.label, func(t *testing.T) {
+				opCalls = 0
+				body := &recordingBody{Reader: strings.NewReader(target.body)}
+				req := httptest.NewRequest(http.MethodPost, target.path, body)
+				req.Body = body
+				req.Host = tc.host
+				req.Header.Set("Remote-User", "alice")
+				req.Header.Set("Content-Type", target.contentType)
+				for _, sfs := range tc.secFetchSite {
+					req.Header.Add("Sec-Fetch-Site", sfs)
+				}
+				for _, o := range tc.origins {
+					req.Header.Add("Origin", o)
+				}
+				if tc.proto != "" {
+					req.Header.Set("X-Forwarded-Proto", tc.proto)
+				}
+				rec := httptest.NewRecorder()
+				handler.ServeHTTP(rec, req)
+				if rec.Code != http.StatusForbidden {
+					t.Fatalf("status = %d, want 403 (%s)", rec.Code, rec.Body.String())
+				}
+				if rec.Header().Get("Cache-Control") != "no-store" {
+					t.Fatalf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+				}
+				if body.reads != 0 || opCalls != 0 {
+					t.Fatalf("body reads = %d, opCalls = %d, want 0 before body read", body.reads, opCalls)
+				}
+				problem := decodeProblem(t, rec)
+				if problem.Code != "origin_forbidden" || problem.Detail != headerCrossOriginDetail {
+					t.Fatalf("problem = %+v", problem)
+				}
+			})
+		}
+	}
+
+	// Same-origin browser POST and non-browser POST without Origin/Sec-Fetch-Site succeed.
+	for _, allow := range []struct {
+		name         string
+		secFetchSite string
+		origin       string
+		proto        string
+	}{
+		{"same-origin https browser", "same-origin", "https://api.example.com", "https"},
+		{"same-origin http browser", "", "http://api.example.com", ""},
+		{"Sec-Fetch-Site none", "none", "", ""},
+		{"non-browser client", "", "", ""},
+	} {
+		t.Run("allowed/"+allow.name, func(t *testing.T) {
+			req := httptest.NewRequest(http.MethodPost, "/api/v1/sync", strings.NewReader(`{"dry_run":true}`))
+			req.Host = "api.example.com"
+			req.Header.Set("Remote-User", "alice")
+			req.Header.Set("Content-Type", "application/json")
+			if allow.secFetchSite != "" {
+				req.Header.Set("Sec-Fetch-Site", allow.secFetchSite)
+			}
+			if allow.origin != "" {
+				req.Header.Set("Origin", allow.origin)
+			}
+			if allow.proto != "" {
+				req.Header.Set("X-Forwarded-Proto", allow.proto)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want 200: %s", rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+			}
+		})
+	}
+
+	// AllowCrossOriginRequests permits cross-origin writes on wrapped routes
+	// and preserves no-store even when downstream overwrites Cache-Control (e.g. MCP SSE).
+	mcpCalled := false
+	mcpHandler := auth.WrapWithOptions(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mcpCalled = true
+		w.Header().Set("Cache-Control", "no-cache, no-transform")
+		w.WriteHeader(http.StatusOK)
+		if flusher, ok := w.(http.Flusher); ok {
+			flusher.Flush()
+		}
+	}), AuthWrapOptions{AllowCrossOriginRequests: true})
+	mcpReq := httptest.NewRequest(http.MethodPost, "/mcp", strings.NewReader("{}"))
+	mcpReq.Host = "api.example.com"
+	mcpReq.Header.Set("Remote-User", "alice")
+	mcpReq.Header.Set("Origin", "https://claude.ai")
+	mcpReq.Header.Set("Sec-Fetch-Site", "cross-site")
+	mcpRec := httptest.NewRecorder()
+	mcpHandler.ServeHTTP(mcpRec, mcpReq)
+	if mcpRec.Code != http.StatusOK || !mcpCalled {
+		t.Fatalf("MCP cross-origin status = %d, called = %t", mcpRec.Code, mcpCalled)
+	}
+	if got := mcpRec.Header().Get("Cache-Control"); got != "no-store, no-cache, no-transform" {
+		t.Fatalf("SSE Cache-Control = %q, want no-store, no-cache, no-transform", got)
+	}
+}
+
 func TestUnknownJSONFieldsAreRejected(t *testing.T) {
 	const sentinel = "private-validation-detail-sentinel"
 	handler := newTestHandler(t, &stubOperations{}, Options{})
@@ -1034,6 +1530,152 @@ func TestProblemDetailsAreSanitizedAtResponseBoundary(t *testing.T) {
 	})).ServeHTTP(recorder, request)
 	if strings.Contains(recorder.Body.String(), sentinel) {
 		t.Fatalf("direct problem response leaked detail: %s", recorder.Body)
+	}
+
+	forbiddenErr := NewProblemError(http.StatusForbidden, "forbidden", "Forbidden", sentinel)
+	if forbiddenErr.Problem.Detail != safeProblemDetail("forbidden") ||
+		strings.Contains(forbiddenErr.Problem.Detail, sentinel) {
+		t.Fatalf("forbidden problem detail was not sanitized: %+v", forbiddenErr.Problem)
+	}
+	forbiddenRec := httptest.NewRecorder()
+	requestIDMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		writeProblem(w, r, Problem{
+			Status: http.StatusForbidden,
+			Code:   "forbidden",
+			Title:  "Forbidden",
+			Detail: sentinel,
+		})
+	})).ServeHTTP(forbiddenRec, request)
+	if forbiddenRec.Code != http.StatusForbidden {
+		t.Fatalf("forbidden status = %d, want 403", forbiddenRec.Code)
+	}
+	if strings.Contains(forbiddenRec.Body.String(), sentinel) {
+		t.Fatalf("forbidden problem response leaked detail: %s", forbiddenRec.Body)
+	}
+}
+
+func TestOptionsValidateUserRejectsBeforeReadingBody(t *testing.T) {
+	if _, err := NewServer(&stubOperations{}, Options{
+		Token:        testToken,
+		ValidateUser: func(string) error { return nil },
+	}); err == nil {
+		t.Fatal("NewServer accepted ValidateUser with BearerAuth")
+	}
+
+	auth, err := NewHeaderAuth("Remote-User")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const userSentinel = "untrusted-user-sentinel"
+	var logs bytes.Buffer
+	logger := slog.New(slog.NewTextHandler(&logs, &slog.HandlerOptions{
+		Level: slog.LevelDebug,
+	}))
+	opCalls := 0
+	handler, err := NewHandler(&stubOperations{
+		capabilities: func(ctx context.Context) (Capabilities, error) {
+			opCalls++
+			user, ok := AuthenticatedUser(ctx)
+			if !ok || user != "alice" {
+				t.Errorf("AuthenticatedUser = (%q, %t), want alice", user, ok)
+			}
+			return Capabilities{
+				APIVersion:     "v1",
+				ServerVersion:  "test",
+				Operations:     []string{},
+				UploadFormats:  []CapabilitiesUploadFormats{},
+				Limits:         UploadLimits{},
+				MarkerVersions: []int{},
+			}, nil
+		},
+		uploadDocument: func(context.Context, DocumentUpload) (UploadResult, error) {
+			opCalls++
+			return UploadResult{}, nil
+		},
+	}, Options{
+		Auth:   auth,
+		Logger: logger,
+		ValidateUser: func(user string) error {
+			if user != "alice" {
+				return errors.New("rejected user: " + user)
+			}
+			return nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Public endpoints stay accessible without or with invalid user headers.
+	for _, publicPath := range []string{"/healthz", "/openapi.yaml"} {
+		rec := httptest.NewRecorder()
+		req := httptest.NewRequest(http.MethodGet, publicPath, nil)
+		req.Header.Set("Remote-User", userSentinel)
+		handler.ServeHTTP(rec, req)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET %s = %d, want 200", publicPath, rec.Code)
+		}
+	}
+
+	// Rejected username stops before reading multipart or JSON bodies.
+	for _, tc := range []struct {
+		name        string
+		method      string
+		path        string
+		contentType string
+		body        string
+	}{
+		{"capabilities", http.MethodGet, "/api/v1/capabilities", "", ""},
+		{"multipart", http.MethodPost, "/api/v1/uploads/documents", "multipart/form-data; boundary=abc", "--abc--\r\n"},
+		{"json", http.MethodPost, "/api/v1/sync", "application/json", `{}`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			opCalls = 0
+			body := &recordingBody{Reader: strings.NewReader(tc.body)}
+			req := httptest.NewRequest(tc.method, tc.path, body)
+			req.Body = body
+			req.Header.Set("Remote-User", userSentinel)
+			if tc.contentType != "" {
+				req.Header.Set("Content-Type", tc.contentType)
+			}
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+
+			if rec.Code != http.StatusForbidden {
+				t.Fatalf("status = %d, want 403 (%s)", rec.Code, rec.Body.String())
+			}
+			if rec.Header().Get("Cache-Control") != "no-store" {
+				t.Fatalf("Cache-Control = %q, want no-store", rec.Header().Get("Cache-Control"))
+			}
+			if body.reads != 0 || opCalls != 0 {
+				t.Fatalf("body.reads = %d, opCalls = %d, want 0", body.reads, opCalls)
+			}
+			problem := decodeProblem(t, rec)
+			if problem.Code != "forbidden" || problem.Detail != safeProblemDetail("forbidden") ||
+				problem.RequestID == "" {
+				t.Fatalf("unexpected problem: %+v", problem)
+			}
+			if strings.Contains(rec.Body.String(), userSentinel) {
+				t.Fatalf("response reflected rejected username: %s", rec.Body.String())
+			}
+		})
+	}
+
+	if strings.Contains(logs.String(), userSentinel) {
+		t.Fatalf("logs reflected rejected username: %s", logs.String())
+	}
+	if !strings.Contains(logs.String(), "reason=invalid_user") {
+		t.Fatalf("logs missing invalid_user reason: %s", logs.String())
+	}
+
+	// Valid user succeeds.
+	opCalls = 0
+	okReq := httptest.NewRequest(http.MethodGet, "/api/v1/capabilities", nil)
+	okReq.Header.Set("Remote-User", "alice")
+	okRec := httptest.NewRecorder()
+	handler.ServeHTTP(okRec, okReq)
+	if okRec.Code != http.StatusOK || opCalls != 1 {
+		t.Fatalf("valid user status=%d opCalls=%d", okRec.Code, opCalls)
 	}
 }
 

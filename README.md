@@ -429,22 +429,41 @@ must forward the full request path unchanged. Caddy's `reverse_proxy` does;
 `handle_path` strips the prefix and breaks every link. Every file URL path
 starts with the served prefix: the `public_base_url` path followed by
 `key_prefix`. A `local` profile rejects a served prefix whose first segment is
-one of the server's own routes (`api`, `healthz`, `mcp`, `openapi.yaml`),
+one of the server's own routes (`.well-known`, `api`, `healthz`, `mcp`, `openapi.yaml`),
 because the server could not serve files there. Only that first segment
 counts: `key_prefix = "api"` is rejected with a bare `public_base_url` but is
 valid beneath `https://example.com/plans`.
 
-With this setup, uploaded pages share an origin with the API and MCP. That is
-safe because both authenticate only with the bearer token, which a browser
-never sends on its own, and hosted MCP refuses any request whose `Origin`
-header is not on the `--allowed-origin` list. Never add your
-`public_base_url` origin to that list. To keep the API on a separate origin
-anyway, give it a second hostname on the same server and set `api_url` to it:
+In default `bearer` mode, uploaded pages can share an origin with the API and
+MCP safely because both authenticate only with the bearer token (which a browser
+never sends on its own) and hosted MCP refuses any request whose `Origin` header
+is not on `--allowed-origin`. Never add your `public_base_url` origin to
+`--allowed-origin`. When using `--auth-mode=header` behind a browser-cookie or
+session-authenticating proxy, however, scripts on shared-origin uploaded pages
+run with the user's browser session and **must not** share an origin with `/api`
+or `/mcp`: route uploaded pages on a separate hostname (`plans.example.com`) from
+the API/MCP hostname (`api.example.com`).
+
+The Caddyfile example below shows host-splitting **routing for `bearer` mode**
+only. Because Caddy's `reverse_proxy` forwards incoming headers such as
+`Remote-User` unchanged by default, do **not** expose `api.example.com` with a
+bare `reverse_proxy` when running `--auth-mode=header` — in `header` mode the
+proxy must always strip any client-supplied identity header before forwarding,
+authenticate callers on `/api`, `/api/*`, and authenticated `/mcp`/`/mcp/*`
+requests while leaving `/.well-known/oauth-protected-resource*`, `/healthz`,
+and `/openapi.yaml` unauthenticated, allow unauthenticated `OPTIONS` preflight
+requests on `/mcp` and `/mcp/` to reach Airplan's Origin check, and either
+forward unauthenticated `/mcp` requests (with the identity header stripped) so
+Airplan emits the `WWW-Authenticate: Bearer resource_metadata="..."` challenge
+and allowlisted CORS headers or emit that exact challenge and applicable CORS
+headers from the gateway itself (never a login redirect on `/mcp`); see the
+[server guide](docs/server.md) for `header` mode requirements:
 
 ```caddyfile
-# Public pages: everything except the API, MCP, and schema routes.
+# Routing-only example for default --auth-mode=bearer.
+# Public pages: everything except the API, MCP, metadata, and schema routes.
 plans.example.com {
-    @api path /api /api/* /mcp /mcp/* /openapi.yaml
+    @api path /.well-known /.well-known/* /api /api/* /mcp /mcp/* /openapi.yaml
     handle @api {
         respond 404
     }
@@ -453,9 +472,14 @@ plans.example.com {
     }
 }
 
-# API clients: only the API, MCP, schema, and health routes.
+# API clients: only the API, MCP, metadata, schema, and health routes.
+# For --auth-mode=header, strip any client-supplied identity header on every
+# forwarded request, allow unauthenticated MCP OPTIONS preflight and (unless
+# the gateway emits the RFC 9728 WWW-Authenticate challenge and CORS headers
+# itself) unauthenticated MCP challenges to reach Airplan, and inject the
+# verified identity header only for authenticated callers.
 api.example.com {
-    @api path /api /api/* /mcp /mcp/* /openapi.yaml /healthz
+    @api path /.well-known /.well-known/* /api /api/* /mcp /mcp/* /openapi.yaml /healthz
     handle @api {
         reverse_proxy 127.0.0.1:8080
     }

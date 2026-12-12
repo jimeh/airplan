@@ -60,6 +60,12 @@ func requestProblem(status int, code, title, detail string) Problem {
 	return NewProblemError(status, code, title, detail).Problem
 }
 
+// WriteError writes err as an RFC 9457 application/problem+json response
+// using response-boundary detail sanitization.
+func WriteError(w http.ResponseWriter, r *http.Request, err error) {
+	writeError(w, r, err)
+}
+
 func writeError(w http.ResponseWriter, r *http.Request, err error) {
 	writeProblem(w, r, problemFromError(err))
 }
@@ -68,11 +74,23 @@ func writeProblem(w http.ResponseWriter, r *http.Request, problem Problem) {
 	if problem.Status < 400 || problem.Status > 599 {
 		problem = problemFromError(fmt.Errorf("invalid problem status"))
 	}
-	problem.Detail = safeProblemDetail(problem.Code)
+	problem.Detail = safeProblemDetailForProblem(problem)
 	problem.RequestID = RequestID(r.Context())
 	w.Header().Set("Content-Type", "application/problem+json")
 	w.WriteHeader(problem.Status)
 	_ = json.NewEncoder(w).Encode(problem)
+}
+
+func safeProblemDetailForProblem(problem Problem) string {
+	if problem.Code == "unauthorized" &&
+		problem.Detail == headerUnauthorizedDetail {
+		return headerUnauthorizedDetail
+	}
+	if problem.Code == "origin_forbidden" &&
+		problem.Detail == headerCrossOriginDetail {
+		return headerCrossOriginDetail
+	}
+	return safeProblemDetail(problem.Code)
 }
 
 func safeProblemDetail(code string) string {
@@ -81,6 +99,8 @@ func safeProblemDetail(code string) string {
 		return "A valid bearer token is required."
 	case "origin_forbidden":
 		return "The request origin is not allowed."
+	case "forbidden":
+		return "The authenticated user is not permitted."
 	case "invalid_request":
 		return "The request is invalid."
 	case "request_too_large":

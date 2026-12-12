@@ -15,7 +15,7 @@ first implementation release does not by itself force spec 1.0.
 S3-compatible object storage, or to a local storage directory that
 `airplan serve` publishes, under randomized, unguessable URL paths and
 prints the resulting public URLs. It can access storage directly or use a
-single-user self-hosted Airplan HTTP server that owns the storage.
+self-hosted Airplan HTTP server that owns the storage.
 An agent can publish one readable page, a document bundle containing managed
 pages and supporting assets, or a peer-file collection with a generated
 overview, then link the result from chat, an issue, or a pull request.
@@ -27,7 +27,7 @@ language and remain fully compatible — same CLI, same config files,
 same URLs, same page features, same manifest format. How _our_
 implementation is built lives in [IMPLEMENTATION.md](IMPLEMENTATION.md).
 
-Non-goals: no accounts, multi-user authorization, embedded manifest web UI,
+Non-goals: no built-in user accounts or role-based access control, embedded manifest web UI,
 background sync daemon, remotely coordinated database, horizontal server
 replicas, recursive directory upload, media transcoding, thumbnail generation,
 archive expansion, reference-based file-role inference, asset-content rewriting,
@@ -1699,9 +1699,12 @@ airplan purge [--remote] [--older-than 30d|2026-01-01] [--include-versioned]
               [--all] [--dry-run] [--yes] [--concurrency N]
 airplan sync [--config PATH] [--profile NAME] [--concurrency N]
              [--no-prune] [--dry-run] [--json]
-airplan serve [--listen ADDR] [--allow-non-loopback] [--token-file PATH]
-              [--allowed-origin ORIGIN] [--temp-dir PATH]
-              [--log-level LEVEL] [--max-files N]
+airplan serve [--listen ADDR] [--allow-non-loopback] [--auth-mode MODE]
+              [--trust-proxy-auth] [--multi-user-prefix]
+              [--auth-user-header HEADER] [--token-file PATH]
+              [--allowed-origin ORIGIN] [--mcp-resource-url URL]
+              [--mcp-auth-server-url URL] [--mcp-oauth-scopes SCOPE]
+              [--temp-dir PATH] [--log-level LEVEL] [--max-files N]
 airplan mcp
 ```
 
@@ -1974,9 +1977,15 @@ AIRPLAN_MANIFEST
 AIRPLAN_SERVER_HOST
 AIRPLAN_SERVER_PORT
 AIRPLAN_SERVER_ALLOW_NON_LOOPBACK
+AIRPLAN_SERVER_AUTH_MODE
+AIRPLAN_SERVER_TRUST_PROXY_AUTH
+AIRPLAN_SERVER_AUTH_USER_HEADER
 AIRPLAN_SERVER_TOKEN
 AIRPLAN_SERVER_TOKEN_FILE
 AIRPLAN_SERVER_ALLOWED_ORIGINS
+AIRPLAN_SERVER_MCP_RESOURCE_URL
+AIRPLAN_SERVER_MCP_AUTH_SERVER_URL
+AIRPLAN_SERVER_MCP_OAUTH_SCOPES
 AIRPLAN_SERVER_TEMP_DIR
 AIRPLAN_SERVER_LOG_LEVEL
 ```
@@ -1997,8 +2006,8 @@ A `local` profile's objects are served by `airplan serve` at exactly the path
 their printed URLs name (§11), so `local` adds two rules about that path. The
 decoded `public_base_url` path, with trailing slashes removed, must not contain
 an empty, `.`, or `..` segment. The served prefix is that path followed by
-`key_prefix`; its first segment must not be a reserved route segment (`api`,
-`healthz`, `mcp`, or `openapi.yaml`). An empty served prefix cannot collide,
+`key_prefix`; its first segment must not be a reserved route segment (`.well-known`,
+`api`, `healthz`, `mcp`, or `openapi.yaml`). An empty served prefix cannot collide,
 because every uploaded key begins with its 26-character random upload
 directory. So `key_prefix = "api"` is rejected with no base path and accepted
 beneath a base path such as `/plans`, and a base path of `/api` is rejected
@@ -2981,15 +2990,20 @@ machine) and must be safe:
   storage failures, including a corrupt object file, surface as generic
   errors.
 - With the `local` backend, `airplan serve` serves uploaded objects on the
-  same origin as `/api` and `/mcp`. Uploaded pages may run authored scripts,
-  and those scripts run with that origin. This is acceptable because the REST
-  API and hosted MCP authenticate only with a bearer token that the browser
-  never attaches on its own: no cookie or other ambient credential exists for
-  a page to borrow. Hosted MCP also rejects any request whose `Origin` header
-  is present and not on the `--allowed-origin` allowlist. Operators must
-  therefore never add the `public_base_url` origin to `--allowed-origin`.
-  Deployments that want the API on a separate origin can route it through a
-  second hostname at the reverse proxy; the process is the same.
+  same listener as `/api` and `/mcp`. Uploaded pages may run authored scripts,
+  and those scripts run with the origin that served them. In default `bearer`
+  mode, sharing an origin between uploaded pages and `/api`/`/mcp` is acceptable
+  because the REST API and hosted MCP authenticate only with a bearer token that
+  the browser never attaches on its own: no cookie or other ambient credential
+  exists for a page to borrow, and hosted MCP refuses any present `Origin`
+  header not on `--allowed-origin`. Operators must therefore never add the
+  `public_base_url` origin to `--allowed-origin`. In `--auth-mode=header` behind
+  a reverse proxy that sets session cookies or browser credentials, sharing an
+  origin with untrusted or script-bearing pages lets same-origin scripts act
+  under the user's proxy session, so operators **must** route uploaded pages on
+  a separate origin from `/api` and `/mcp`. Additionally, in `header` mode the
+  server rejects cross-origin unsafe REST requests (before reading bodies) and
+  sets `Cache-Control: no-store` on all header-authenticated responses.
 - Screenshots and recordings may reveal tokens, usernames, private messages,
   browser chrome, or unrelated desktop content. Review captures before upload.
   Filenames are also exposed in direct public URLs and the overview page.
@@ -3210,8 +3224,9 @@ wrapper.
 
 ### Server process
 
-`airplan serve` runs one single-user HTTP server. An explicitly supplied flag
-wins over its server-specific environment fallback. Its options are:
+`airplan serve` runs an HTTP server (single-user by default, or isolated
+per authenticated user when `--multi-user-prefix` is enabled). An explicitly
+supplied flag wins over its server-specific environment fallback. Its options are:
 
 - `--listen`, which wins over both `AIRPLAN_SERVER_HOST` and
   `AIRPLAN_SERVER_PORT`. Without it, host and port resolve independently and
@@ -3219,10 +3234,34 @@ wins over its server-specific environment fallback. Its options are:
 - `--allow-non-loopback`, with
   `AIRPLAN_SERVER_ALLOW_NON_LOOPBACK` as its fallback and `false` as the
   default. An explicit `--allow-non-loopback=false` wins over the environment.
+- `--auth-mode`, with `AIRPLAN_SERVER_AUTH_MODE` as its fallback and `bearer` as
+  the default. Accepted values are `bearer` and `header`.
+- `--trust-proxy-auth`, with `AIRPLAN_SERVER_TRUST_PROXY_AUTH` as its fallback
+  and `false` as the default. Required (`true`) when `--auth-mode=header`, and
+  rejected when `--auth-mode=bearer`.
+- `--multi-user-prefix`, with `AIRPLAN_SERVER_MULTI_USER_PREFIX` as its fallback
+  and `false` as the default. Requires `--auth-mode=header` (and therefore
+  `--trust-proxy-auth`), and is rejected when `--auth-mode=bearer`.
+- `--auth-user-header`, with `AIRPLAN_SERVER_AUTH_USER_HEADER` as its fallback
+  and `Remote-User` as the default. Must be a non-empty valid HTTP header field
+  name (RFC 9110 token characters). Explicitly setting it in `bearer` mode is
+  rejected.
 - `--token-file`, with `AIRPLAN_SERVER_TOKEN_FILE` as its fallback and
-  `AIRPLAN_SERVER_TOKEN` as the alternative token-value source.
+  `AIRPLAN_SERVER_TOKEN` as the alternative token-value source. Rejected when
+  `--auth-mode=header`.
 - repeatable `--allowed-origin` values, with comma-separated
   `AIRPLAN_SERVER_ALLOWED_ORIGINS` as the fallback.
+- `--mcp-resource-url`, with `AIRPLAN_SERVER_MCP_RESOURCE_URL` as its fallback.
+  Must be an absolute `https://` URL (or `http://` only for loopback hosts)
+  with no userinfo, query, or fragment.
+- repeatable `--mcp-auth-server-url` values, with comma-separated
+  `AIRPLAN_SERVER_MCP_AUTH_SERVER_URL` as the fallback. Each entry must satisfy
+  the same URL rules as `--mcp-resource-url`.
+- repeatable `--mcp-oauth-scopes` values, with comma-separated
+  `AIRPLAN_SERVER_MCP_OAUTH_SCOPES` as the fallback. Each scope must be a
+  non-empty RFC 6749 `scope-token` string (`0x21`, `0x23`–`0x5B`, `0x5D`–`0x7E`;
+  no whitespace, control characters, double quotes, backslashes, or non-ASCII
+  bytes).
 - `--temp-dir`, with `AIRPLAN_SERVER_TEMP_DIR` as the fallback.
 - `--log-level`, with `AIRPLAN_SERVER_LOG_LEVEL` as its fallback. Accepted
   values are `error`, `warn`, `info`, `debug`, and `trace`; the default is
@@ -3242,13 +3281,91 @@ rejected. Explicit origin flags replace rather than append to the environment
 list. Invalid server environment values fail before storage initialization or
 listener creation.
 
-Exactly one non-empty server-token source is required. A token should contain
-at least 32 random bytes; token files should be mode 0600. An explicit
-`--token-file` replaces `AIRPLAN_SERVER_TOKEN_FILE`; the resolved file source
-and `AIRPLAN_SERVER_TOKEN` conflict rather than silently choosing one. The
-token is read once at startup. The server defaults to loopback. Binding to a
-non-loopback address requires explicit acknowledgement, and TLS must terminate
-at a trusted reverse proxy. The built-in server does not manage certificates.
+In `bearer` mode (the default), exactly one non-empty server-token source is
+required. A token should contain at least 32 random bytes; token files should be
+mode 0600. An explicit `--token-file` replaces `AIRPLAN_SERVER_TOKEN_FILE`; the
+resolved file source and `AIRPLAN_SERVER_TOKEN` conflict rather than silently
+choosing one. The token is read once at startup.
+
+In `header` mode, `--trust-proxy-auth` is required and `--token-file`,
+`AIRPLAN_SERVER_TOKEN_FILE`, and `AIRPLAN_SERVER_TOKEN` are rejected. The
+server trusts a single reverse-proxy-supplied user identity header (default
+`Remote-User`, or `--auth-user-header`) and rejects missing, duplicate, empty,
+whitespace-containing, invalid-UTF-8, or Unicode control-character header values
+with HTTP 401 before reading request bodies. Every header-authenticated
+response ensures `no-store` in `Cache-Control` (`no-store` when unset, or
+preserved alongside downstream cache directives such as SSE `no-cache`). For
+REST endpoints, unsafe methods
+(`POST` and other non-`GET`/`HEAD`/`OPTIONS` methods) also enforce a
+same-origin browser check before reading request bodies: duplicate or
+non-`same-origin`/`none` `Sec-Fetch-Site` values, duplicate or `"null"`/malformed
+`Origin` values, or `Origin` values whose host/port or scheme do not match the
+effective request target (honoring a single `X-Forwarded-Proto` `http`/`https`
+header when present, and rejecting duplicate or invalid `X-Forwarded-Proto`
+values alongside `Origin`) fail with `403 Forbidden` (`origin_forbidden`).
+Operators
+using `header` mode must deploy behind a trusted reverse proxy that
+authenticates callers, strips any client-supplied copies of the configured
+header, restricts direct access to the server listener, and serves uploaded
+pages on a separate origin from `/api` and `/mcp` when proxy sessions use browser
+cookies or ambient credentials.
+
+When `--multi-user-prefix` is enabled (requires `--auth-mode=header` and
+`--trust-proxy-auth`), the server isolates each proxy-authenticated caller into
+an independent key prefix and per-user manifest:
+
+- Authenticated usernames must match `^[a-zA-Z0-9][a-zA-Z0-9._-]{0,63}$` and
+  satisfy `key_prefix` segment rules (§7). For a `local` backend whose
+  combined base prefix (the trimmed `public_base_url` path and configured
+  `key_prefix`) has no preceding path segment, usernames matching a reserved
+  route segment (`.well-known`, `api`, `healthz`, `mcp`, `openapi.yaml`) are
+  also rejected so per-user capability URLs never collide with fixed server
+  routes; when `public_base_url` path or `key_prefix` provides a non-empty base
+  segment (or on `s3`), valid names such as `api` or `mcp` are permitted.
+- Invalid or reserved usernames are rejected with `403 Forbidden` (`forbidden`)
+  and `Cache-Control: no-store` before reading request bodies (including
+  multipart uploads), invoking MCP handlers, or initializing a per-user client
+  or manifest, without logging or reflecting untrusted username values. (Missing,
+  duplicate, or header-syntax-invalid identity values continue returning
+  `401 Unauthorized`.)
+- Each validated user is scoped to `<base_key_prefix>/<user>` (or `<user>` when
+  no base `key_prefix` is configured) and, unless manifest recording is
+  disabled, an isolated manifest at `<dir>/users/<hex(user)>/<base>` derived from
+  the resolved configured or default manifest path (where `<hex(user)>` is the
+  lowercase hexadecimal encoding of the UTF-8 username bytes so case-distinct
+  usernames never collide on case-insensitive filesystems and cannot trigger
+  platform reserved device names); users never share a manifest file or lock
+  file.
+- Every REST endpoint and hosted MCP tool executes strictly inside the
+  authenticated user's `key_prefix` and manifest. Cross-user capability URLs,
+  keys, marker keys, and upload IDs cannot read or mutate another user's
+  uploads. Public capability links remain anonymous bearer capabilities: for a
+  `local` profile, anonymous `GET` and `HEAD` object requests continue serving
+  every user's published objects at `/<base_prefix>/<user>/<id>/...` without
+  authentication.
+
+If any of `--mcp-resource-url`, `--mcp-auth-server-url`, or
+`--mcp-oauth-scopes` is set, both `--mcp-resource-url` and at least one
+`--mcp-auth-server-url` are required. When configured, `serve` derives the
+RFC 9728 protected-resource metadata URL from `--mcp-resource-url` by inserting
+`/.well-known/oauth-protected-resource` before the normalized escaped resource
+path (omitting a trailing slash), and mounts an unauthenticated metadata
+dispatcher matching exact escaped paths at
+`/.well-known/oauth-protected-resource` and (when the normalized escaped
+resource path is non-empty)
+`/.well-known/oauth-protected-resource<escaped-resource-path>`. The metadata
+handler accepts `GET`, `HEAD`, and `OPTIONS` (returning `405` with
+`Allow: GET, HEAD, OPTIONS` on other methods), emits `Cache-Control: no-store`,
+`Access-Control-Allow-Origin: *`,
+`Access-Control-Allow-Methods: GET, HEAD, OPTIONS`, and
+`Access-Control-Allow-Headers: Authorization, Content-Type`, returns `204` on
+`OPTIONS`, and serves `application/json` containing `resource`,
+`authorization_servers`, `bearer_methods_supported: ["header"]`, and
+`scopes_supported` (when non-empty), with an empty body on `HEAD`.
+
+The server defaults to loopback. Binding to a non-loopback address requires
+explicit acknowledgement, and TLS must terminate at a trusted reverse proxy.
+The built-in server does not manage certificates.
 
 Server logs are line-oriented text on stderr only. At `info`, the process
 prints its existing listening line and otherwise remains quiet except for
@@ -3263,7 +3380,8 @@ rendered as `TRACE`.
 
 Authentication rejection reasons may distinguish missing, duplicate,
 wrong-scheme, malformed-shape, and mismatched credentials in local debug logs,
-while every client still receives the same generic authentication response.
+while every client still receives the same generic authentication response; in
+`header` mode, header values are never logged.
 Incoming request-ID values are ignored rather than reflected. No level logs raw
 HTTP or MCP bodies, Authorization values, tool arguments or results, upload
 content, capability URLs or keys, S3 response bodies, endpoints, buckets,
@@ -3286,7 +3404,7 @@ every method. Every other method on an object path is a `405` with
 directory, without distinguishing between these cases; there are no directory
 listings, no redirects to an index document, no range or conditional
 requests, and no `ETag` or `Last-Modified` headers. Paths beginning with a reserved first
-segment (`api`, `healthz`, `openapi.yaml`, `mcp`) always go to the fixed
+segment (`.well-known`, `api`, `healthz`, `openapi.yaml`, `mcp`) always go to the fixed
 routes with their existing authentication, which is why §7 rejects a `local`
 served prefix whose first segment is one of them.
 
@@ -3376,8 +3494,13 @@ boundaries as native `airplan serve`.
 `api/openapi.yaml` is the authoritative OpenAPI 3.0.3 contract. The exact
 checked-in schema is embedded and returned by `GET /openapi.yaml`. Compatible
 changes remain under `/api/v1`; breaking changes require a new URL version.
-`GET /healthz` and `GET /openapi.yaml` are unauthenticated. The following
-endpoints require `Authorization: Bearer <token>`:
+`GET /healthz`, `GET /openapi.yaml`, and configured `/.well-known/oauth-protected-resource*`
+endpoints are unauthenticated. The following endpoints require the configured
+deployment authentication (`Authorization: Bearer <token>` in `bearer` mode, or
+reverse-proxy authentication delivering the proxy-owned identity header in
+`header` mode; `api/openapi.yaml` documents only `bearerAuth` as a
+client-supplied security scheme because the trusted identity header must never
+be accepted directly from untrusted clients):
 
 ```text
 GET    /api/v1/capabilities
@@ -3515,9 +3638,9 @@ to `invalid_target` (422). Capabilities advertise all four operation names.
 REST errors use RFC 9457 `application/problem+json` with stable `code` and
 `request_id` fields. Problem detail is selected from stable generic text by
 code; request-derived validator and parser details remain internal.
-Authentication is checked before request bodies are parsed. Missing, malformed,
-and incorrect bearer credentials receive the same generic 401 and
-`WWW-Authenticate: Bearer`. Tokens, capability URLs, request bodies, S3
+Authentication is checked before request bodies are parsed. Missing, duplicate,
+malformed, and incorrect credentials receive the same generic 401 and
+`WWW-Authenticate: Bearer` on `/api/v1/*`. Tokens, header values, capability URLs, request bodies, S3
 response bodies, filesystem paths, and credentials must not appear in logs,
 error details, warnings, or per-item failure text. Hosted structured results
 use stable generic messages where internal detail would otherwise be exposed.
@@ -3616,11 +3739,23 @@ set the MCP error indicator while retaining the structured progress result.
 The configured operation timeout applies independently to each MCP tool call;
 it does not limit the lifetime of a stdio MCP session.
 
-The Streamable HTTP endpoint uses the same bearer token as REST. This is a
-custom single-user mechanism, not MCP OAuth; clients unable to add an
-Authorization header are unsupported. A present `Origin` header must exactly
-match an allowed origin or receives 403. An absent Origin is accepted for
-non-browser agent clients, and the default allowlist is empty. Streamable HTTP
+The Streamable HTTP endpoint uses the same configured authentication mode
+(`bearer` or trusted proxy `header`) as REST, and returns
+`WWW-Authenticate: Bearer` — or
+`Bearer resource_metadata="<metadataURL>"` when RFC 9728 metadata is configured —
+on `401 Unauthorized` responses. Origin verification and CORS header handling run
+before authentication on `/mcp` and `/mcp/`: duplicate `Origin` headers or any
+present `Origin` not in `--allowed-origin` receive `403 Forbidden` with
+`Vary: Origin` and no `Access-Control-Allow-Origin` header; an absent `Origin` is
+accepted for non-browser agent clients and never emits
+`Access-Control-Allow-Origin: *`; allowlisted `Origin` values receive
+`Access-Control-Allow-Origin: <origin>`, `Vary: Origin`, and
+`Access-Control-Expose-Headers: Mcp-Session-Id, WWW-Authenticate` (including on
+`401` challenges); and `OPTIONS` preflight requests with an absent or
+allowlisted `Origin` return `204 No Content` before authentication with
+`Access-Control-Allow-Methods: GET, POST, DELETE, OPTIONS`,
+`Access-Control-Allow-Headers: Accept, Authorization, Content-Type, Last-Event-ID, Mcp-Protocol-Version, Mcp-Session-Id`,
+`Access-Control-Max-Age: 86400`, and `Vary: Origin`. Streamable HTTP
 POST bodies are limited to 61 MiB, enough for the maximum JSON-escaped default
 single-page input and the decoded inline-asset ceiling plus bounded protocol
 metadata. It may reject a multi-page inline document before the document-level

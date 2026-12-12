@@ -784,7 +784,7 @@ func (c *Config) validateStorage() error {
 			return err
 		}
 	}
-	if err := validateKeyPrefix(c.KeyPrefix); err != nil {
+	if err := ValidateKeyPrefix(c.KeyPrefix); err != nil {
 		return err
 	}
 	if c.MermaidURL != "" {
@@ -866,9 +866,9 @@ func (c *Config) validateServedPrefix() error {
 }
 
 // reservedServeSegments are the first path segments that carry airplan
-// serve's fixed routes: the REST API and its health and schema endpoints, and
-// hosted MCP.
-var reservedServeSegments = []string{"api", "healthz", "mcp", "openapi.yaml"}
+// serve's fixed routes: the REST API and its health and schema endpoints,
+// hosted MCP, and well-known metadata.
+var reservedServeSegments = []string{".well-known", "api", "healthz", "mcp", "openapi.yaml"}
 
 // IsReservedServeSegment reports whether segment is the first path segment of
 // one of airplan serve's fixed routes (SPEC.md §11). A local server never
@@ -1054,7 +1054,10 @@ func validateHTTPURL(name, raw string) error {
 	return nil
 }
 
-func validateKeyPrefix(prefix string) error {
+// ValidateKeyPrefix validates that prefix is valid UTF-8 and contains no empty,
+// dot, or dot-dot path segments after trimming leading and trailing slashes
+// (SPEC.md §7).
+func ValidateKeyPrefix(prefix string) error {
 	if !utf8.ValidString(prefix) {
 		return errors.New("airplan: key_prefix must be valid UTF-8")
 	}
