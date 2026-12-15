@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.15.2](https://github.com/jimeh/airplan/compare/v0.15.1...v0.15.2) (2026-12-15)
+
+
+### Bug Fixes
+
+* **deps:** bump Go to 1.27.5 and x/net to v0.64.0 ([#162](https://github.com/jimeh/airplan/issues/162)) ([e345144](https://github.com/jimeh/airplan/commit/e3451441251f949332c455d17475e0cd8e46452e))
+
 ## [0.15.1](https://github.com/jimeh/airplan/compare/v0.15.0...v0.15.1) (2026-12-10)
 
 
