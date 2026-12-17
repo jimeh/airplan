@@ -177,6 +177,10 @@ coverage has no equivalent local task on non-Windows hosts.
   `globalSetup` builds `bin/airplan-browser` once for the whole run, because
   hooks carry a 30s timeout that a cold Go cache overruns and every project
   would otherwise repeat the build. Global setup has no such deadline.
+  After a same-origin page-link navigation, wait for the cross-document View
+  Transition to finish (`trackPageTransitions`/`waitForPageTransition`) before
+  the next click. The transition overlay intercepts the click, and
+  Playwright's retry then scrolls containers such as the Pages rail itself.
 - **Top-level browser and handoff checks are not worktree-concurrent**: run
   `mise run check` and `mise run test:browser` sequentially. Browser result
   cleanup can remove `test-results/` while the formatter is scanning it.

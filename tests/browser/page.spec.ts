@@ -2,13 +2,13 @@ import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, extname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
-import { expect, test as base } from "@playwright/test";
+import { expect, test as base, type Page } from "@playwright/test";
 
 import { binaryPath, cleanEnv, fixtureBinaryPath, repoRoot } from "./airplan-binary.ts";
 
@@ -122,6 +122,33 @@ let revisionNotesHTML = Buffer.alloc(0);
 let revisionNotesSource = Buffer.alloc(0);
 let revisionSingleHTML = Buffer.alloc(0);
 let bundleMembers = new Map<string, Buffer>();
+// One long bundle served under two directories that share an origin, and a
+// bundle that declares its pages out of directory order.
+const longBundlePrefixes = ["/long-a/", "/long-b/"];
+const interleavedBundlePrefix = "/interleaved/";
+let longBundleMembers = new Map<string, Buffer>();
+let interleavedBundleMembers = new Map<string, Buffer>();
+
+function railBundleMember(url: string | undefined) {
+  const prefix = [...longBundlePrefixes, interleavedBundlePrefix].find((candidate) =>
+    url?.startsWith(candidate),
+  );
+  if (!prefix) return null;
+  const name = url!.slice(prefix.length);
+  const members = prefix === interleavedBundlePrefix ? interleavedBundleMembers : longBundleMembers;
+  const body = members.get(name);
+  return body ? { body, name } : null;
+}
+
+async function readBundleOutput(outputPath: string) {
+  const members = new Map<string, Buffer>();
+  for (const name of await readdir(outputPath, { recursive: true })) {
+    if (!extname(name)) continue;
+    members.set(name.replaceAll("\\", "/"), await readFile(join(outputPath, name)));
+  }
+  return members;
+}
+
 const versionRequests: Array<{
   headers: import("node:http").IncomingHttpHeaders;
   url: string;
@@ -255,6 +282,84 @@ test.beforeAll(async () => {
       "README.md",
     ],
     { cwd: bundleFixtureRoot, env },
+  );
+  const longSourceRoot = join(tempRoot, "long-bundle-source");
+  const longOutputPath = join(tempRoot, "long-bundle");
+  const longPages: string[] = [];
+  await mkdir(join(longSourceRoot, "guide"), { recursive: true });
+  await writeFile(join(longSourceRoot, "README.md"), "# Long bundle overview\n\nEntry.\n");
+  const paragraphs = (count: number) =>
+    Array.from({ length: count }, (_, line) => `Paragraph ${line + 1}.`).join("\n\n");
+  for (let index = 1; index <= 14; index++) {
+    const name = `a${String(index).padStart(2, "0")}.md`;
+    // This root page has a deep fragment target with room below it. Its item
+    // keeps room around it both from the top and a little below it.
+    const body =
+      index === 5 ? `${paragraphs(120)}\n\n## Deep target\n\n${paragraphs(60)}\n` : "Body.\n";
+    await writeFile(join(longSourceRoot, name), `# Root page ${name.slice(1, 3)}\n\n${body}`);
+    longPages.push(name);
+  }
+  for (let index = 1; index <= 15; index++) {
+    const name = `guide/g${String(index).padStart(2, "0")}.md`;
+    await writeFile(join(longSourceRoot, name), `# Guide page ${name.slice(7, 9)}\n\nBody.\n`);
+    longPages.push(name);
+  }
+  await execFileAsync(
+    binaryPath,
+    [
+      "preview",
+      "--repo",
+      "none",
+      "--slug",
+      "index",
+      ...longPages.flatMap((name) => ["--page", name]),
+      "--output-dir",
+      longOutputPath,
+      "README.md",
+    ],
+    { cwd: longSourceRoot, env },
+  );
+  // The list groups pages under the directory where they first appear, so
+  // Guide 01's footer Next (Notes) follows the rest of the guide directory in
+  // the list, and Notes' footer Previous (Guide 01) precedes it.
+  const interleavedSourceRoot = join(tempRoot, "interleaved-bundle-source");
+  const interleavedOutputPath = join(tempRoot, "interleaved-bundle");
+  const numbered = (count: number, from: number, name: (n: string) => [string, string]) =>
+    Array.from({ length: count }, (_, index) => name(String(from + index).padStart(2, "0")));
+  const interleavedPages = [
+    ...numbered(8, 1, (n) => [`a${n}.md`, `Page a${n}`]),
+    ["guide/g01.md", "Guide 01"],
+    ["notes.md", "Notes"],
+    ...numbered(3, 2, (n) => [`guide/g${n}.md`, `Guide ${n}`]),
+    ...numbered(9, 1, (n) => [`b${n}.md`, `Page b${n}`]),
+  ];
+  await mkdir(join(interleavedSourceRoot, "guide"), { recursive: true });
+  await writeFile(join(interleavedSourceRoot, "README.md"), "# Interleaved overview\n\nEntry.\n");
+  for (const [name, title] of interleavedPages) {
+    // Authored links reusing the footer's class names must not be taken for
+    // the generated Previous and Next links.
+    const decoyTarget = name.startsWith("guide/") ? "../b09.html" : "b09.html";
+    const decoys =
+      name === "guide/g01.md" || name === "notes.md"
+        ? `<a class="page-sequence-previous" href="${decoyTarget}">Decoy back</a>\n` +
+          `<a class="page-sequence-next" href="${decoyTarget}">Decoy on</a>\n\n`
+        : "";
+    await writeFile(join(interleavedSourceRoot, name), `# ${title}\n\n${decoys}Body.\n`);
+  }
+  await execFileAsync(
+    binaryPath,
+    [
+      "preview",
+      "--repo",
+      "none",
+      "--slug",
+      "index",
+      ...interleavedPages.flatMap(([name]) => ["--page", name]),
+      "--output-dir",
+      interleavedOutputPath,
+      "README.md",
+    ],
+    { cwd: interleavedSourceRoot, env },
   );
   const subsetConfigPath = join(tempRoot, "subset-config", "airplan.toml");
   await mkdir(dirname(subsetConfigPath), { recursive: true });
@@ -400,6 +505,8 @@ syntax = "derived"
       await readFile(join(bundleOutputPath, "examples", "server.go.html")),
     ],
   ]);
+  longBundleMembers = await readBundleOutput(longOutputPath);
+  interleavedBundleMembers = await readBundleOutput(interleavedOutputPath);
   collectionMembers = new Map([
     ["/demo.webm", await readFile(join(tempRoot, "demo.webm"))],
     ["/sound.ogg", await readFile(join(tempRoot, "sound.ogg"))],
@@ -439,6 +546,16 @@ syntax = "derived"
       response.writeHead(200, {
         "Cache-Control": "no-store",
         "Content-Type": "text/html; charset=utf-8",
+      });
+      response.end(body);
+      return;
+    } else if (railBundleMember(request.url)) {
+      const { body, name } = railBundleMember(request.url)!;
+      response.writeHead(200, {
+        "Cache-Control": "no-store",
+        "Content-Type": name.endsWith(".html")
+          ? "text/html; charset=utf-8"
+          : "text/markdown; charset=utf-8",
       });
       response.end(body);
       return;
@@ -883,6 +1000,632 @@ for (const fixedNavbar of [true, false]) {
     expect(lastLink.linkTop).toBeGreaterThanOrEqual(lastLink.listTop - 1);
     expect(lastLink.linkBottom).toBeLessThanOrEqual(lastLink.listBottom + 1);
     expect(lastLink.linkBottom).toBeLessThanOrEqual(lastLink.viewportHeight);
+  });
+}
+
+const pagesRailList = ".page-shell > .pages-nav .pages-list";
+const wideRailViewport = { width: 1400, height: 800 };
+
+function longBundleURL(name: string, prefix = longBundlePrefixes[0]) {
+  return `${baseURL}${prefix}${name}`;
+}
+
+async function readPagesRail(page: Page) {
+  return page.locator(pagesRailList).evaluate((list) => {
+    const bounds = list.getBoundingClientRect();
+    const links = Array.from(list.querySelectorAll("a"));
+    const index = links.findIndex((link) => link.getAttribute("aria-current") === "page");
+    const edges = (link: Element) => {
+      const rect = link.getBoundingClientRect();
+      return {
+        bottom: rect.bottom - bounds.top - list.clientTop,
+        name: link.textContent?.trim() ?? "",
+        top: rect.top - bounds.top - list.clientTop,
+      };
+    };
+    const entry = edges(links[index]);
+    return {
+      // The items before and after the current one, in list order. This
+      // matches the footer's Previous and Next only because the long fixture
+      // declares its pages in directory order; see readFooterRailEntries.
+      adjacent: [links[index - 1], links[index + 1]].filter(Boolean).map(edges),
+      clientHeight: list.clientHeight,
+      entryBottom: entry.bottom,
+      entryTop: entry.top,
+      scrollHeight: list.scrollHeight,
+      scrollTop: list.scrollTop,
+      windowY: window.scrollY,
+    };
+  });
+}
+
+function expectCurrentEntryVisible(rail: Awaited<ReturnType<typeof readPagesRail>>) {
+  expect(rail.entryTop).toBeGreaterThanOrEqual(-1);
+  expect(rail.entryBottom).toBeLessThanOrEqual(rail.clientHeight + 1);
+}
+
+// A current item flush with an edge reads as the end of the list, so its
+// neighbors must be in view too.
+function expectAdjacentEntriesVisible(rail: Awaited<ReturnType<typeof readPagesRail>>) {
+  expectCurrentEntryVisible(rail);
+  for (const entry of rail.adjacent) {
+    expect(entry.top, `${entry.name} starts in view`).toBeGreaterThanOrEqual(-1);
+    expect(entry.bottom, `${entry.name} ends in view`).toBeLessThanOrEqual(rail.clientHeight + 1);
+  }
+}
+
+function adjacentEntriesVisible(rail: Awaited<ReturnType<typeof readPagesRail>>) {
+  return [{ bottom: rail.entryBottom, top: rail.entryTop }, ...rail.adjacent].every(
+    (entry) => entry.top >= -1 && entry.bottom <= rail.clientHeight + 1,
+  );
+}
+
+// Scrolls the wide Pages list so the named item starts `margin` pixels below
+// its top edge, and returns the resulting offset.
+async function scrollPagesRailTo(page: Page, name: RegExp, margin = 0) {
+  return page
+    .locator(pagesRailList)
+    .getByRole("link", { name })
+    .evaluate((link, margin) => {
+      const list = link.closest<HTMLElement>(".pages-list")!;
+      const offset =
+        link.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+      list.scrollTop = Math.round(offset - margin);
+      return list.scrollTop;
+    }, margin);
+}
+
+async function pagesRailLinkVisible(page: Page, name: RegExp) {
+  return page
+    .locator(pagesRailList)
+    .getByRole("link", { name })
+    .evaluate((link) => {
+      const list = link.closest<HTMLElement>(".pages-list")!.getBoundingClientRect();
+      const bounds = link.getBoundingClientRect();
+      return bounds.top >= list.top - 1 && bounds.bottom <= list.bottom + 1;
+    });
+}
+
+// Records the list offset when parsing finishes. The page script runs before
+// DOMContentLoaded, so an animated restore would not have arrived yet.
+async function recordPagesRailAtReady(page: Page) {
+  await page.addInitScript(() => {
+    document.addEventListener("DOMContentLoaded", () => {
+      const list = document.querySelector(".page-shell > .pages-nav .pages-list");
+      (window as typeof window & { __railTopAtReady?: number }).__railTopAtReady = list?.scrollTop;
+    });
+  });
+}
+
+type TransitionWindow = typeof window & { __airplanPageTransition?: Promise<unknown> };
+
+async function trackPageTransitions(page: Page) {
+  await page.addInitScript(() => {
+    window.addEventListener("pagereveal", (event) => {
+      const transition = (event as Event & { viewTransition?: ViewTransition | null })
+        .viewTransition;
+      (window as TransitionWindow).__airplanPageTransition = transition?.finished.catch(
+        () => undefined,
+      );
+    });
+  });
+}
+
+async function waitForPageTransition(page: Page) {
+  await page.evaluate(() => (window as TransitionWindow).__airplanPageTransition);
+}
+
+async function pagesRailTopAtReady(page: Page) {
+  return page.evaluate(
+    () => (window as typeof window & { __railTopAtReady?: number }).__railTopAtReady,
+  );
+}
+
+test("wide Pages rail reveals the current page on a first visit", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
+
+  // A late item centers, and the last item rests at the end of the list. Each
+  // visit uses its own tab, so neither inherits a saved offset.
+  for (const name of ["guide/g05.html", "guide/g15.html"]) {
+    const view = await page.context().newPage();
+    try {
+      await view.setViewportSize(wideRailViewport);
+      await view.goto(longBundleURL(name));
+      const rail = await readPagesRail(view);
+      expect(rail.scrollHeight, "the fixture must overflow the rail").toBeGreaterThan(
+        rail.clientHeight,
+      );
+      expect(rail.scrollTop).toBeGreaterThan(0);
+      expectAdjacentEntriesVisible(rail);
+      expect(rail.windowY).toBe(0);
+      expect(await view.evaluate(() => document.activeElement === document.body)).toBe(true);
+    } finally {
+      await view.close();
+    }
+  }
+});
+
+test("wide Pages rail keeps its offset across page links", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
+
+  await recordPagesRailAtReady(page);
+  await trackPageTransitions(page);
+  await page.setViewportSize(wideRailViewport);
+  await page.goto(longBundleURL("index.html"));
+  // Both items clicked below stay in view with the pages before and after
+  // them, so the list keeps this offset.
+  const offset = await scrollPagesRailTo(page, /^Root page 09\b/);
+  expect(offset).toBeGreaterThan(0);
+  expect(await pagesRailLinkVisible(page, /^Guide page 01\b/)).toBe(true);
+  expect(await pagesRailLinkVisible(page, /^Root page 11\b/)).toBe(true);
+
+  const list = page.locator(pagesRailList);
+  await Promise.all([
+    page.waitForURL(longBundleURL("guide/g01.html")),
+    list.getByRole("link", { name: /^Guide page 01\b/ }).click(),
+  ]);
+  let rail = await readPagesRail(page);
+  expect(Math.abs(rail.scrollTop - offset)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await pagesRailTopAtReady(page))! - offset)).toBeLessThanOrEqual(1);
+  expectCurrentEntryVisible(rail);
+  expect(rail.windowY).toBe(0);
+
+  // The cross-document View Transition overlay intercepts pointer input until
+  // it finishes, and a retried click would scroll the rail itself.
+  await waitForPageTransition(page);
+  await Promise.all([
+    page.waitForURL(longBundleURL("a11.html")),
+    list.getByRole("link", { name: /^Root page 11\b/ }).click(),
+  ]);
+  rail = await readPagesRail(page);
+  expect(Math.abs(rail.scrollTop - offset)).toBeLessThanOrEqual(1);
+  expectCurrentEntryVisible(rail);
+
+  // A new tab has its own session storage, so its first-visit reveal of the
+  // same page differs from the kept offset.
+  const fresh = await page.context().newPage();
+  try {
+    await fresh.setViewportSize(wideRailViewport);
+    await fresh.goto(longBundleURL("guide/g01.html"));
+    const firstVisit = await readPagesRail(fresh);
+    expect(Math.abs(firstVisit.scrollTop - offset)).toBeGreaterThan(1);
+  } finally {
+    await fresh.close();
+  }
+});
+
+test("wide Pages rail keeps an offset scrolled just before navigating", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
+
+  await page.setViewportSize(wideRailViewport);
+  await page.goto(longBundleURL("index.html"));
+  // Scrolling and clicking in one task leaves no frame for a coalesced write.
+  // The item and the pages before and after it stay in view, so the offset
+  // stays.
+  const [, offset] = await Promise.all([
+    page.waitForURL(longBundleURL("guide/g02.html")),
+    page
+      .locator(pagesRailList)
+      .getByRole("link", { name: /^Guide page 02\b/ })
+      .evaluate((link: HTMLAnchorElement) => {
+        const list = link.closest<HTMLElement>(".pages-list")!;
+        const top =
+          link.getBoundingClientRect().top - list.getBoundingClientRect().top + list.scrollTop;
+        list.scrollTop = Math.round(top - 120);
+        const offset = list.scrollTop;
+        link.click();
+        return offset;
+      }),
+  ]);
+  expect(offset).toBeGreaterThan(0);
+  const rail = await readPagesRail(page);
+  expect(Math.abs(rail.scrollTop - offset)).toBeLessThanOrEqual(1);
+});
+
+// The next item starts hidden above or below the saved view; the reveal
+// centers it so the pages on both sides of it show too.
+for (const { from, next, saved } of [
+  { from: "a05.html", next: "Root page 06", saved: "end" },
+  { from: "a12.html", next: "Root page 13", saved: "start" },
+] as const) {
+  test(`wide Pages rail reveals a next page hidden ${saved === "end" ? "above" : "below"} the saved offset`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
+
+    await page.setViewportSize(wideRailViewport);
+    await page.goto(longBundleURL(from));
+    const offset = await page.locator(pagesRailList).evaluate((list, saved) => {
+      list.scrollTop = saved === "end" ? list.scrollHeight : 0;
+      return list.scrollTop;
+    }, saved);
+    expect(await pagesRailLinkVisible(page, new RegExp(`^${next}\\b`))).toBe(false);
+    await Promise.all([
+      page.waitForURL(longBundleURL(`a${next.slice(-2)}.html`)),
+      page.locator(".page-sequence-next").click(),
+    ]);
+    const rail = await readPagesRail(page);
+    expect(rail.adjacent).toHaveLength(2);
+    expectAdjacentEntriesVisible(rail);
+    expect(Math.abs(rail.scrollTop - offset)).toBeGreaterThan(1);
+  });
+}
+
+// Reading page after page with the footer link keeps the list still while the
+// current item has room, rather than nudging it one item per page.
+test("wide Pages rail stays put while reading on with the next link", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
+
+  await trackPageTransitions(page);
+  await page.setViewportSize(wideRailViewport);
+  await page.goto(longBundleURL("a11.html"));
+  let rail = await readPagesRail(page);
+  const offsets = [rail.scrollTop];
+  for (const next of ["a12.html", "a13.html", "a14.html", "guide/g01.html"]) {
+    await waitForPageTransition(page);
+    await Promise.all([
+      page.waitForURL(longBundleURL(next)),
+      page.locator(".page-sequence-next").click(),
+    ]);
+    rail = await readPagesRail(page);
+    expectCurrentEntryVisible(rail);
+    offsets.push(rail.scrollTop);
+  }
+  const moves = offsets.slice(1).filter((top, step) => Math.abs(top - offsets[step]) > 1);
+  expect(moves.length, `list offsets ${offsets.join(", ")}`).toBeLessThanOrEqual(1);
+  expect(offsets[0], "the first visit centers the start").toBeGreaterThan(0);
+});
+
+// The guide directory label sits between Root page 14 and Guide page 01, so
+// the neighbor across it is further away than one item. At this height, four
+// steps from a centered start bring the item beside the label to one item's
+// height from the list edge, with its neighbor across the label cut off.
+const directoryBoundaryViewport = { width: 1400, height: 740 };
+for (const { start, via, steps, boundary } of [
+  {
+    start: "guide/g05.html",
+    via: "previous",
+    steps: ["guide/g04.html", "guide/g03.html", "guide/g02.html", "guide/g01.html"],
+    boundary: "Root page 14",
+  },
+  {
+    start: "a10.html",
+    via: "next",
+    steps: ["a11.html", "a12.html", "a13.html", "a14.html"],
+    boundary: "Guide page 01",
+  },
+] as const) {
+  test(`wide Pages rail shows both neighbors across a directory with the ${via} link`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
+
+    await trackPageTransitions(page);
+    await page.setViewportSize(directoryBoundaryViewport);
+    await page.goto(longBundleURL(start));
+    let rail = await readPagesRail(page);
+    expectAdjacentEntriesVisible(rail);
+    for (const step of steps) {
+      await waitForPageTransition(page);
+      await Promise.all([
+        page.waitForURL(longBundleURL(step)),
+        page.locator(`.page-sequence-${via}`).click(),
+      ]);
+      rail = await readPagesRail(page);
+      expect(rail.adjacent, `${step} has two neighbors`).toHaveLength(2);
+      expectAdjacentEntriesVisible(rail);
+    }
+    expect(rail.adjacent.map((entry) => entry.name)).toContainEqual(
+      expect.stringContaining(boundary),
+    );
+  });
+}
+
+test("wide Pages rail memory is per bundle and stores no URL", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
+
+  await page.setViewportSize(wideRailViewport);
+  await page.goto(longBundleURL("index.html"));
+  expect(await scrollPagesRailTo(page, /^Root page 03\b/)).toBeGreaterThan(0);
+  // This item has room around it both at the other bundle's offset and from
+  // the top, so only a first visit leaves the list at the top.
+  await page.goto(longBundleURL("a10.html", longBundlePrefixes[1]));
+  const rail = await readPagesRail(page);
+  expect(rail.scrollTop).toBe(0);
+  expectCurrentEntryVisible(rail);
+
+  await scrollPagesRailTo(page, /^Root page 08\b/);
+  await Promise.all([
+    page.waitForURL(longBundleURL("guide/g01.html", longBundlePrefixes[1])),
+    page
+      .locator(pagesRailList)
+      .getByRole("link", { name: /^Guide page 01\b/ })
+      .click(),
+  ]);
+  const entries = await page.evaluate(() =>
+    Array.from({ length: sessionStorage.length }, (_, index) => {
+      const key = sessionStorage.key(index)!;
+      return [key, sessionStorage.getItem(key)] as const;
+    }),
+  );
+  expect(entries.map(([key]) => key)).toContain("airplan-pages-rail");
+  for (const [key, value] of entries) {
+    for (const fragment of ["long-", "127.0.0.1", "/", ".html"]) {
+      expect(`${key}=${value}`).not.toContain(fragment);
+    }
+  }
+});
+
+for (const fixedNavbar of [true, false]) {
+  test(`wide Pages rail restore leaves document scroll and fragment alone with fixed navbar ${fixedNavbar ? "on" : "off"}`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
+
+    if (!fixedNavbar) {
+      await page
+        .context()
+        .addInitScript(() => localStorage.setItem("airplan-fixed-navbar", "false"));
+    }
+    const target = longBundleURL("a05.html#deep-target");
+    function documentPosition(view: Page) {
+      return view.evaluate(() => ({
+        hash: location.hash,
+        headingTop: Math.round(document.getElementById("deep-target")!.getBoundingClientRect().top),
+        railTop: document.querySelector(".page-shell > .pages-nav .pages-list")!.scrollTop,
+        windowY: Math.round(window.scrollY),
+      }));
+    }
+    // The built-in page scrolls smoothly to its fragment, so wait until the
+    // position stops changing between polls.
+    async function settledDocumentPosition(view: Page) {
+      let previous: Awaited<ReturnType<typeof documentPosition>> | null = null;
+      await expect
+        .poll(
+          async () => {
+            const current = await documentPosition(view);
+            const settled =
+              previous !== null &&
+              current.windowY > 0 &&
+              current.windowY === previous.windowY &&
+              current.headingTop === previous.headingTop;
+            previous = current;
+            return settled;
+          },
+          { intervals: [100] },
+        )
+        .toBe(true);
+      return previous!;
+    }
+
+    // The current item has room in the list's first view, so a fresh tab
+    // never moves the rail. It keeps that room at the saved offset below.
+    const control = await page.context().newPage();
+    let expected: Awaited<ReturnType<typeof documentPosition>>;
+    try {
+      await control.setViewportSize(wideRailViewport);
+      await control.goto(target);
+      await expect(control.locator("html")).toHaveAttribute(
+        "data-airplan-fixed-navbar",
+        String(fixedNavbar),
+      );
+      expected = await settledDocumentPosition(control);
+    } finally {
+      await control.close();
+    }
+    expect(expected.railTop).toBe(0);
+    expect(expected.windowY).toBeGreaterThan(0);
+
+    await page.setViewportSize(wideRailViewport);
+    await page.goto(longBundleURL("index.html"));
+    await page.locator(pagesRailList).evaluate((list) => {
+      list.scrollTop = 30;
+    });
+    await page.goto(target);
+    expect((await documentPosition(page)).railTop).toBe(30);
+    await expect.poll(() => documentPosition(page)).toEqual({ ...expected, railTop: 30 });
+  });
+}
+
+test("wide Pages rail reveals the current page without session storage", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
+
+  await page.addInitScript(() => {
+    Object.defineProperty(window, "sessionStorage", {
+      configurable: true,
+      get() {
+        throw new DOMException("Storage is disabled", "SecurityError");
+      },
+    });
+  });
+  await page.setViewportSize(wideRailViewport);
+  await page.goto(longBundleURL("guide/g05.html"));
+  let rail = await readPagesRail(page);
+  expect(rail.scrollTop).toBeGreaterThan(0);
+  expectAdjacentEntriesVisible(rail);
+
+  // Without a saved offset, the next page reveals its item from the top again.
+  await Promise.all([
+    page.waitForURL(longBundleURL("guide/g04.html")),
+    page
+      .locator(pagesRailList)
+      .getByRole("link", { name: /^Guide page 04\b/ })
+      .click(),
+  ]);
+  rail = await readPagesRail(page);
+  expect(rail.scrollTop).toBeGreaterThan(0);
+  expectAdjacentEntriesVisible(rail);
+});
+
+test("wide Pages rail restores without motion under reduced motion", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await recordPagesRailAtReady(page);
+  await page.setViewportSize(wideRailViewport);
+  await page.goto(longBundleURL("index.html"));
+  const offset = await scrollPagesRailTo(page, /^Root page 10\b/);
+  await Promise.all([
+    page.waitForURL(longBundleURL("guide/g01.html")),
+    page
+      .locator(pagesRailList)
+      .getByRole("link", { name: /^Guide page 01\b/ })
+      .click(),
+  ]);
+  expect(Math.abs((await pagesRailTopAtReady(page))! - offset)).toBeLessThanOrEqual(1);
+  expect(Math.abs((await readPagesRail(page)).scrollTop - offset)).toBeLessThanOrEqual(1);
+});
+
+test("Pages rail reveals the current page when a narrow layout widens", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers the layout change");
+
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.goto(longBundleURL("guide/g12.html"));
+  await expect(page.getByRole("button", { name: "Open pages" })).toBeVisible();
+  expect(await page.locator(pagesRailList).evaluate((list) => list.scrollTop)).toBe(0);
+
+  await page.setViewportSize(wideRailViewport);
+  await expect
+    .poll(async () => {
+      const rail = await readPagesRail(page);
+      return rail.clientHeight > 0 && rail.scrollTop > 0 && adjacentEntriesVisible(rail);
+    })
+    .toBe(true);
+});
+
+// Tall enough for the whole long bundle list to fit without scrolling.
+const fittingRailViewport = { width: 1400, height: 2000 };
+
+test("Pages rail reveals the current page when a fitting list starts to overflow", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers the layout change");
+
+  await page.setViewportSize(fittingRailViewport);
+  await page.goto(longBundleURL("guide/g15.html"));
+  const fitting = await readPagesRail(page);
+  expect(fitting.clientHeight).toBeGreaterThan(0);
+  expect(fitting.scrollHeight, "the list must fit").toBeLessThanOrEqual(fitting.clientHeight);
+
+  await page.setViewportSize(wideRailViewport);
+  await expect
+    .poll(async () => {
+      const rail = await readPagesRail(page);
+      return rail.scrollHeight > rail.clientHeight && adjacentEntriesVisible(rail);
+    })
+    .toBe(true);
+});
+
+test("Pages rail keeps the saved offset while the list fits", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers the layout change");
+
+  await page.setViewportSize(wideRailViewport);
+  await page.goto(longBundleURL("index.html"));
+  // Guide page 01 and the pages on both sides of it stay in view at this
+  // offset, so restoring it keeps it.
+  const offset = await scrollPagesRailTo(page, /^Root page 09\b/);
+  expect(offset).toBeGreaterThan(0);
+  expect(await pagesRailLinkVisible(page, /^Guide page 01\b/)).toBe(true);
+  // The scroll write is coalesced to a frame; wait until it lands so the
+  // fitting list below is the only later writer.
+  await expect
+    .poll(() =>
+      page.evaluate(() => JSON.parse(sessionStorage.getItem("airplan-pages-rail") ?? "{}").top),
+    )
+    .toBe(offset);
+
+  // The list fits here, so its offset drops to zero, and navigating away
+  // must not save that over the earlier offset.
+  await page.setViewportSize(fittingRailViewport);
+  await expect
+    .poll(async () => {
+      const rail = await readPagesRail(page);
+      return rail.scrollTop === 0 && rail.scrollHeight <= rail.clientHeight;
+    })
+    .toBe(true);
+  // A typed navigation still saves on pagehide, and unlike a link click it
+  // starts no View Transition for the resize below to abort.
+  await page.goto(longBundleURL("guide/g01.html"));
+
+  await page.setViewportSize(wideRailViewport);
+  await expect
+    .poll(async () => {
+      const rail = await readPagesRail(page);
+      return rail.scrollHeight > rail.clientHeight && Math.abs(rail.scrollTop - offset) <= 1;
+    })
+    .toBe(true);
+});
+
+const interleavedRailViewport = { width: 1400, height: 500 };
+
+// Reads the rail items for the pages that the footer links open, matched by
+// title rather than by list position or link target.
+async function readFooterRailEntries(page: Page) {
+  return page.locator(pagesRailList).evaluate((list) => {
+    const bounds = list.getBoundingClientRect();
+    const edges = (element: Element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        bottom: rect.bottom - bounds.top - list.clientTop,
+        top: rect.top - bounds.top - list.clientTop,
+      };
+    };
+    const links = Array.from(list.querySelectorAll("a"));
+    const footer = Array.from(
+      document.querySelectorAll("#rendered > nav.page-sequence:last-child > .page-sequence-link"),
+    ).map((link) => {
+      const title = link.querySelector(".page-sequence-title")?.textContent?.trim() ?? "";
+      const entry = links.find(
+        (candidate) => candidate.querySelector(".page-title")?.textContent?.trim() === title,
+      );
+      return { title, ...(entry ? edges(entry) : { bottom: Number.NaN, top: Number.NaN }) };
+    });
+    return {
+      clientHeight: list.clientHeight,
+      current: edges(list.querySelector('a[aria-current="page"]')!),
+      footer,
+      scrollHeight: list.scrollHeight,
+    };
+  });
+}
+
+for (const { name, far } of [
+  { name: "guide/g01.html", far: "Notes" },
+  { name: "notes.html", far: "Guide 01" },
+] as const) {
+  test(`wide Pages rail shows the footer page ${far} across a directory group`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
+
+    await page.setViewportSize(interleavedRailViewport);
+    await page.goto(`${baseURL}${interleavedBundlePrefix}${name}`);
+    const rail = await readFooterRailEntries(page);
+    expect(rail.scrollHeight, "the fixture must overflow the rail").toBeGreaterThan(
+      rail.clientHeight,
+    );
+    expect(rail.footer.map((entry) => entry.title)).toContain(far);
+    expect(rail.footer).toHaveLength(2);
+    const entries = [rail.current, ...rail.footer];
+    const spanTop = Math.min(...entries.map((entry) => entry.top));
+    const spanBottom = Math.max(...entries.map((entry) => entry.bottom));
+    expect(spanBottom - spanTop, "the span must fit the rail").toBeLessThanOrEqual(
+      rail.clientHeight,
+    );
+    for (const entry of [{ title: "current", ...rail.current }, ...rail.footer]) {
+      expect(entry.top, `${entry.title} starts in view`).toBeGreaterThanOrEqual(-1);
+      expect(entry.bottom, `${entry.title} ends in view`).toBeLessThanOrEqual(
+        rail.clientHeight + 1,
+      );
+    }
   });
 }
 

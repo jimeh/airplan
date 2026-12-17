@@ -92,7 +92,7 @@
 </nav>
 </div>
 {{- if gt (len .Pages) 1}}
-<nav class="pages-nav" id="pages" aria-label="Pages">
+<nav class="pages-nav" id="pages" aria-label="Pages" data-airplan-entrypoint="{{.Entrypoint}}">
   <p class="rail-title">Pages</p>
   <ol class="pages-list">
     {{- template "airplan-page-navigation-items" .PageNavigation}}
