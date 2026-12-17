@@ -297,8 +297,9 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   toolbar's layout height and the small viewport height, so they fit before
   sticking even when the navbar scrolls away. `web/src/pages-rail.ts` keeps
   the wide Pages list offset in one per-tab `sessionStorage` entry keyed by a
-  cyrb53 hash of the entry URL, then restores it with a nearest-edge reveal of
-  the current item; it runs first in the end-of-body page script, so placement
+  cyrb53 hash of the entry URL, then restores it, keeping the offset while the
+  current item has one item's height of room on each side and centering the
+  item otherwise; it runs first in the end-of-body page script, so placement
   before first paint is best effort. Wide rail
   headings sit outside their scrollable lists, and the
   title-led document header owns page identity and a segmented path breadcrumb

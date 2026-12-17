@@ -294,17 +294,17 @@ the new gateway path for 24 hours.</p>
     } catch {}
   }
   function Ne(t, l, o) {
-    let d = le(o, "airplan-color-mode");
-    if (d === null) {
+    let u = le(o, "airplan-color-mode");
+    if (u === null) {
       let M = le(o, "airplan-theme");
-      if (d = M === "light" || M === "dark" ? M : "system", d !== "system")
-        X(o, "airplan-color-mode", d);
+      if (u = M === "light" || M === "dark" ? M : "system", u !== "system")
+        X(o, "airplan-color-mode", u);
     }
-    let w = lt(d) ? d : "system", m = new Set(t.themes.map((M) => M.id)), c = le(o, "airplan-light-theme"), y = le(o, "airplan-dark-theme"), h = c !== null && m.has(c) ? c : t.defaultLight, E = y !== null && m.has(y) ? y : t.defaultDark;
+    let w = lt(u) ? u : "system", m = new Set(t.themes.map((M) => M.id)), c = le(o, "airplan-light-theme"), y = le(o, "airplan-dark-theme"), h = c !== null && m.has(c) ? c : t.defaultLight, E = y !== null && m.has(y) ? y : t.defaultDark;
     return Te(t, w, h, E, l);
   }
-  function Te(t, l, o, d, w) {
-    let m = new Map(t.themes.map((R) => [R.id, R])), c = m.has(o) ? o : t.defaultLight, y = m.has(d) ? d : t.defaultDark, h = l === "system" ? w ? "dark" : "light" : l, E = h === "light" ? c : y, M = m.get(E)?.variant ?? h;
+  function Te(t, l, o, u, w) {
+    let m = new Map(t.themes.map((R) => [R.id, R])), c = m.has(o) ? o : t.defaultLight, y = m.has(u) ? u : t.defaultDark, h = l === "system" ? w ? "dark" : "light" : l, E = h === "light" ? c : y, M = m.get(E)?.variant ?? h;
     return { mode: l, resolvedMode: h, lightTheme: c, darkTheme: y, theme: E, variant: M };
   }
   function qe(t, l) {
@@ -333,21 +333,21 @@ the new gateway path for 24 hours.</p>
 
   (function() {
     let t = document, l = t.documentElement;
-    t.querySelectorAll(".js-only").forEach((u) => {
-      u.hidden = !1;
+    t.querySelectorAll(".js-only").forEach((d) => {
+      d.hidden = !1;
     });
     let o = window.__AIRPLAN_THEME_CATALOG__;
     if (!o)
       return;
-    let d = o, w = window.matchMedia("(prefers-color-scheme: dark)"), m;
+    let u = o, w = window.matchMedia("(prefers-color-scheme: dark)"), m;
     try {
       m = window.localStorage;
     } catch {}
-    let c = window.__airplanThemeState ?? Ne(d, w.matches, m), y = t.querySelector("[data-airplan-appearance-trigger]"), h = t.querySelector("[data-airplan-appearance-panel]"), E = t.querySelector('select[data-airplan-theme-slot="light"]'), M = t.querySelector('select[data-airplan-theme-slot="dark"]'), R = t.querySelector("input[data-airplan-fixed-navbar]"), V = Array.from(t.querySelectorAll("[data-airplan-color-mode]"));
+    let c = window.__airplanThemeState ?? Ne(u, w.matches, m), y = t.querySelector("[data-airplan-appearance-trigger]"), h = t.querySelector("[data-airplan-appearance-panel]"), E = t.querySelector('select[data-airplan-theme-slot="light"]'), M = t.querySelector('select[data-airplan-theme-slot="dark"]'), R = t.querySelector("input[data-airplan-fixed-navbar]"), V = Array.from(t.querySelectorAll("[data-airplan-color-mode]"));
     if (h)
       t.body.appendChild(h);
-    function B(u) {
-      if (!u || u.options.length > 0)
+    function B(d) {
+      if (!d || d.options.length > 0)
         return;
       for (let [p, H] of [
         ["light", "Light themes"],
@@ -355,19 +355,19 @@ the new gateway path for 24 hours.</p>
       ]) {
         let S = t.createElement("optgroup");
         S.label = H;
-        for (let k of d.themes) {
+        for (let k of u.themes) {
           if (k.variant !== p)
             continue;
           let J = t.createElement("option");
           J.value = k.id, J.textContent = k.name, S.append(J);
         }
         if (S.children.length > 0)
-          u.append(S);
+          d.append(S);
       }
     }
     B(E), B(M);
-    function U(u, p = !0) {
-      if (c = u, window.__airplanThemeState = c, l.dataset.airplanMode = c.mode, l.dataset.airplanResolvedMode = c.resolvedMode, l.dataset.airplanTheme = c.theme, l.dataset.airplanThemeVariant = c.variant, V.forEach((H) => {
+    function U(d, p = !0) {
+      if (c = d, window.__airplanThemeState = c, l.dataset.airplanMode = c.mode, l.dataset.airplanResolvedMode = c.resolvedMode, l.dataset.airplanTheme = c.theme, l.dataset.airplanThemeVariant = c.variant, V.forEach((H) => {
         let S = H.dataset.airplanColorMode === c.mode;
         H.classList.toggle("active", S), H.setAttribute("aria-pressed", String(S));
       }), E)
@@ -377,15 +377,15 @@ the new gateway path for 24 hours.</p>
       if (p)
         window.dispatchEvent(new CustomEvent("airplan:themechange", { detail: Oe(c) }));
     }
-    function Z(u = {}) {
-      U(Te(d, u.mode ?? c.mode, u.lightTheme ?? c.lightTheme, u.darkTheme ?? c.darkTheme, w.matches));
+    function Z(d = {}) {
+      U(Te(u, d.mode ?? c.mode, d.lightTheme ?? c.lightTheme, d.darkTheme ?? c.darkTheme, w.matches));
     }
-    function z(u, p = !1) {
+    function z(d, p = !1) {
       if (!h || !y)
         return;
-      if (u)
+      if (d)
         I();
-      if (h.hidden = !u, y.setAttribute("aria-expanded", String(u)), u)
+      if (h.hidden = !d, y.setAttribute("aria-expanded", String(d)), d)
         h.querySelector("button,select,input")?.focus();
       else if (p)
         y.focus();
@@ -393,31 +393,31 @@ the new gateway path for 24 hours.</p>
     function I() {
       if (!h || !y)
         return;
-      let u = y.getBoundingClientRect(), p = y.closest(".toolbar")?.getBoundingClientRect(), H = t.documentElement.clientWidth, S = Math.min(304, H - 32), k = Math.max(16, H - u.right), J = (p?.bottom ?? u.bottom) + 8;
+      let d = y.getBoundingClientRect(), p = y.closest(".toolbar")?.getBoundingClientRect(), H = t.documentElement.clientWidth, S = Math.min(304, H - 32), k = Math.max(16, H - d.right), J = (p?.bottom ?? d.bottom) + 8;
       h.style.setProperty("--airplan-appearance-top", `${Math.max(16, J)}px`), h.style.setProperty("--airplan-appearance-right", `${Math.min(k, Math.max(16, H - S - 16))}px`);
     }
-    y?.addEventListener("click", () => z(Boolean(h?.hidden ?? !0))), V.forEach((u) => u.addEventListener("click", () => {
-      let p = u.dataset.airplanColorMode;
+    y?.addEventListener("click", () => z(Boolean(h?.hidden ?? !0))), V.forEach((d) => d.addEventListener("click", () => {
+      let p = d.dataset.airplanColorMode;
       if (!p)
         return;
       qe(m, p), Z({ mode: p });
     }));
-    function W(u, p) {
-      Ue(m, u, p.value), window.dispatchEvent(new CustomEvent("airplan:themeprepare", { detail: { theme: p.value } })), Z(u === "light" ? { lightTheme: p.value } : { darkTheme: p.value });
+    function W(d, p) {
+      Ue(m, d, p.value), window.dispatchEvent(new CustomEvent("airplan:themeprepare", { detail: { theme: p.value } })), Z(d === "light" ? { lightTheme: p.value } : { darkTheme: p.value });
     }
     if (E?.addEventListener("change", () => W("light", E)), M?.addEventListener("change", () => W("dark", M)), R?.addEventListener("change", () => {
-      let u = R.checked;
-      Ie(m, u), l.dataset.airplanFixedNavbar = String(u), window.dispatchEvent(new CustomEvent("airplan:navbarchange", { detail: { fixed: u } })), I();
+      let d = R.checked;
+      Ie(m, d), l.dataset.airplanFixedNavbar = String(d), window.dispatchEvent(new CustomEvent("airplan:navbarchange", { detail: { fixed: d } })), I();
     }), w.addEventListener("change", () => {
       if (c.mode === "system")
         Z();
-    }), t.addEventListener("keydown", (u) => {
-      if (u.key === "Escape" && h && !h.hidden)
-        u.preventDefault(), z(!1, !0);
-    }), t.addEventListener("pointerdown", (u) => {
+    }), t.addEventListener("keydown", (d) => {
+      if (d.key === "Escape" && h && !h.hidden)
+        d.preventDefault(), z(!1, !0);
+    }), t.addEventListener("pointerdown", (d) => {
       if (!h || h.hidden || !y)
         return;
-      let p = u.target;
+      let p = d.target;
       if (!(p instanceof Node) || h.contains(p) || y.contains(p))
         return;
       let S = (p instanceof Element ? p : p.parentElement)?.closest('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])'), k = h.contains(t.activeElement) && !S;
@@ -438,18 +438,17 @@ the new gateway path for 24 hours.</p>
   })();
 
   function st(t) {
-    let l = Math.max(0, t.maxScroll), o = (c) => Math.min(Math.max(c, 0), l), d = t.saved === null ? 0 : o(t.saved), w = d + t.clientHeight;
-    if (t.entryTop >= d - 1 && t.entryBottom <= w + 1)
-      return d;
-    let m = t.entryBottom - t.entryTop > t.clientHeight;
-    if (t.entryTop < d || m)
+    let l = Math.max(0, t.maxScroll), o = (c) => Math.min(Math.max(c, 0), l), u = t.saved === null ? 0 : o(t.saved), w = t.entryBottom - t.entryTop, m = Math.min(w, Math.max(0, (t.clientHeight - w) / 2));
+    if (t.entryTop >= u + m - 1 && t.entryBottom <= u + t.clientHeight - m + 1)
+      return u;
+    if (w > t.clientHeight)
       return o(t.entryTop);
-    return o(t.entryBottom - t.clientHeight);
+    return o(t.entryTop + w / 2 - t.clientHeight / 2);
   }
   function ct(t) {
     let l = 3735928559, o = 1103547991;
-    for (let d = 0;d < t.length; d++) {
-      let w = t.charCodeAt(d);
+    for (let u = 0;u < t.length; u++) {
+      let w = t.charCodeAt(u);
       l = Math.imul(l ^ w, 2654435761), o = Math.imul(o ^ w, 1597334677);
     }
     return l = Math.imul(l ^ l >>> 16, 2246822507), l ^= Math.imul(o ^ o >>> 13, 3266489909), o = Math.imul(o ^ o >>> 16, 2246822507), o ^= Math.imul(l ^ l >>> 13, 3266489909), 4294967296 * (2097151 & o) + (l >>> 0);
@@ -472,15 +471,15 @@ the new gateway path for 24 hours.</p>
     }
     if (o === null)
       return null;
-    let d;
+    let u;
     try {
-      d = JSON.parse(o);
+      u = JSON.parse(o);
     } catch {
       return null;
     }
-    if (typeof d !== "object" || d === null)
+    if (typeof u !== "object" || u === null)
       return null;
-    let { bundle: w, top: m } = d;
+    let { bundle: w, top: m } = u;
     if (w !== l)
       return null;
     if (typeof m !== "number" || !Number.isFinite(m) || m < 0)
@@ -495,13 +494,13 @@ the new gateway path for 24 hours.</p>
     } catch {}
   }
   function Pe(t) {
-    let l = t.querySelector(".page-shell > nav.pages-nav#pages"), o = l?.querySelector(".pages-list"), d = o?.querySelector('a[aria-current="page"]'), w = l?.dataset.airplanEntrypoint;
-    if (!o || !d || !w)
+    let l = t.querySelector(".page-shell > nav.pages-nav#pages"), o = l?.querySelector(".pages-list"), u = o?.querySelector('a[aria-current="page"]'), w = l?.dataset.airplanEntrypoint;
+    if (!o || !u || !w)
       return;
     let m = dt(w, window.location.href);
     if (m === null)
       return;
-    let c = o, y = d, h = m, E;
+    let c = o, y = u, h = m, E;
     try {
       E = window.sessionStorage;
     } catch {}
@@ -546,7 +545,7 @@ the new gateway path for 24 hours.</p>
     }, { passive: !0 }), window.addEventListener("pagehide", V);
   }
 
-  var Ve = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>', $e = '<svg class="icon icon-check" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>', ze = '<svg class="icon icon-copy" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>';
+  var $e = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>', Ve = '<svg class="icon icon-check" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>', ze = '<svg class="icon icon-copy" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M0 6.75C0 5.784.784 5 1.75 5h1.5a.75.75 0 0 1 0 1.5h-1.5a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-1.5a.75.75 0 0 1 1.5 0v1.5A1.75 1.75 0 0 1 9.25 16h-7.5A1.75 1.75 0 0 1 0 14.25Z"/><path d="M5 1.75C5 .784 5.784 0 6.75 0h7.5C15.216 0 16 .784 16 1.75v7.5A1.75 1.75 0 0 1 14.25 11h-7.5A1.75 1.75 0 0 1 5 9.25Zm1.75-.25a.25.25 0 0 0-.25.25v7.5c0 .138.112.25.25.25h7.5a.25.25 0 0 0 .25-.25v-7.5a.25.25 0 0 0-.25-.25Z"/></svg>';
   var Ke = '<svg class="icon icon-x" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>';
   var Fe = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M5.75 2.5h8.5a.75.75 0 0 1 0 1.5h-8.5a.75.75 0 0 1 0-1.5Zm0 5h8.5a.75.75 0 0 1 0 1.5h-8.5a.75.75 0 0 1 0-1.5Zm0 5h8.5a.75.75 0 0 1 0 1.5h-8.5a.75.75 0 0 1 0-1.5ZM2 14a1 1 0 1 1 0-2 1 1 0 0 1 0 2Zm1-6a1 1 0 1 1-2 0 1 1 0 0 1 2 0ZM2 4a1 1 0 1 1 0-2 1 1 0 0 1 0 2Z"/></svg>';
 
@@ -555,7 +554,7 @@ the new gateway path for 24 hours.</p>
     let o = t.getElementById("rendered");
     if (!o)
       return;
-    let d = o;
+    let u = o;
     Pe(t);
     var w = t.querySelector('meta[name="airplan-versions"]'), m = t.querySelector('meta[name="airplan-revision-chain"]'), c = t.querySelector('meta[name="airplan-page-path"]'), y = t.querySelector('meta[name="airplan-entrypoint"]'), h = w ? new URL(w.content, window.location.href) : null, E = h ? new URL("./", h) : null, M = E ? E.pathname.split("/").filter(Boolean) : [], R = M.slice(0, -1);
     function V(e, n) {
@@ -705,7 +704,7 @@ the new gateway path for 24 hours.</p>
       if (!k(e))
         throw Error("marker is invalid");
       var a = e, f = n.pathname.split("/").filter(Boolean), s = f[f.length - 1] || "";
-      if (a.schema !== "airplan-upload" || a.version !== 6 && a.version !== 7 || a.kind !== "document" || a.directory !== s || !/^[a-z2-7]{26}$/.test(a.directory) || !We(a.created_at) || a.format !== "md" || !J(a.slug) || a.entrypoint !== a.slug + ".html" || !k(a.producer) || a.producer.name !== "airplan" || typeof a.producer.version !== "string" || a.producer.version.trim() !== a.producer.version || a.producer.version === "" || !u(a.render) || !k(a.revision) || a.revision.number !== r.number || a.revision.chain_id !== i || (a.revision.number === 1 ? a.revision.previous_url !== void 0 : typeof a.revision.previous_url !== "string" || !Ge(a.revision.previous_url)) || !Array.isArray(a.objects) || !Array.isArray(a.pages) || a.pages.length === 0)
+      if (a.schema !== "airplan-upload" || a.version !== 6 && a.version !== 7 || a.kind !== "document" || a.directory !== s || !/^[a-z2-7]{26}$/.test(a.directory) || !We(a.created_at) || a.format !== "md" || !J(a.slug) || a.entrypoint !== a.slug + ".html" || !k(a.producer) || a.producer.name !== "airplan" || typeof a.producer.version !== "string" || a.producer.version.trim() !== a.producer.version || a.producer.version === "" || !d(a.render) || !k(a.revision) || a.revision.number !== r.number || a.revision.chain_id !== i || (a.revision.number === 1 ? a.revision.previous_url !== void 0 : typeof a.revision.previous_url !== "string" || !Ge(a.revision.previous_url)) || !Array.isArray(a.objects) || !Array.isArray(a.pages) || a.pages.length === 0)
         throw Error("marker identity is invalid");
       var T = U(n, a.entrypoint);
       if (T !== r.safeURL)
@@ -752,7 +751,7 @@ the new gateway path for 24 hours.</p>
       var r = e.lastIndexOf("/"), i = e.lastIndexOf(".");
       return (i > r ? e.slice(0, i) : e) + ".html";
     }
-    function u(e) {
+    function d(e) {
       if (!k(e) || !k(e.template) || !k(e.themes) || !Number.isInteger(e.generation) || e.generation <= 0 || typeof e.indexable !== "boolean" || typeof e.no_external_assets !== "boolean" || !e.template || e.template.kind !== "builtin" && e.template.kind !== "custom" || e.mermaid_url !== void 0 && !Ye(e.mermaid_url) || !e.themes)
         return !1;
       if (e.template.kind === "builtin" && e.template.sha256 !== void 0 || e.template.kind === "custom" && !S(e.template.sha256))
@@ -1056,12 +1055,12 @@ the new gateway path for 24 hours.</p>
     function j() {
       if (!K || !x || !b)
         return;
-      var e = Ae.matches && !d.hidden && !b.open && !we();
-      if (x.classList.toggle("is-visible", e), x.tabIndex = e ? 0 : -1, x.setAttribute("aria-hidden", e ? "false" : "true"), b.open && (!Ae.matches || d.hidden))
+      var e = Ae.matches && !u.hidden && !b.open && !we();
+      if (x.classList.toggle("is-visible", e), x.tabIndex = e ? 0 : -1, x.setAttribute("aria-hidden", e ? "false" : "true"), b.open && (!Ae.matches || u.hidden))
         O();
     }
     function Re(e) {
-      if (re(!1), O(), d.hidden = e !== "rendered", te)
+      if (re(!1), O(), u.hidden = e !== "rendered", te)
         te.hidden = e !== "source";
       if (ce)
         ce.hidden = e !== "changes";
@@ -1088,7 +1087,7 @@ the new gateway path for 24 hours.</p>
       if (re(!1), O(), t.body.classList.toggle("all-changes-active", e), de)
         de.hidden = !e;
       if (e) {
-        if (d.hidden = !0, te)
+        if (u.hidden = !0, te)
           te.hidden = !0;
         if (ce)
           ce.hidden = !0;
@@ -1140,7 +1139,7 @@ the new gateway path for 24 hours.</p>
           var fe = t.createElement("h2");
           fe.className = "toc-dialog-title", fe.id = "toc-dialog-title", fe.textContent = "Contents";
           var ne = t.createElement("button");
-          ne.className = "toc-dialog-close", ne.type = "button", ne.setAttribute("aria-label", "Close table of contents"), ne.innerHTML = Ve, he.appendChild(fe), he.appendChild(ne);
+          ne.className = "toc-dialog-close", ne.type = "button", ne.setAttribute("aria-label", "Close table of contents"), ne.innerHTML = $e, he.appendChild(fe), he.appendChild(ne);
           var oe = t.createElement("nav");
           oe.className = "toc-dialog-nav", oe.setAttribute("aria-label", "Table of contents"), oe.appendChild(He.cloneNode(!0)), ue.appendChild(he), ue.appendChild(oe), b.appendChild(ue), x = t.createElement("button"), x.className = "toc-trigger", x.type = "button", x.tabIndex = -1, x.setAttribute("aria-label", "Open table of contents"), x.setAttribute("aria-controls", "toc-dialog"), x.setAttribute("aria-haspopup", "dialog"), x.setAttribute("aria-hidden", "true"), x.innerHTML = Fe, t.body.appendChild(x), t.body.appendChild(b), t.body.classList.add("toc-dialog-ready"), x.addEventListener("click", function() {
             re(!1), b.showModal(), t.body.classList.add("toc-dialog-open"), j();
@@ -1187,13 +1186,13 @@ the new gateway path for 24 hours.</p>
         var e = te.querySelector("pre");
         Ce(e ? e.textContent : "", Le);
       });
-    d.querySelectorAll("pre").forEach(function(e) {
+    u.querySelectorAll("pre").forEach(function(e) {
       if (e.classList.contains("mermaid"))
         return;
       var n = t.createElement("div");
       n.className = "codewrap", e.parentNode?.insertBefore(n, e), n.appendChild(e);
       var r = t.createElement("button");
-      r.className = "codecopy", r.type = "button", r.setAttribute("aria-label", "Copy code"), r.title = "Copy code", r.innerHTML = ze + $e + Ke, r.addEventListener("click", function() {
+      r.className = "codecopy", r.type = "button", r.setAttribute("aria-label", "Copy code"), r.title = "Copy code", r.innerHTML = ze + Ve + Ke, r.addEventListener("click", function() {
         var i = e.querySelector("code");
         Ce((i || e).textContent, r);
       }), n.appendChild(r);

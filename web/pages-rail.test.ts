@@ -20,14 +20,14 @@ class MemoryStorage implements StorageLike {
   }
 }
 
-// A 300px list showing 100px at a time, with a 30px entry.
-function geometry(overrides: Partial<RailGeometry>): RailGeometry {
+// A 1000px list showing 200px at a time, with a 20px entry. The entry gets
+// 20px of room on each side, and centering it puts its top 90px into the view.
+function geometry(overrides: Partial<RailGeometry> & { entryTop: number }): RailGeometry {
   return {
     saved: null,
-    entryTop: 0,
-    entryBottom: 30,
-    clientHeight: 100,
-    maxScroll: 200,
+    entryBottom: overrides.entryTop + 20,
+    clientHeight: 200,
+    maxScroll: 800,
     ...overrides,
   };
 }
@@ -35,42 +35,76 @@ function geometry(overrides: Partial<RailGeometry>): RailGeometry {
 const entry = "https://plans.example/aaaaaaaaaaaaaaaaaaaaaaaaaa/index.html";
 
 describe("Pages rail scroll target", () => {
-  test("restores a saved offset that keeps the entry fully visible", () => {
-    expect(railScrollTarget(geometry({ saved: 40, entryTop: 60, entryBottom: 90 }))).toBe(40);
-    expect(railScrollTarget(geometry({ saved: 40.5, entryTop: 60, entryBottom: 90 }))).toBe(40.5);
+  const cases: Array<[string, Partial<RailGeometry> & { entryTop: number }, number]> = [
+    ["first visit keeps the top when the entry has room", { entryTop: 40 }, 0],
+    ["first visit leaves the first entry at the top", { entryTop: 0 }, 0],
+    ["first visit centers a late entry", { entryTop: 500 }, 410],
+    ["first visit centers a fractional entry", { entryTop: 500.25 }, 410.25],
+    ["restore keeps an offset with room around the entry", { saved: 300, entryTop: 400 }, 300],
+    ["restore keeps a fractional offset", { saved: 300.5, entryTop: 400 }, 300.5],
+    ["restore centers an entry flush with the top edge", { saved: 300, entryTop: 305 }, 215],
+    ["restore centers an entry flush with the bottom edge", { saved: 300, entryTop: 475 }, 385],
+    ["tolerates one pixel less room above", { saved: 300, entryTop: 319 }, 300],
+    ["centers with two pixels less room above", { saved: 300, entryTop: 318 }, 228],
+    ["tolerates one pixel less room below", { saved: 300, entryTop: 461 }, 300],
+    ["centers with two pixels less room below", { saved: 300, entryTop: 462 }, 372],
+    ["centers an entry above the saved view", { saved: 600, entryTop: 100 }, 10],
+    ["centers an entry below the saved view", { saved: 0, entryTop: 700 }, 610],
+    ["clamps centering near the start of the list", { saved: 50, entryTop: 0 }, 0],
+    ["keeps the end offset for the last entry", { saved: 800, entryTop: 980 }, 800],
+    ["clamps centering at the end of the list", { saved: 300, entryTop: 980 }, 800],
+    ["clamps a saved offset past the end", { saved: 5000, entryTop: 900 }, 800],
+    ["clamps a negative saved offset", { saved: -20, entryTop: 40 }, 0],
+    ["ignores a negative scroll range", { saved: 30, entryTop: 10, maxScroll: -5 }, 0],
+    [
+      "shrinks room in a short list",
+      { saved: 100, entryTop: 104, clientHeight: 30, maxScroll: 970 },
+      100,
+    ],
+    [
+      "centers in a short list without enough room",
+      { saved: 100, entryTop: 102, clientHeight: 30, maxScroll: 970 },
+      97,
+    ],
+    [
+      "needs no room when the list fits only the entry",
+      { saved: 100, entryTop: 100, clientHeight: 20, maxScroll: 980 },
+      100,
+    ],
+    [
+      "reveals an entry hidden in a list that fits only it",
+      { saved: 90, entryTop: 100, clientHeight: 20, maxScroll: 980 },
+      100,
+    ],
+    [
+      "aligns the top of an entry taller than the view",
+      { saved: 0, entryTop: 100, entryBottom: 400 },
+      100,
+    ],
+  ];
+
+  for (const [name, overrides, expected] of cases) {
+    test(name, () => {
+      expect(railScrollTarget(geometry(overrides))).toBe(expected);
+    });
+  }
+
+  test("is stable once applied", () => {
+    for (const [, overrides] of cases) {
+      const applied = railScrollTarget(geometry(overrides));
+      expect(railScrollTarget(geometry({ ...overrides, saved: applied }))).toBe(applied);
+    }
   });
 
-  test("tolerates one pixel of overhang at either edge", () => {
-    expect(railScrollTarget(geometry({ saved: 40, entryTop: 39, entryBottom: 69 }))).toBe(40);
-    expect(railScrollTarget(geometry({ saved: 40, entryTop: 111, entryBottom: 141 }))).toBe(40);
-    expect(railScrollTarget(geometry({ saved: 40, entryTop: 38, entryBottom: 68 }))).toBe(38);
-    expect(railScrollTarget(geometry({ saved: 40, entryTop: 112, entryBottom: 142 }))).toBe(42);
-  });
-
-  test("aligns the top of an entry above the saved view", () => {
-    expect(railScrollTarget(geometry({ saved: 150, entryTop: 60, entryBottom: 90 }))).toBe(60);
-  });
-
-  test("aligns the bottom of an entry below the saved view", () => {
-    expect(railScrollTarget(geometry({ saved: 10, entryTop: 150, entryBottom: 180 }))).toBe(80);
-  });
-
-  test("aligns the top of an entry taller than the view", () => {
-    expect(railScrollTarget(geometry({ saved: 0, entryTop: 80, entryBottom: 220 }))).toBe(80);
-  });
-
-  test("reveals from the top without a saved offset", () => {
-    expect(railScrollTarget(geometry({ entryTop: 20, entryBottom: 50 }))).toBe(0);
-    expect(railScrollTarget(geometry({ entryTop: 250.25, entryBottom: 280.25 }))).toBe(180.25);
-  });
-
-  test("clamps saved and computed offsets to the scrollable range", () => {
-    expect(railScrollTarget(geometry({ saved: 500, entryTop: 250, entryBottom: 280 }))).toBe(200);
-    expect(railScrollTarget(geometry({ saved: -20, entryTop: 10, entryBottom: 40 }))).toBe(0);
-    expect(railScrollTarget(geometry({ saved: 0, entryTop: 280, entryBottom: 320 }))).toBe(200);
-    expect(
-      railScrollTarget(geometry({ saved: 30, entryTop: 10, entryBottom: 40, maxScroll: -5 })),
-    ).toBe(0);
+  test("moves at most once over four next steps from a centered entry", () => {
+    let saved = railScrollTarget(geometry({ entryTop: 390 }));
+    expect(saved).toBe(300);
+    const offsets: number[] = [];
+    for (let step = 1; step <= 4; step++) {
+      saved = railScrollTarget(geometry({ saved, entryTop: 390 + step * 20 }));
+      offsets.push(saved);
+    }
+    expect(offsets).toEqual([300, 300, 300, 380]);
   });
 });
 

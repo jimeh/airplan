@@ -239,14 +239,14 @@
     const maxScroll = Math.max(0, geometry.maxScroll);
     const clamp = (value) => Math.min(Math.max(value, 0), maxScroll);
     const base = geometry.saved === null ? 0 : clamp(geometry.saved);
-    const viewBottom = base + geometry.clientHeight;
-    if (geometry.entryTop >= base - visibilityTolerance && geometry.entryBottom <= viewBottom + visibilityTolerance) {
+    const entryHeight = geometry.entryBottom - geometry.entryTop;
+    const room = Math.min(entryHeight, Math.max(0, (geometry.clientHeight - entryHeight) / 2));
+    if (geometry.entryTop >= base + room - visibilityTolerance && geometry.entryBottom <= base + geometry.clientHeight - room + visibilityTolerance) {
       return base;
     }
-    const tallerThanView = geometry.entryBottom - geometry.entryTop > geometry.clientHeight;
-    if (geometry.entryTop < base || tallerThanView)
+    if (entryHeight > geometry.clientHeight)
       return clamp(geometry.entryTop);
-    return clamp(geometry.entryBottom - geometry.clientHeight);
+    return clamp(geometry.entryTop + entryHeight / 2 - geometry.clientHeight / 2);
   }
   function cyrb53(value) {
     let h1 = 3735928559;

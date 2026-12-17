@@ -24,23 +24,26 @@ export const pagesRailKey = "airplan-pages-rail";
 
 const visibilityTolerance = 1;
 
-// Matches scrollIntoView({ block: "nearest" }) applied from the saved offset:
-// keep that offset while the entry is fully visible, otherwise move only as
-// far as needed to reveal it.
+// Keeps the saved offset while the entry is fully visible with room around it,
+// so following a nearby page leaves the list still. Otherwise it centers the
+// entry, which shows its neighbors on both sides. The room is one entry
+// height, shrunk when the view cannot fit that much. Clamping means an entry
+// at either end of the list gets no room on its outer side; centering then
+// clamps to the same offset, so the list stays put there.
 export function railScrollTarget(geometry: RailGeometry): number {
   const maxScroll = Math.max(0, geometry.maxScroll);
   const clamp = (value: number) => Math.min(Math.max(value, 0), maxScroll);
   const base = geometry.saved === null ? 0 : clamp(geometry.saved);
-  const viewBottom = base + geometry.clientHeight;
+  const entryHeight = geometry.entryBottom - geometry.entryTop;
+  const room = Math.min(entryHeight, Math.max(0, (geometry.clientHeight - entryHeight) / 2));
   if (
-    geometry.entryTop >= base - visibilityTolerance &&
-    geometry.entryBottom <= viewBottom + visibilityTolerance
+    geometry.entryTop >= base + room - visibilityTolerance &&
+    geometry.entryBottom <= base + geometry.clientHeight - room + visibilityTolerance
   ) {
     return base;
   }
-  const tallerThanView = geometry.entryBottom - geometry.entryTop > geometry.clientHeight;
-  if (geometry.entryTop < base || tallerThanView) return clamp(geometry.entryTop);
-  return clamp(geometry.entryBottom - geometry.clientHeight);
+  if (entryHeight > geometry.clientHeight) return clamp(geometry.entryTop);
+  return clamp(geometry.entryTop + entryHeight / 2 - geometry.clientHeight / 2);
 }
 
 // cyrb53: a fast, synchronous, non-cryptographic 53-bit string hash. It works
