@@ -533,17 +533,17 @@ scrollable item list and follows the table of contents rail's placement and
 viewport fit. When the wide Pages list overflows, each page load shows the
 current page's item fully in view without animation. It starts from the list
 offset last used for the same bundle in that browser tab. The list stays there
-while the item is in view with space for one more item above and below it, or
-less in a list too short for that, so clicking a visible item or following the
-next page usually leaves the list where it was. Otherwise the list centers the
-item so the pages before and after it also show; at either end of the list,
-the item rests against that end instead. The offset lives in per-tab session
-storage under a one-way hash of the entry page URL, so the stored value contains
-no page URL or directory name. Only the most recent bundle is remembered, and
-unavailable storage behaves as a first visit. Restoring the list never moves the
-document scroll position, focus, or URL fragment. Single-page documents retain
-the existing table of
-contents placement. The active page has a non-color indicator and
+while the item and the pages before and after it are in view, so clicking a
+visible item or following the next page usually leaves the list where it was.
+Otherwise the list centers them; at either end of the list, the item rests
+against that end instead. A list too short to show all three stays while the
+item has some space around it and otherwise centers the item. The offset lives
+in per-tab session storage under a one-way hash of the entry page URL, so the
+stored value contains no page URL or directory name. Only the most recent
+bundle is remembered, and unavailable storage behaves as a first visit.
+Restoring the list never moves the document scroll position, focus, or URL
+fragment. Single-page documents retain the existing table of contents
+placement. The active page has a non-color indicator and
 `aria-current="page"`. Assets do not appear in the Pages rail. Compact previous
 and next links follow the page content. Narrow layouts reserve additional
 bottom clearance between these links and the floating Contents trigger. At

@@ -239,6 +239,18 @@
     const maxScroll = Math.max(0, geometry.maxScroll);
     const clamp = (value) => Math.min(Math.max(value, 0), maxScroll);
     const base = geometry.saved === null ? 0 : clamp(geometry.saved);
+    const spanTop = geometry.previousTop ?? geometry.entryTop;
+    const spanBottom = geometry.nextBottom ?? geometry.entryBottom;
+    const spanHeight = spanBottom - spanTop;
+    if (spanHeight <= geometry.clientHeight) {
+      if (spanTop >= base - visibilityTolerance && spanBottom <= base + geometry.clientHeight + visibilityTolerance) {
+        return base;
+      }
+      return clamp(spanTop + spanHeight / 2 - geometry.clientHeight / 2);
+    }
+    return entryScrollTarget(geometry, base, clamp);
+  }
+  function entryScrollTarget(geometry, base, clamp) {
     const entryHeight = geometry.entryBottom - geometry.entryTop;
     const room = Math.min(entryHeight, Math.max(0, (geometry.clientHeight - entryHeight) / 2));
     if (geometry.entryTop >= base + room - visibilityTolerance && geometry.entryBottom <= base + geometry.clientHeight - room + visibilityTolerance) {
@@ -317,6 +329,10 @@
     const rail = list;
     const entry = current;
     const railBundle = bundle;
+    const links = Array.from(rail.querySelectorAll(".pages-page > a"));
+    const index = links.indexOf(entry);
+    const previous = index > 0 ? links[index - 1] : undefined;
+    const next = index >= 0 ? links[index + 1] : undefined;
     let storage;
     try {
       storage = window.sessionStorage;
@@ -330,11 +346,15 @@
     function restore() {
       const listRect = rail.getBoundingClientRect();
       const entryRect = entry.getBoundingClientRect();
+      const previousRect = previous?.getBoundingClientRect();
+      const nextRect = next?.getBoundingClientRect();
       const origin = listRect.top + rail.clientTop - rail.scrollTop;
       const top = railScrollTarget({
         saved: loadRailOffset(storage, railBundle),
         entryTop: entryRect.top - origin,
         entryBottom: entryRect.bottom - origin,
+        previousTop: previousRect && previousRect.top - origin,
+        nextBottom: nextRect && nextRect.bottom - origin,
         clientHeight: rail.clientHeight,
         maxScroll: rail.scrollHeight - rail.clientHeight
       });

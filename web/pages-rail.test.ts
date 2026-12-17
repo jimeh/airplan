@@ -20,12 +20,17 @@ class MemoryStorage implements StorageLike {
   }
 }
 
-// A 1000px list showing 200px at a time, with a 20px entry. The entry gets
-// 20px of room on each side, and centering it puts its top 90px into the view.
+// A 1000px list showing 200px at a time, with 20px entries. By default the
+// previous and next page links sit directly above and below the entry, so
+// centering the entry puts its top 90px into the view. Pass `undefined` for a
+// neighbor to model the first or last page.
 function geometry(overrides: Partial<RailGeometry> & { entryTop: number }): RailGeometry {
+  const entryBottom = overrides.entryBottom ?? overrides.entryTop + 20;
   return {
     saved: null,
-    entryBottom: overrides.entryTop + 20,
+    entryBottom,
+    previousTop: overrides.entryTop - 20,
+    nextBottom: entryBottom + 20,
     clientHeight: 200,
     maxScroll: 800,
     ...overrides,
@@ -37,7 +42,7 @@ const entry = "https://plans.example/aaaaaaaaaaaaaaaaaaaaaaaaaa/index.html";
 describe("Pages rail scroll target", () => {
   const cases: Array<[string, Partial<RailGeometry> & { entryTop: number }, number]> = [
     ["first visit keeps the top when the entry has room", { entryTop: 40 }, 0],
-    ["first visit leaves the first entry at the top", { entryTop: 0 }, 0],
+    ["first visit leaves the first entry at the top", { entryTop: 0, previousTop: undefined }, 0],
     ["first visit centers a late entry", { entryTop: 500 }, 410],
     ["first visit centers a fractional entry", { entryTop: 500.25 }, 410.25],
     ["restore keeps an offset with room around the entry", { saved: 300, entryTop: 400 }, 300],
@@ -50,9 +55,21 @@ describe("Pages rail scroll target", () => {
     ["centers with two pixels less room below", { saved: 300, entryTop: 462 }, 372],
     ["centers an entry above the saved view", { saved: 600, entryTop: 100 }, 10],
     ["centers an entry below the saved view", { saved: 0, entryTop: 700 }, 610],
-    ["clamps centering near the start of the list", { saved: 50, entryTop: 0 }, 0],
-    ["keeps the end offset for the last entry", { saved: 800, entryTop: 980 }, 800],
-    ["clamps centering at the end of the list", { saved: 300, entryTop: 980 }, 800],
+    [
+      "clamps centering near the start of the list",
+      { saved: 50, entryTop: 0, previousTop: undefined },
+      0,
+    ],
+    [
+      "keeps the end offset for the last entry",
+      { saved: 800, entryTop: 980, nextBottom: undefined },
+      800,
+    ],
+    [
+      "clamps centering at the end of the list",
+      { saved: 300, entryTop: 980, nextBottom: undefined },
+      800,
+    ],
     ["clamps a saved offset past the end", { saved: 5000, entryTop: 900 }, 800],
     ["clamps a negative saved offset", { saved: -20, entryTop: 40 }, 0],
     ["ignores a negative scroll range", { saved: 30, entryTop: 10, maxScroll: -5 }, 0],
@@ -80,6 +97,82 @@ describe("Pages rail scroll target", () => {
       "aligns the top of an entry taller than the view",
       { saved: 0, entryTop: 100, entryBottom: 400 },
       100,
+    ],
+    // Directory labels between page links widen the gap on one side.
+    [
+      "first visit centers the span when labels sit above the entry",
+      { entryTop: 500, previousTop: 400 },
+      370,
+    ],
+    [
+      "restore centers when the previous page is hidden above",
+      { saved: 410, entryTop: 500, previousTop: 400 },
+      370,
+    ],
+    [
+      "restore keeps an offset showing a widened gap above",
+      { saved: 380, entryTop: 500, previousTop: 400 },
+      380,
+    ],
+    [
+      "restore centers when the next page is hidden below",
+      { saved: 300, entryTop: 400, nextBottom: 520 },
+      350,
+    ],
+    [
+      "restore keeps an offset showing a widened gap below",
+      { saved: 340, entryTop: 400, nextBottom: 520 },
+      340,
+    ],
+    [
+      "tolerates the next page one pixel past the bottom edge",
+      { saved: 300, entryTop: 400, nextBottom: 501 },
+      300,
+    ],
+    [
+      "centers when a row gap puts the next page past the tolerance",
+      { saved: 240, entryTop: 400, previousTop: 378.5, nextBottom: 441.5 },
+      310,
+    ],
+    [
+      "tolerates the previous page one pixel above the top edge",
+      { saved: 300, entryTop: 400, previousTop: 299 },
+      300,
+    ],
+    [
+      "centers when the previous page is two pixels above the top edge",
+      { saved: 300, entryTop: 400, previousTop: 298 },
+      269,
+    ],
+    [
+      "keeps the top for the first page above a directory label",
+      { saved: 0, entryTop: 0, previousTop: undefined, nextBottom: 120 },
+      0,
+    ],
+    [
+      "clamps centering for the first page above a directory label",
+      { saved: 50, entryTop: 0, previousTop: undefined, nextBottom: 120 },
+      0,
+    ],
+    [
+      "centers the last page below a directory label",
+      { saved: 600, entryTop: 980, previousTop: 860, nextBottom: undefined },
+      800,
+    ],
+    [
+      "keeps an offset when the span exactly fills the view",
+      { saved: 300, entryTop: 400, previousTop: 300, nextBottom: 500 },
+      300,
+    ],
+    [
+      "falls back to the entry room when the span does not fit",
+      { saved: 0, entryTop: 400, previousTop: 300, nextBottom: 520, clientHeight: 100 },
+      360,
+    ],
+    [
+      "keeps an offset with entry room when the span does not fit",
+      { saved: 370, entryTop: 400, previousTop: 300, nextBottom: 520, clientHeight: 100 },
+      370,
     ],
   ];
 

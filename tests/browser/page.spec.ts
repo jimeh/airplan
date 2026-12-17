@@ -1093,8 +1093,8 @@ test("wide Pages rail keeps its offset across page links", async ({ page }, test
   await trackPageTransitions(page);
   await page.setViewportSize(wideRailViewport);
   await page.goto(longBundleURL("index.html"));
-  // Both items clicked below stay in view with at least one item of room on
-  // each side, so the list keeps this offset.
+  // Both items clicked below stay in view with the pages before and after
+  // them, so the list keeps this offset.
   const offset = await scrollPagesRailTo(page, /^Root page 09\b/);
   expect(offset).toBeGreaterThan(0);
   expect(await pagesRailLinkVisible(page, /^Guide page 01\b/)).toBe(true);
@@ -1143,7 +1143,7 @@ test("wide Pages rail keeps an offset scrolled just before navigating", async ({
   await page.setViewportSize(wideRailViewport);
   await page.goto(longBundleURL("index.html"));
   // Scrolling and clicking in one task leaves no frame for a coalesced write.
-  // The item keeps more than its own height of room above it, so the offset
+  // The item and the pages before and after it stay in view, so the offset
   // stays.
   const [, offset] = await Promise.all([
     page.waitForURL(longBundleURL("guide/g02.html")),
@@ -1220,6 +1220,51 @@ test("wide Pages rail stays put while reading on with the next link", async ({
   expect(moves.length, `list offsets ${offsets.join(", ")}`).toBeLessThanOrEqual(1);
   expect(offsets[0], "the first visit centers the start").toBeGreaterThan(0);
 });
+
+// The guide directory label sits between Root page 14 and Guide page 01, so
+// the neighbor across it is further away than one item. At this height, four
+// steps from a centered start bring the item beside the label to one item's
+// height from the list edge, with its neighbor across the label cut off.
+const directoryBoundaryViewport = { width: 1400, height: 740 };
+for (const { start, via, steps, boundary } of [
+  {
+    start: "guide/g05.html",
+    via: "previous",
+    steps: ["guide/g04.html", "guide/g03.html", "guide/g02.html", "guide/g01.html"],
+    boundary: "Root page 14",
+  },
+  {
+    start: "a10.html",
+    via: "next",
+    steps: ["a11.html", "a12.html", "a13.html", "a14.html"],
+    boundary: "Guide page 01",
+  },
+] as const) {
+  test(`wide Pages rail shows both neighbors across a directory with the ${via} link`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
+
+    await trackPageTransitions(page);
+    await page.setViewportSize(directoryBoundaryViewport);
+    await page.goto(longBundleURL(start));
+    let rail = await readPagesRail(page);
+    expectAdjacentEntriesVisible(rail);
+    for (const step of steps) {
+      await waitForPageTransition(page);
+      await Promise.all([
+        page.waitForURL(longBundleURL(step)),
+        page.locator(`.page-sequence-${via}`).click(),
+      ]);
+      rail = await readPagesRail(page);
+      expect(rail.adjacent, `${step} has two neighbors`).toHaveLength(2);
+      expectAdjacentEntriesVisible(rail);
+    }
+    expect(rail.adjacent.map((entry) => entry.name)).toContainEqual(
+      expect.stringContaining(boundary),
+    );
+  });
+}
 
 test("wide Pages rail memory is per bundle and stores no URL", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
