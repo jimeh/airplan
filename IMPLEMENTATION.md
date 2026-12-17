@@ -3,7 +3,7 @@
 How _our_ implementation of [SPEC.md](SPEC.md) is built: language,
 dependencies, code structure, repo deliverables, phasing, and
 testing. Behavior is defined exclusively by the spec; nothing here
-may contradict it. Targets spec version 0.68.0.
+may contradict it. Targets spec version 0.69.0.
 
 ---
 
@@ -278,8 +278,9 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   helpers have explicit resting coordinates so they cannot extend the document
   beyond its full-viewport shell.
 - Built-in multi-page navigation remains server-rendered. Rendering derives a
-  directory tree from the ordered page list while preserving that flat list for
-  previous/next sequencing. Directories are static visual groups, and every page
+  directory tree from the ordered page list, and previous/next links follow
+  that tree's depth-first page order while the flat list keeps declaration
+  order. Directories are static visual groups, and every page
   item is a normal anchor to a standalone document. CSS opts same-origin
   navigations into
   cross-document View Transitions under the no-reduced-motion media query;

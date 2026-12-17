@@ -133,9 +133,13 @@ type TemplateData struct {
 
 	// Pages, PageNavigation, CurrentPage, CurrentPageBreadcrumbs, Entrypoint,
 	// and Assets describe the document. Ordinary single-page rendering exposes
-	// one current entry page and no assets.
+	// one current entry page and no assets. PreviousPage and NextPage are the
+	// pages directly before and after the current page in PageNavigation's
+	// depth-first page order, or nil when no such page exists.
 	Pages                  []DocumentTemplatePage
 	PageNavigation         []DocumentTemplateNavigationItem
+	PreviousPage           *DocumentTemplatePage
+	NextPage               *DocumentTemplatePage
 	CurrentPage            DocumentTemplatePage
 	CurrentPageBreadcrumbs []string
 	Entrypoint             string

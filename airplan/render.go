@@ -526,6 +526,7 @@ func renderPage(data TemplateData, opts RenderOptions) ([]byte, error) {
 		data.Entrypoint = opts.Entrypoint
 	}
 	data.PageNavigation = buildDocumentPageNavigation(data.Pages)
+	data.PreviousPage, data.NextPage = navigationPageNeighbors(data.PageNavigation)
 	data.CurrentPageBreadcrumbs = strings.Split(data.CurrentPage.Path, "/")
 	if data.AllChangesPath == "" && data.Revision > 1 && data.DiffPath != "" {
 		data.AllChangesPath = data.Entrypoint + "#airplan-all-changes"
@@ -593,6 +594,46 @@ func buildDocumentPageNavigation(
 		})
 	}
 	return navigation
+}
+
+// navigationPageNeighbors returns the pages directly before and after the
+// current page in the navigation tree's depth-first page order, skipping
+// directory items (SPEC.md §3). Both are nil when no page is current.
+func navigationPageNeighbors(
+	navigation []DocumentTemplateNavigationItem,
+) (previous, next *DocumentTemplatePage) {
+	var ordered []DocumentTemplateNavigationItem
+	var collect func(items []DocumentTemplateNavigationItem)
+	collect = func(items []DocumentTemplateNavigationItem) {
+		for _, item := range items {
+			if item.IsDirectory {
+				collect(item.Children)
+			} else {
+				ordered = append(ordered, item)
+			}
+		}
+	}
+	collect(navigation)
+
+	page := func(item DocumentTemplateNavigationItem) *DocumentTemplatePage {
+		return &DocumentTemplatePage{
+			Path: item.Path, Title: item.Title, URL: item.URL,
+			Current: item.Current,
+		}
+	}
+	for index, item := range ordered {
+		if !item.Current {
+			continue
+		}
+		if index > 0 {
+			previous = page(ordered[index-1])
+		}
+		if index < len(ordered)-1 {
+			next = page(ordered[index+1])
+		}
+		return previous, next
+	}
+	return nil, nil
 }
 
 func navigationDirectoryIndex(

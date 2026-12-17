@@ -189,8 +189,8 @@ describe("Pages rail scroll target", () => {
       { saved: 370, entryTop: 400, previousTop: 300, nextBottom: 520, clientHeight: 100 },
       370,
     ],
-    // Directory grouping can put the footer's previous and next pages on the
-    // same side of the entry, or anywhere in the list.
+    // The geometry accepts neighbors anywhere in the list, including both on
+    // the same side of the entry.
     [
       "centers the span when both neighbors sit above the entry",
       {

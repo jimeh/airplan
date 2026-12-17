@@ -165,9 +165,9 @@ export function initPagesRail(d: Document): void {
   const rail: HTMLElement = list;
   const entry: HTMLElement = current;
   const railBundle: string = bundle;
-  // The list groups pages under their directories while the footer follows
-  // declaration order, so the neighbors are the rail links that open the same
-  // pages as the footer's Previous and Next links, not the adjacent items.
+  // The footer follows the list's top-to-bottom page order. Matching its
+  // Previous and Next links by href, rather than assuming the adjacent items,
+  // keeps the neighbors tied to the pages the footer actually opens.
   // The generated footer is the last child of #rendered; authored Markdown
   // before it may reuse the same class names.
   const links = Array.from(rail.querySelectorAll<HTMLAnchorElement>(".pages-page > a"));

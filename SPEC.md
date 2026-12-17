@@ -1,6 +1,6 @@
 # airplan — Tool Specification
 
-**Spec version: 0.68.0**
+**Spec version: 0.69.0**
 
 Semantic versioning, applied to the spec itself: while below 1.0,
 **minor** covers observable behavior changes — including breaking
@@ -546,10 +546,14 @@ Restoring the list never moves the document scroll position, focus, or URL
 fragment. Single-page documents retain the existing table of contents placement.
 The active page has a non-color indicator and `aria-current="page"`. Assets do
 not appear in the Pages rail. Compact previous and next links follow the page
-content. Narrow layouts reserve additional bottom clearance between these links
-and the floating Contents trigger. At narrow widths, an accessible toolbar
-control opens the Pages list. A normal no-JavaScript list remains above the
-document until the enhanced controller initializes successfully.
+content. They open the pages directly before and after the current page in the
+Pages rail's top-to-bottom order of page entries, skipping directory labels.
+The first page has no previous link and the last page has no next link. When
+directories are declared contiguously, this order matches declaration order.
+Narrow layouts reserve additional bottom clearance between these links and the
+floating Contents trigger. At narrow widths, an accessible toolbar control
+opens the Pages list. A normal no-JavaScript list remains above the document
+until the enhanced controller initializes successfully.
 
 Page links are ordinary anchors to complete standalone HTML documents. The
 built-in template opts both ends of same-origin navigation into browser-native
@@ -579,9 +583,10 @@ built-in navigation, transition CSS, or JavaScript.
 
 The title-led page structure, segmented path breadcrumb, directory-grouped
 managed-page navigation, revision-aware content modes, transition CSS,
-built-in control icon set, and sharp vector Mermaid viewer define renderer
-generation 28. Single-page output also uses generation 28 because
-the current writer has one renderer generation for all generated pages.
+built-in control icon set, sharp vector Mermaid viewer, and the fixed navbar
+preference define renderer generation 30. Single-page output also uses
+generation 30 because the current writer has one renderer generation for all
+generated pages.
 
 ### Plain-text input
 
@@ -671,6 +676,8 @@ against):
 | `.FixedNavbarEnabled`          | boolean   | document navbar preference is available |
 | `.Pages`                       | page[]    | ordered managed-page navigation         |
 | `.PageNavigation`              | nav[]     | directory-grouped managed-page tree     |
+| `.PreviousPage`                | page      | previous page in rail order, or none    |
+| `.NextPage`                    | page      | next page in rail order, or none        |
 | `.CurrentPage`                 | page      | current managed page                    |
 | `.Entrypoint`                  | string    | relative URL to the entry page          |
 | `.Assets`                      | asset[]   | ordered declared asset inventory        |
@@ -690,13 +697,16 @@ must not reconstruct them from logical paths. For a simple document, `.Pages`
 contains its managed entry, `.CurrentPage` is that entry, and `.Assets` is
 empty. An authored HTML entry does not execute a document template.
 
-`.PageNavigation` derives a directory tree from `.Pages` without changing the
-ordered page sequence. Each navigation item has `.Name`, `.Path`, `.Title`,
-`.URL`, `.Current`, `.IsDirectory`, and `.Children`. Directory items have empty
+`.PageNavigation` derives a directory tree from `.Pages` without reordering
+`.Pages`. Each navigation item has `.Name`, `.Path`, `.Title`, `.URL`,
+`.Current`, `.IsDirectory`, and `.Children`. Directory items have empty
 title and URL values, contain their ordered child items, and are current when a
 descendant page is current. Page items have no children. Names are path
 basenames or directory segments, while paths remain complete logical paths.
 Root items and children retain their first-appearance order from `.Pages`.
+`.PreviousPage` and `.NextPage` are the page items directly before and after
+the current page in `.PageNavigation`'s depth-first page order, skipping
+directory items. Each is empty when no such page exists.
 The built-in page renders directories as static visual groups. Directory labels
 are not controls, and every managed page remains visible without JavaScript or
 stored client state.
