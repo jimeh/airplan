@@ -238,7 +238,7 @@
       return;
     let s = o, w = u, f = v, L = Array.from(s.querySelectorAll(".pages-page > a")), T = [];
     for (let S of ["previous", "next"]) {
-      let U = t.querySelector(`.page-sequence-${S}[href]`), d = U && L.find((h) => h.href === U.href);
+      let U = t.querySelector(`#rendered > nav.page-sequence:last-child > a.page-sequence-${S}[href]`), d = U && L.find((h) => h.href === U.href);
       if (d && d !== w)
         T.push(d);
     }

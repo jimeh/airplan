@@ -336,7 +336,15 @@ test.beforeAll(async () => {
   await mkdir(join(interleavedSourceRoot, "guide"), { recursive: true });
   await writeFile(join(interleavedSourceRoot, "README.md"), "# Interleaved overview\n\nEntry.\n");
   for (const [name, title] of interleavedPages) {
-    await writeFile(join(interleavedSourceRoot, name), `# ${title}\n\nBody.\n`);
+    // Authored links reusing the footer's class names must not be taken for
+    // the generated Previous and Next links.
+    const decoyTarget = name.startsWith("guide/") ? "../b09.html" : "b09.html";
+    const decoys =
+      name === "guide/g01.md" || name === "notes.md"
+        ? `<a class="page-sequence-previous" href="${decoyTarget}">Decoy back</a>\n` +
+          `<a class="page-sequence-next" href="${decoyTarget}">Decoy on</a>\n\n`
+        : "";
+    await writeFile(join(interleavedSourceRoot, name), `# ${title}\n\n${decoys}Body.\n`);
   }
   await execFileAsync(
     binaryPath,
@@ -1017,7 +1025,9 @@ async function readPagesRail(page: Page) {
     };
     const entry = edges(links[index]);
     return {
-      // The items before and after the current one, in list order.
+      // The items before and after the current one, in list order. This
+      // matches the footer's Previous and Next only because the long fixture
+      // declares its pages in directory order; see readFooterRailEntries.
       adjacent: [links[index - 1], links[index + 1]].filter(Boolean).map(edges),
       clientHeight: list.clientHeight,
       entryBottom: entry.bottom,
@@ -1569,7 +1579,9 @@ async function readFooterRailEntries(page: Page) {
       };
     };
     const links = Array.from(list.querySelectorAll("a"));
-    const footer = Array.from(document.querySelectorAll(".page-sequence-link")).map((link) => {
+    const footer = Array.from(
+      document.querySelectorAll("#rendered > nav.page-sequence:last-child > .page-sequence-link"),
+    ).map((link) => {
       const title = link.querySelector(".page-sequence-title")?.textContent?.trim() ?? "";
       const entry = links.find(
         (candidate) => candidate.querySelector(".page-title")?.textContent?.trim() === title,

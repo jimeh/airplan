@@ -336,7 +336,7 @@
     const links = Array.from(rail.querySelectorAll(".pages-page > a"));
     const neighbors = [];
     for (const direction of ["previous", "next"]) {
-      const footer = d.querySelector(`.page-sequence-${direction}[href]`);
+      const footer = d.querySelector(`#rendered > nav.page-sequence:last-child > a.page-sequence-${direction}[href]`);
       const link = footer && links.find((candidate) => candidate.href === footer.href);
       if (link && link !== entry)
         neighbors.push(link);

@@ -168,10 +168,14 @@ export function initPagesRail(d: Document): void {
   // The list groups pages under their directories while the footer follows
   // declaration order, so the neighbors are the rail links that open the same
   // pages as the footer's Previous and Next links, not the adjacent items.
+  // The generated footer is the last child of #rendered; authored Markdown
+  // before it may reuse the same class names.
   const links = Array.from(rail.querySelectorAll<HTMLAnchorElement>(".pages-page > a"));
   const neighbors: HTMLElement[] = [];
   for (const direction of ["previous", "next"]) {
-    const footer = d.querySelector<HTMLAnchorElement>(`.page-sequence-${direction}[href]`);
+    const footer = d.querySelector<HTMLAnchorElement>(
+      `#rendered > nav.page-sequence:last-child > a.page-sequence-${direction}[href]`,
+    );
     const link = footer && links.find((candidate) => candidate.href === footer.href);
     if (link && link !== entry) neighbors.push(link);
   }
