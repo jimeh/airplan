@@ -3,7 +3,7 @@
 How _our_ implementation of [SPEC.md](SPEC.md) is built: language,
 dependencies, code structure, repo deliverables, phasing, and
 testing. Behavior is defined exclusively by the spec; nothing here
-may contradict it. Targets spec version 0.67.0.
+may contradict it. Targets spec version 0.68.0.
 
 ---
 
@@ -295,7 +295,11 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   headings and side rails. Wide rails span the header and content rows, so with
   the fixed navbar they rest where they stick. Their height comes from the
   toolbar's layout height and the small viewport height, so they fit before
-  sticking even when the navbar scrolls away. Wide rail
+  sticking even when the navbar scrolls away. `web/src/pages-rail.ts` keeps
+  the wide Pages list offset in one per-tab `sessionStorage` entry keyed by a
+  cyrb53 hash of the entry URL, then restores it with a nearest-edge reveal of
+  the current item; it runs first in the end-of-body page script, so placement
+  before first paint is best effort. Wide rail
   headings sit outside their scrollable lists, and the
   title-led document header owns page identity and a segmented path breadcrumb
   only when collapsed bundle navigation replaces the toolbar breadcrumb,

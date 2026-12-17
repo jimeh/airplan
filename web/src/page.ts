@@ -1,5 +1,7 @@
 import "./theme.ts";
 
+import { initPagesRail } from "./pages-rail.ts";
+
 import {
   iconClose,
   iconCopied,
@@ -76,6 +78,9 @@ interface DocumentMarker {
   const renderedElement = d.getElementById("rendered");
   if (!renderedElement) return;
   const rendered: HTMLElement = renderedElement;
+  // Runs before other initialization so the rail is placed as early as
+  // possible; its geometry does not depend on the measured toolbar height.
+  initPagesRail(d);
 
   // Markdown pages are revision-ready even while standalone. The control
   // object intentionally does not exist until revision 2 is uploaded, so a

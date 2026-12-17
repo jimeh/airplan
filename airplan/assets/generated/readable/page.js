@@ -232,6 +232,144 @@
     apply(state, false);
   })();
 
+  // web/src/pages-rail.ts
+  var pagesRailKey = "airplan-pages-rail";
+  var visibilityTolerance = 1;
+  function railScrollTarget(geometry) {
+    const maxScroll = Math.max(0, geometry.maxScroll);
+    const clamp = (value) => Math.min(Math.max(value, 0), maxScroll);
+    const base = geometry.saved === null ? 0 : clamp(geometry.saved);
+    const viewBottom = base + geometry.clientHeight;
+    if (geometry.entryTop >= base - visibilityTolerance && geometry.entryBottom <= viewBottom + visibilityTolerance) {
+      return base;
+    }
+    const tallerThanView = geometry.entryBottom - geometry.entryTop > geometry.clientHeight;
+    if (geometry.entryTop < base || tallerThanView)
+      return clamp(geometry.entryTop);
+    return clamp(geometry.entryBottom - geometry.clientHeight);
+  }
+  function cyrb53(value) {
+    let h1 = 3735928559;
+    let h2 = 1103547991;
+    for (let i = 0;i < value.length; i++) {
+      const code = value.charCodeAt(i);
+      h1 = Math.imul(h1 ^ code, 2654435761);
+      h2 = Math.imul(h2 ^ code, 1597334677);
+    }
+    h1 = Math.imul(h1 ^ h1 >>> 16, 2246822507);
+    h1 ^= Math.imul(h2 ^ h2 >>> 13, 3266489909);
+    h2 = Math.imul(h2 ^ h2 >>> 16, 2246822507);
+    h2 ^= Math.imul(h1 ^ h1 >>> 13, 3266489909);
+    return 4294967296 * (2097151 & h2) + (h1 >>> 0);
+  }
+  function bundleId(entrypoint, base) {
+    let url;
+    try {
+      url = new URL(entrypoint, base);
+    } catch {
+      return null;
+    }
+    url.hash = "";
+    url.search = "";
+    return cyrb53(url.href).toString(36);
+  }
+  function loadRailOffset(storage, bundle) {
+    let raw;
+    try {
+      raw = storage?.getItem(pagesRailKey) ?? null;
+    } catch {
+      return null;
+    }
+    if (raw === null)
+      return null;
+    let parsed;
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+    if (typeof parsed !== "object" || parsed === null)
+      return null;
+    const { bundle: stored, top } = parsed;
+    if (stored !== bundle)
+      return null;
+    if (typeof top !== "number" || !Number.isFinite(top) || top < 0)
+      return null;
+    return top;
+  }
+  function saveRailOffset(storage, bundle, top) {
+    if (!Number.isFinite(top) || top < 0)
+      return;
+    try {
+      storage?.setItem(pagesRailKey, JSON.stringify({ bundle, top }));
+    } catch {}
+  }
+  function initPagesRail(d) {
+    const nav = d.querySelector(".page-shell > nav.pages-nav#pages");
+    const list = nav?.querySelector(".pages-list");
+    const current = list?.querySelector('a[aria-current="page"]');
+    const entrypoint = nav?.dataset.airplanEntrypoint;
+    if (!list || !current || !entrypoint)
+      return;
+    const bundle = bundleId(entrypoint, window.location.href);
+    if (bundle === null)
+      return;
+    const rail = list;
+    const entry = current;
+    const railBundle = bundle;
+    let storage;
+    try {
+      storage = window.sessionStorage;
+    } catch {}
+    function eligible() {
+      if (rail.clientHeight <= 0)
+        return false;
+      const overflow = getComputedStyle(rail).overflowY;
+      return overflow === "auto" || overflow === "scroll";
+    }
+    function restore() {
+      const listRect = rail.getBoundingClientRect();
+      const entryRect = entry.getBoundingClientRect();
+      const origin = listRect.top + rail.clientTop - rail.scrollTop;
+      const top = railScrollTarget({
+        saved: loadRailOffset(storage, railBundle),
+        entryTop: entryRect.top - origin,
+        entryBottom: entryRect.bottom - origin,
+        clientHeight: rail.clientHeight,
+        maxScroll: rail.scrollHeight - rail.clientHeight
+      });
+      if (Math.abs(top - rail.scrollTop) >= 0.5) {
+        rail.scrollTo({ top, behavior: "instant" });
+      }
+    }
+    function save() {
+      if (eligible())
+        saveRailOffset(storage, railBundle, rail.scrollTop);
+    }
+    let wasEligible = eligible();
+    if (wasEligible)
+      restore();
+    if (typeof ResizeObserver === "function") {
+      new ResizeObserver(function() {
+        const now = eligible();
+        if (now && !wasEligible)
+          restore();
+        wasEligible = now;
+      }).observe(rail);
+    }
+    let savePending = false;
+    rail.addEventListener("scroll", function() {
+      if (savePending)
+        return;
+      savePending = true;
+      window.requestAnimationFrame(function() {
+        savePending = false;
+        save();
+      });
+    }, { passive: true });
+    window.addEventListener("pagehide", save);
+  }
+
   // airplan-generated-icons:icons.ts
   var iconClose = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>';
   var iconCopied = '<svg class="icon icon-check" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M13.78 4.22a.75.75 0 0 1 0 1.06l-7.25 7.25a.75.75 0 0 1-1.06 0L2.22 9.28a.751.751 0 0 1 .018-1.042.751.751 0 0 1 1.042-.018L6 10.94l6.72-6.72a.75.75 0 0 1 1.06 0Z"/></svg>';
@@ -247,6 +385,7 @@
     if (!renderedElement)
       return;
     const rendered = renderedElement;
+    initPagesRail(d);
     var versionsMeta = d.querySelector('meta[name="airplan-versions"]');
     var revisionChainMeta = d.querySelector('meta[name="airplan-revision-chain"]');
     var pagePathMeta = d.querySelector('meta[name="airplan-page-path"]');

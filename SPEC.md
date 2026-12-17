@@ -1,6 +1,6 @@
 # airplan — Tool Specification
 
-**Spec version: 0.67.0**
+**Spec version: 0.68.0**
 
 Semantic versioning, applied to the spec itself: while below 1.0,
 **minor** covers observable behavior changes — including breaking
@@ -530,7 +530,15 @@ inventory, its current logical identity, and the entry link. Wide layouts use
 the left rail for **Pages**, the center for the current document, and the right
 rail for **On this page**. Each rail keeps its heading outside the independently
 scrollable item list and follows the table of contents rail's placement and
-viewport fit. Single-page documents retain the existing table of
+viewport fit. When the wide Pages list overflows, each page load shows the
+current page's item fully in view without animation. It starts from the list
+offset last used for the same bundle in that browser tab and moves the list only
+as far as needed to reveal the item, so clicking a visible item keeps the list
+where it was. The offset lives in per-tab session storage under a one-way hash
+of the entry page URL, so the stored value contains no page URL or directory
+name. Only the most recent bundle is remembered, and unavailable storage behaves
+as a first visit. Restoring the list never moves the document scroll position,
+focus, or URL fragment. Single-page documents retain the existing table of
 contents placement. The active page has a non-color indicator and
 `aria-current="page"`. Assets do not appear in the Pages rail. Compact previous
 and next links follow the page content. Narrow layouts reserve additional
