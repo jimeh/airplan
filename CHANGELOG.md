@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.16.0](https://github.com/jimeh/airplan/compare/v0.15.2...v0.16.0) (2026-12-17)
+
+
+### Features
+
+* **page:** keep the Pages rail on the current page across navigations ([#164](https://github.com/jimeh/airplan/issues/164)) ([2298b67](https://github.com/jimeh/airplan/commit/2298b67a29b8e8ec617efa61185c81f08b2f104d))
+* **page:** make footer Previous/Next follow the Pages rail order ([#167](https://github.com/jimeh/airplan/issues/167)) ([1fca58e](https://github.com/jimeh/airplan/commit/1fca58e92d094cdc089d1e5ef18244977a20d406))
+
 ## [0.15.2](https://github.com/jimeh/airplan/compare/v0.15.1...v0.15.2) (2026-12-15)
 
 
