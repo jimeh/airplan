@@ -676,8 +676,8 @@ against):
 | `.FixedNavbarEnabled`          | boolean   | document navbar preference is available |
 | `.Pages`                       | page[]    | ordered managed-page navigation         |
 | `.PageNavigation`              | nav[]     | directory-grouped managed-page tree     |
-| `.PreviousPage`                | page      | previous page in rail order, or none    |
-| `.NextPage`                    | page      | next page in rail order, or none        |
+| `.PreviousPage`                | page      | previous page in rail order, or absent  |
+| `.NextPage`                    | page      | next page in rail order, or absent      |
 | `.CurrentPage`                 | page      | current managed page                    |
 | `.Entrypoint`                  | string    | relative URL to the entry page          |
 | `.Assets`                      | asset[]   | ordered declared asset inventory        |
@@ -706,7 +706,8 @@ basenames or directory segments, while paths remain complete logical paths.
 Root items and children retain their first-appearance order from `.Pages`.
 `.PreviousPage` and `.NextPage` are the page items directly before and after
 the current page in `.PageNavigation`'s depth-first page order, skipping
-directory items. Each is empty when no such page exists.
+directory items. Each is absent when no such page exists, so templates must
+test for it before reading its fields.
 The built-in page renders directories as static visual groups. Directory labels
 are not controls, and every managed page remains visible without JavaScript or
 stored client state.

@@ -104,12 +104,14 @@ func TestBuiltInPageSequenceFollowsNavigationOrder(t *testing.T) {
 	nextLink := regexp.MustCompile(
 		`<a class="[^"]*\bpage-sequence-next\b[^"]*" href="([^"]*)"`,
 	)
-	footerHref := func(footer string, link *regexp.Regexp) string {
-		match := link.FindStringSubmatch(footer)
-		if match == nil {
-			return ""
+	// footerHref reports each matching link's href, so an absent link reads as
+	// an empty list rather than as a link with an empty href.
+	footerHref := func(footer string, link *regexp.Regexp) []string {
+		var hrefs []string
+		for _, match := range link.FindAllStringSubmatch(footer, -1) {
+			hrefs = append(hrefs, match[1])
 		}
-		return match[1]
+		return hrefs
 	}
 
 	for railIndex, currentURL := range railOrder {
@@ -136,17 +138,17 @@ func TestBuiltInPageSequenceFollowsNavigationOrder(t *testing.T) {
 		footer := html[start:]
 		footer = footer[:strings.Index(footer, "</nav>")]
 
-		wantPrevious, wantNext := "", ""
+		var wantPrevious, wantNext []string
 		if railIndex > 0 {
-			wantPrevious = railOrder[railIndex-1]
+			wantPrevious = []string{railOrder[railIndex-1]}
 		}
 		if railIndex < len(railOrder)-1 {
-			wantNext = railOrder[railIndex+1]
+			wantNext = []string{railOrder[railIndex+1]}
 		}
-		if got := footerHref(footer, previousLink); got != wantPrevious {
+		if got := footerHref(footer, previousLink); !reflect.DeepEqual(got, wantPrevious) {
 			t.Errorf("%s: previous = %q, want %q", current.Path, got, wantPrevious)
 		}
-		if got := footerHref(footer, nextLink); got != wantNext {
+		if got := footerHref(footer, nextLink); !reflect.DeepEqual(got, wantNext) {
 			t.Errorf("%s: next = %q, want %q", current.Path, got, wantNext)
 		}
 	}
