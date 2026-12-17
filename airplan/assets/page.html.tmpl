@@ -154,32 +154,17 @@
 {{- end}}
 {{.RenderedHTML}}
 {{- if gt (len .Pages) 1}}
-{{- $current := .CurrentPage}}
-{{- $previous := .CurrentPage}}
-{{- $next := .CurrentPage}}
-{{- $foundCurrent := false}}
-{{- $foundNext := false}}
-{{- range .Pages}}
-  {{- if .Current}}
-    {{- $foundCurrent = true}}
-  {{- else if not $foundCurrent}}
-    {{- $previous = .}}
-  {{- else if not $foundNext}}
-    {{- $next = .}}
-    {{- $foundNext = true}}
-  {{- end}}
-{{- end}}
 <nav class="page-sequence" aria-label="Page sequence">
-  {{- if ne $previous.Path $current.Path}}
-  <a class="page-sequence-link page-sequence-previous" href="{{$previous.URL}}">
+  {{- with .PreviousPage}}
+  <a class="page-sequence-link page-sequence-previous" href="{{.URL}}">
     <span class="page-sequence-direction">Previous</span>
-    <span class="page-sequence-title">{{$previous.Title}}</span>
+    <span class="page-sequence-title">{{.Title}}</span>
   </a>
   {{- end}}
-  {{- if ne $next.Path $current.Path}}
-  <a class="page-sequence-link page-sequence-next" href="{{$next.URL}}">
+  {{- with .NextPage}}
+  <a class="page-sequence-link page-sequence-next" href="{{.URL}}">
     <span class="page-sequence-direction">Next</span>
-    <span class="page-sequence-title">{{$next.Title}}</span>
+    <span class="page-sequence-title">{{.Title}}</span>
   </a>
   {{- end}}
 </nav>

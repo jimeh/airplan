@@ -320,8 +320,9 @@ test.beforeAll(async () => {
     { cwd: longSourceRoot, env },
   );
   // The list groups pages under the directory where they first appear, so
-  // Guide 01's footer Next (Notes) follows the rest of the guide directory in
-  // the list, and Notes' footer Previous (Guide 01) precedes it.
+  // Notes follows the whole guide directory even though it is declared between
+  // Guide 01 and Guide 02. The footer still follows the list: Guide 01 links
+  // to Page a08 and Guide 02, and Notes links to Guide 04 and Page b01.
   const interleavedSourceRoot = join(tempRoot, "interleaved-bundle-source");
   const interleavedOutputPath = join(tempRoot, "interleaved-bundle");
   const numbered = (count: number, from: number, name: (n: string) => [string, string]) =>
@@ -1025,9 +1026,8 @@ async function readPagesRail(page: Page) {
     };
     const entry = edges(links[index]);
     return {
-      // The items before and after the current one, in list order. This
-      // matches the footer's Previous and Next only because the long fixture
-      // declares its pages in directory order; see readFooterRailEntries.
+      // The items before and after the current one, in list order. The
+      // footer's Previous and Next always open these pages.
       adjacent: [links[index - 1], links[index + 1]].filter(Boolean).map(edges),
       clientHeight: list.clientHeight,
       entryBottom: entry.bottom,
@@ -1567,7 +1567,8 @@ test("Pages rail keeps the saved offset while the list fits", async ({ page }, t
 const interleavedRailViewport = { width: 1400, height: 500 };
 
 // Reads the rail items for the pages that the footer links open, matched by
-// title rather than by list position or link target.
+// title rather than by list position or link target, and the titles of the
+// page entries directly above and below the current one.
 async function readFooterRailEntries(page: Page) {
   return page.locator(pagesRailList).evaluate((list) => {
     const bounds = list.getBoundingClientRect();
@@ -1579,29 +1580,31 @@ async function readFooterRailEntries(page: Page) {
       };
     };
     const links = Array.from(list.querySelectorAll("a"));
+    const titleOf = (link: Element | undefined) =>
+      link?.querySelector(".page-title")?.textContent?.trim() ?? "";
+    const index = links.findIndex((link) => link.getAttribute("aria-current") === "page");
     const footer = Array.from(
       document.querySelectorAll("#rendered > nav.page-sequence:last-child > .page-sequence-link"),
     ).map((link) => {
       const title = link.querySelector(".page-sequence-title")?.textContent?.trim() ?? "";
-      const entry = links.find(
-        (candidate) => candidate.querySelector(".page-title")?.textContent?.trim() === title,
-      );
+      const entry = links.find((candidate) => titleOf(candidate) === title);
       return { title, ...(entry ? edges(entry) : { bottom: Number.NaN, top: Number.NaN }) };
     });
     return {
+      adjacent: [titleOf(links[index - 1]), titleOf(links[index + 1])],
       clientHeight: list.clientHeight,
-      current: edges(list.querySelector('a[aria-current="page"]')!),
+      current: edges(links[index]),
       footer,
       scrollHeight: list.scrollHeight,
     };
   });
 }
 
-for (const { name, far } of [
-  { name: "guide/g01.html", far: "Notes" },
-  { name: "notes.html", far: "Guide 01" },
+for (const { name, previous, next } of [
+  { name: "guide/g01.html", previous: "Page a08", next: "Guide 02" },
+  { name: "notes.html", previous: "Guide 04", next: "Page b01" },
 ] as const) {
-  test(`wide Pages rail shows the footer page ${far} across a directory group`, async ({
+  test(`footer follows the wide Pages rail order on interleaved ${name}`, async ({
     page,
   }, testInfo) => {
     test.skip(testInfo.project.name !== "desktop-light", "one wide project covers rail memory");
@@ -1612,8 +1615,11 @@ for (const { name, far } of [
     expect(rail.scrollHeight, "the fixture must overflow the rail").toBeGreaterThan(
       rail.clientHeight,
     );
-    expect(rail.footer.map((entry) => entry.title)).toContain(far);
-    expect(rail.footer).toHaveLength(2);
+    expect(rail.adjacent, "rail entries around the current page").toEqual([previous, next]);
+    expect(
+      rail.footer.map((entry) => entry.title),
+      "footer Previous and Next",
+    ).toEqual(rail.adjacent);
     const entries = [rail.current, ...rail.footer];
     const spanTop = Math.min(...entries.map((entry) => entry.top));
     const spanBottom = Math.max(...entries.map((entry) => entry.bottom));
