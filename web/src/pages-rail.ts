@@ -9,6 +9,11 @@ export interface StorageLike {
   setItem(key: string, value: string): void;
 }
 
+export interface RailBox {
+  top: number;
+  bottom: number;
+}
+
 export interface RailGeometry {
   /** Saved list scroll offset, or null when there is none. */
   saved: number | null;
@@ -16,10 +21,12 @@ export interface RailGeometry {
   entryTop: number;
   /** Current entry's bottom edge in list-content coordinates. */
   entryBottom: number;
-  /** Previous page link's top edge, absent on the first page. */
-  previousTop?: number;
-  /** Next page link's bottom edge, absent on the last page. */
-  nextBottom?: number;
+  /**
+   * Rail links for the pages the footer Previous and Next links open, in
+   * list-content coordinates. Either can sit above or below the entry, and a
+   * page without one contributes nothing.
+   */
+  neighbors: readonly RailBox[];
   clientHeight: number;
   maxScroll: number;
 }
@@ -28,18 +35,23 @@ export const pagesRailKey = "airplan-pages-rail";
 
 const visibilityTolerance = 1;
 
-// Keeps the saved offset while the entry and the page links before and after
-// it are fully visible, so following a nearby page leaves the list still.
-// Otherwise it centers that span, which keeps both neighbors in view even when
-// directory labels widen the gap on one side. Clamping means a span at either
-// end of the list rests against that end; centering then clamps to the same
-// offset, so the list stays put there.
+// Keeps the saved offset while the entry and the links to its previous and
+// next pages are fully visible, so following a nearby page leaves the list
+// still. Otherwise it centers the span from the highest of them to the lowest,
+// which keeps both neighbors in view even when directory labels or grouping
+// put one further away. Clamping means a span at either end of the list rests
+// against that end; centering then clamps to the same offset, so the list
+// stays put there.
 export function railScrollTarget(geometry: RailGeometry): number {
   const maxScroll = Math.max(0, geometry.maxScroll);
   const clamp = (value: number) => Math.min(Math.max(value, 0), maxScroll);
   const base = geometry.saved === null ? 0 : clamp(geometry.saved);
-  const spanTop = geometry.previousTop ?? geometry.entryTop;
-  const spanBottom = geometry.nextBottom ?? geometry.entryBottom;
+  let spanTop = geometry.entryTop;
+  let spanBottom = geometry.entryBottom;
+  for (const neighbor of geometry.neighbors) {
+    spanTop = Math.min(spanTop, neighbor.top);
+    spanBottom = Math.max(spanBottom, neighbor.bottom);
+  }
   const spanHeight = spanBottom - spanTop;
   if (spanHeight <= geometry.clientHeight) {
     if (
@@ -153,12 +165,16 @@ export function initPagesRail(d: Document): void {
   const rail: HTMLElement = list;
   const entry: HTMLElement = current;
   const railBundle: string = bundle;
-  // Page links in list order match the footer's previous and next pages;
-  // directory labels are not links.
-  const links = Array.from(rail.querySelectorAll<HTMLElement>(".pages-page > a"));
-  const index = links.indexOf(entry);
-  const previous: HTMLElement | undefined = index > 0 ? links[index - 1] : undefined;
-  const next: HTMLElement | undefined = index >= 0 ? links[index + 1] : undefined;
+  // The list groups pages under their directories while the footer follows
+  // declaration order, so the neighbors are the rail links that open the same
+  // pages as the footer's Previous and Next links, not the adjacent items.
+  const links = Array.from(rail.querySelectorAll<HTMLAnchorElement>(".pages-page > a"));
+  const neighbors: HTMLElement[] = [];
+  for (const direction of ["previous", "next"]) {
+    const footer = d.querySelector<HTMLAnchorElement>(`.page-sequence-${direction}[href]`);
+    const link = footer && links.find((candidate) => candidate.href === footer.href);
+    if (link && link !== entry) neighbors.push(link);
+  }
 
   let storage: StorageLike | undefined;
   try {
@@ -166,9 +182,10 @@ export function initPagesRail(d: Document): void {
   } catch {}
 
   // Narrow layouts, Bundle history, and print hide the rail or stop it from
-  // scrolling on its own; it is neither restored nor saved then.
+  // scrolling on its own, and a short list fits without scrolling; it is
+  // neither restored nor saved then, so a fitting list keeps the saved offset.
   function eligible(): boolean {
-    if (rail.clientHeight <= 0) return false;
+    if (rail.clientHeight <= 0 || rail.scrollHeight <= rail.clientHeight) return false;
     const overflow = getComputedStyle(rail).overflowY;
     return overflow === "auto" || overflow === "scroll";
   }
@@ -176,15 +193,16 @@ export function initPagesRail(d: Document): void {
   function restore(): void {
     const listRect = rail.getBoundingClientRect();
     const entryRect = entry.getBoundingClientRect();
-    const previousRect = previous?.getBoundingClientRect();
-    const nextRect = next?.getBoundingClientRect();
+    const neighborRects = neighbors.map((link) => link.getBoundingClientRect());
     const origin = listRect.top + rail.clientTop - rail.scrollTop;
     const top = railScrollTarget({
       saved: loadRailOffset(storage, railBundle),
       entryTop: entryRect.top - origin,
       entryBottom: entryRect.bottom - origin,
-      previousTop: previousRect && previousRect.top - origin,
-      nextBottom: nextRect && nextRect.bottom - origin,
+      neighbors: neighborRects.map((rect) => ({
+        top: rect.top - origin,
+        bottom: rect.bottom - origin,
+      })),
       clientHeight: rail.clientHeight,
       maxScroll: rail.scrollHeight - rail.clientHeight,
     });

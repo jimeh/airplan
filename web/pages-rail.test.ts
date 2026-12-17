@@ -6,6 +6,7 @@ import {
   pagesRailKey,
   railScrollTarget,
   saveRailOffset,
+  type RailBox,
   type RailGeometry,
   type StorageLike,
 } from "./src/pages-rail.ts";
@@ -20,27 +21,41 @@ class MemoryStorage implements StorageLike {
   }
 }
 
+type GeometryOverrides = Partial<RailGeometry> & {
+  entryTop: number;
+  /** Top of a 20px previous page link above the entry. */
+  previousTop?: number;
+  /** Bottom of a 20px next page link below the entry. */
+  nextBottom?: number;
+};
+
 // A 1000px list showing 200px at a time, with 20px entries. By default the
 // previous and next page links sit directly above and below the entry, so
-// centering the entry puts its top 90px into the view. Pass `undefined` for a
-// neighbor to model the first or last page.
-function geometry(overrides: Partial<RailGeometry> & { entryTop: number }): RailGeometry {
-  const entryBottom = overrides.entryBottom ?? overrides.entryTop + 20;
+// centering the entry puts its top 90px into the view. Pass `undefined` for
+// `previousTop` or `nextBottom` to model the first or last page, or give
+// `neighbors` to place the links anywhere.
+function geometry(overrides: GeometryOverrides): RailGeometry {
+  const { previousTop, nextBottom, ...rest } = overrides;
+  const entryBottom = rest.entryBottom ?? rest.entryTop + 20;
+  const neighbors: RailBox[] = [];
+  const previous = "previousTop" in overrides ? previousTop : rest.entryTop - 20;
+  const next = "nextBottom" in overrides ? nextBottom : entryBottom + 20;
+  if (previous !== undefined) neighbors.push({ top: previous, bottom: previous + 20 });
+  if (next !== undefined) neighbors.push({ top: next - 20, bottom: next });
   return {
     saved: null,
     entryBottom,
-    previousTop: overrides.entryTop - 20,
-    nextBottom: entryBottom + 20,
+    neighbors,
     clientHeight: 200,
     maxScroll: 800,
-    ...overrides,
+    ...rest,
   };
 }
 
 const entry = "https://plans.example/aaaaaaaaaaaaaaaaaaaaaaaaaa/index.html";
 
 describe("Pages rail scroll target", () => {
-  const cases: Array<[string, Partial<RailGeometry> & { entryTop: number }, number]> = [
+  const cases: Array<[string, GeometryOverrides, number]> = [
     ["first visit keeps the top when the entry has room", { entryTop: 40 }, 0],
     ["first visit leaves the first entry at the top", { entryTop: 0, previousTop: undefined }, 0],
     ["first visit centers a late entry", { entryTop: 500 }, 410],
@@ -173,6 +188,90 @@ describe("Pages rail scroll target", () => {
       "keeps an offset with entry room when the span does not fit",
       { saved: 370, entryTop: 400, previousTop: 300, nextBottom: 520, clientHeight: 100 },
       370,
+    ],
+    // Directory grouping can put the footer's previous and next pages on the
+    // same side of the entry, or anywhere in the list.
+    [
+      "centers the span when both neighbors sit above the entry",
+      {
+        saved: 400,
+        entryTop: 500,
+        neighbors: [
+          { top: 360, bottom: 380 },
+          { top: 420, bottom: 440 },
+        ],
+      },
+      340,
+    ],
+    [
+      "keeps an offset showing both neighbors above the entry",
+      {
+        saved: 340,
+        entryTop: 500,
+        neighbors: [
+          { top: 420, bottom: 440 },
+          { top: 360, bottom: 380 },
+        ],
+      },
+      340,
+    ],
+    [
+      "centers the span when both neighbors sit below the entry",
+      {
+        saved: 300,
+        entryTop: 400,
+        neighbors: [
+          { top: 500, bottom: 520 },
+          { top: 560, bottom: 580 },
+        ],
+      },
+      390,
+    ],
+    [
+      "centers the span when the next page sits far above and the previous below",
+      {
+        saved: 400,
+        entryTop: 480,
+        neighbors: [
+          { top: 520, bottom: 540 },
+          { top: 360, bottom: 380 },
+        ],
+      },
+      350,
+    ],
+    [
+      "keeps an offset with entry room when neighbors far below cannot fit",
+      {
+        saved: 300,
+        entryTop: 400,
+        neighbors: [
+          { top: 420, bottom: 440 },
+          { top: 700, bottom: 720 },
+        ],
+      },
+      300,
+    ],
+    [
+      "centers the entry when neighbors far below cannot fit",
+      {
+        saved: 0,
+        entryTop: 400,
+        neighbors: [
+          { top: 420, bottom: 440 },
+          { top: 700, bottom: 720 },
+        ],
+      },
+      310,
+    ],
+    [
+      "centers on the entry alone without resolved neighbors",
+      { saved: 0, entryTop: 500, neighbors: [] },
+      410,
+    ],
+    [
+      "keeps an offset with the entry alone in view without resolved neighbors",
+      { saved: 300, entryTop: 300, neighbors: [] },
+      300,
     ],
   ];
 

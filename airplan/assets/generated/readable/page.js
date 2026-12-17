@@ -239,8 +239,12 @@
     const maxScroll = Math.max(0, geometry.maxScroll);
     const clamp = (value) => Math.min(Math.max(value, 0), maxScroll);
     const base = geometry.saved === null ? 0 : clamp(geometry.saved);
-    const spanTop = geometry.previousTop ?? geometry.entryTop;
-    const spanBottom = geometry.nextBottom ?? geometry.entryBottom;
+    let spanTop = geometry.entryTop;
+    let spanBottom = geometry.entryBottom;
+    for (const neighbor of geometry.neighbors) {
+      spanTop = Math.min(spanTop, neighbor.top);
+      spanBottom = Math.max(spanBottom, neighbor.bottom);
+    }
     const spanHeight = spanBottom - spanTop;
     if (spanHeight <= geometry.clientHeight) {
       if (spanTop >= base - visibilityTolerance && spanBottom <= base + geometry.clientHeight + visibilityTolerance) {
@@ -330,15 +334,19 @@
     const entry = current;
     const railBundle = bundle;
     const links = Array.from(rail.querySelectorAll(".pages-page > a"));
-    const index = links.indexOf(entry);
-    const previous = index > 0 ? links[index - 1] : undefined;
-    const next = index >= 0 ? links[index + 1] : undefined;
+    const neighbors = [];
+    for (const direction of ["previous", "next"]) {
+      const footer = d.querySelector(`.page-sequence-${direction}[href]`);
+      const link = footer && links.find((candidate) => candidate.href === footer.href);
+      if (link && link !== entry)
+        neighbors.push(link);
+    }
     let storage;
     try {
       storage = window.sessionStorage;
     } catch {}
     function eligible() {
-      if (rail.clientHeight <= 0)
+      if (rail.clientHeight <= 0 || rail.scrollHeight <= rail.clientHeight)
         return false;
       const overflow = getComputedStyle(rail).overflowY;
       return overflow === "auto" || overflow === "scroll";
@@ -346,15 +354,16 @@
     function restore() {
       const listRect = rail.getBoundingClientRect();
       const entryRect = entry.getBoundingClientRect();
-      const previousRect = previous?.getBoundingClientRect();
-      const nextRect = next?.getBoundingClientRect();
+      const neighborRects = neighbors.map((link) => link.getBoundingClientRect());
       const origin = listRect.top + rail.clientTop - rail.scrollTop;
       const top = railScrollTarget({
         saved: loadRailOffset(storage, railBundle),
         entryTop: entryRect.top - origin,
         entryBottom: entryRect.bottom - origin,
-        previousTop: previousRect && previousRect.top - origin,
-        nextBottom: nextRect && nextRect.bottom - origin,
+        neighbors: neighborRects.map((rect) => ({
+          top: rect.top - origin,
+          bottom: rect.bottom - origin
+        })),
         clientHeight: rail.clientHeight,
         maxScroll: rail.scrollHeight - rail.clientHeight
       });
@@ -405,7 +414,9 @@
     if (!renderedElement)
       return;
     const rendered = renderedElement;
-    initPagesRail(d);
+    try {
+      initPagesRail(d);
+    } catch {}
     var versionsMeta = d.querySelector('meta[name="airplan-versions"]');
     var revisionChainMeta = d.querySelector('meta[name="airplan-revision-chain"]');
     var pagePathMeta = d.querySelector('meta[name="airplan-page-path"]');
