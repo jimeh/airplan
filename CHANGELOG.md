@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.16.1](https://github.com/jimeh/airplan/compare/v0.16.0...v0.16.1) (2026-12-21)
+
+
+### Bug Fixes
+
+* **deps:** refresh dependencies and pinned tooling ([#173](https://github.com/jimeh/airplan/issues/173)) ([9d060c9](https://github.com/jimeh/airplan/commit/9d060c94cbfe877e87dabb5061cefacd2283e1a9))
+
 ## [0.16.0](https://github.com/jimeh/airplan/compare/v0.15.2...v0.16.0) (2026-12-17)
 
 
