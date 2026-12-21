@@ -6,7 +6,7 @@
 flowchart LR
   A["Run <code>airplan</code> now"] --> B["$$\frac{a}{b}$$"]
   B --fa:fa-road-->C[fa:fa-car Car]
-  C --> D["fa:fa-user <small>Reader</small>"]
+  C --> D["<small>Reader</small>"]
   A --> E["Unsafe <b onclick='alert(1)'>bold</b><script>alert(2)</script>"]
   A --> F["Frame <iframe srcdoc='<script>parent.alert(3)</script>'></iframe><img src='missing.png' onerror='alert(4)'>"]
   A --> G[Script link]

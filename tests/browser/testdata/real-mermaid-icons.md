@@ -10,13 +10,12 @@ flowchart LR
     A["Line one\nfa:fa-car Car"] --fa:fa-road--> B[Read/fa:fa-pen Write]
     B --> C[pre_fa:fa-ban post]
     C --> D["fa:fa-user <b>Bold</b>"]
-    D --> E["fa:fa-user <small>Own</small>"]; click D "https://example.com/two#fa:fa-car"
-    E --fa:fa-road <code>edge</code>--> F[fa:fa-user <code>unquoted</code>]
+    D --> E[fa:fa-__proto__ Own]; click D "https://example.com/two#fa:fa-car"
   end
   click A "https://example.com/#fa:fa-car"
 ```
 
-## Mindmap icon lines
+## Icon lines and metadata
 
 ```mermaid
 mindmap
@@ -24,49 +23,45 @@ mindmap
     Books
     ::icon(fa fa-book) %% shelf
     Travel
-    ::icon(car)
+    ::icon(mdi:fire)
 ```
-
-## Kanban icons
 
 ```mermaid
 kanban
   todo[Todo]
-    first[First]
+    first[fa:fa-pen First]@{ ticket: icon:123 }
     ::icon(fa fa-car)
-    second[Second]@{ icon: 'mdi:fire' }
+    second[Second]@{ icon: 'mdi:fire', assigned: 'Bob, icon: x' }
     third[Third]@{ icon: "simple-icons:github", priority: 'High' }
-    fourth[Fourth]@{ icon: car }
 ```
 
-## Icon names beside HTML tags
-
-```mermaid
----
-title: fa:fa-cab <b>Lot</b>
----
-stateDiagram-v2
-  accTitle: Use <code>fa:fa-car</code> here
-  accDescr {
-    fa:fa-car <b>description</b>
-  }
-  A : fa:fa-car Idle (parked) <code>state</code>
-  A --> B : fa:fa-road go (now) <code>transition</code>
-  note right of A
-    fa:fa-pen first
-    <code>note</code>
-  end note
-```
-
-## Kanban metadata that mentions icons
+## Icon names in IDs and URLs
 
 ```mermaid
 kanban
-  todo[Todo]
-    first[fa:fa-car First]@{ ticket: icon:123 }
-    second[Second]@{ assigned: 'Bob, icon: x', icon: car }
-    third[Third]@{ label: "Fix \"a\", icon: size", priority: 'High' }
-    fourth[Fourth]@{ label: 'Bob''s, icon: tool', icon: "mdi:fire" }
+  fa:fa-user Team
+    Task 1
+  fa:fa-server Team
+    Task 2
+```
+
+```mermaid
+flowchart LR
+  subgraph fa:fa-cloud
+    A[API]
+  end
+  subgraph fa:fa-database
+    B[Store]
+  end
+  fa:fa-user --> A
+  C@{ img: "https://example.com/fa:fa-car.svg", label: "Vehicle", h: 40 }
+```
+
+```mermaid
+classDiagram
+  class `fa:fa-car Car`
+  `fa:fa-car Car` --> Road
+  link `fa:fa-car Car` "https://example.com/car"
 ```
 
 ## Every type with icons in its labels

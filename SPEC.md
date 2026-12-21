@@ -326,19 +326,20 @@ described below.
   release's default for each diagram type; a custom `mermaid_url` may load
   another release. Diagram configuration may override the look and layout but
   not Mermaid's secure keys. Labels may contain HTML, which Mermaid sanitizes.
-  A label that also holds math keeps basic text formatting such as `<b>`, but
-  Mermaid 13 shows its other tags as text.
+  A label that also holds math or an icon name keeps basic text formatting such
+  as `<b>`, but Mermaid 13 shows its other tags as text.
   Diagram links keep the `http`, `https`, `mailto`, `ftp`, `ftps`, `tel`,
   `callto`, `sms`, `cid`, `xmpp`, and `matrix` schemes; script and data links
   are never active. On a page narrower than 1200 CSS pixels, a Gantt chart is
   laid out at the page width so that its text stays readable. The built-in page
-  registers no icon packs. In diagram types whose labels accept icon names, a
-  label icon Mermaid cannot resolve, such as `fa:fa-car`, is left out of the
-  drawing, as are an unresolved `::icon(...)` line in a mindmap or kanban board
-  and an unresolved icon on a kanban card. The rest of the drawing,
-  including links, titles, and descriptions that contain such a name, is
-  unchanged, and the displayed and copied source keeps every name. Other diagram
-  types show the name as written. At startup it serially renders and caches only
+  registers no icon packs. In diagram types whose labels accept icon names, an
+  icon Mermaid cannot resolve is drawn blank: a label icon such as `fa:fa-car`,
+  an `::icon(...)` line in a mindmap or kanban board, or a kanban card icon. An
+  icon line or card icon still takes up space, and one written without a pack
+  name is drawn as Mermaid's own placeholder. The source is never rewritten, so
+  links, titles, descriptions, and IDs that contain such a name are unchanged.
+  Other diagram types show the name as written. A custom module that cannot draw
+  icon packs shows it too. At startup it serially renders and caches only
   the themes assigned to the two mode slots plus a fixed GitHub Light print
   result; newly selected themes are rendered lazily and stale asynchronous
   results are ignored. A failed theme retains the last valid SVG, or readable

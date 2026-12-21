@@ -374,7 +374,7 @@ test("Mermaid features render, unknown icons stay blank, and unsafe content is i
   expect(problems).toEqual([]);
 });
 
-// The labels of each diagram in the icons fixture, after its first five.
+// The labels of each diagram in the icons fixture, after its first six.
 const iconLabelDiagrams = [
   ["agentflow", ["Review", "Gather"]],
   ["block", ["Block"]],
@@ -403,8 +403,8 @@ test("unknown icon names are left out of the drawing and nothing else is", async
   await page.goto(`${baseURL}/icons`);
 
   const graphics = page.locator("pre.mermaid > svg");
-  await expect(graphics).toHaveCount(5 + iconLabelDiagrams.length);
-  const [boundaries, mindmap, kanban, tagged, metadata, ...diagrams] = await graphics.all();
+  await expect(graphics).toHaveCount(6 + iconLabelDiagrams.length);
+  const [boundaries, mindmap, kanban, columns, groups, classes, ...diagrams] = await graphics.all();
 
   const labels = boundaries.locator("text, foreignObject");
   const drawn = (await labels.allTextContents()).join("\n");
@@ -413,45 +413,36 @@ test("unknown icon names are left out of the drawing and nothing else is", async
   }
   expect(drawn).not.toContain("fa-");
   await expect(boundaries.getByText("Bold", { exact: true })).toHaveCSS("font-weight", "700");
-  // A tag that only HTML labels support still works beside an icon name.
-  await expect(boundaries.locator("code")).toHaveText(["edge", "unquoted"]);
   await expect(boundaries.locator(":scope > title")).toHaveText("fa:fa-car title");
   await expect(boundaries.locator(":scope > desc")).toHaveText("fa:fa-car description");
-  expect(
-    await boundaries
-      .locator("a")
-      .evaluateAll((links) =>
-        links.map((link) => link.getAttribute("href") ?? link.getAttribute("xlink:href")),
-      ),
-  ).toEqual(["https://example.com/#fa:fa-car", "https://example.com/two#fa:fa-car"]);
+  const links = (svg: typeof boundaries, selector = "a") =>
+    svg
+      .locator(selector)
+      .evaluateAll((elements) =>
+        elements.map(
+          (element) => element.getAttribute("href") ?? element.getAttribute("xlink:href"),
+        ),
+      );
+  expect(await links(boundaries)).toEqual([
+    "https://example.com/#fa:fa-car",
+    "https://example.com/two#fa:fa-car",
+  ]);
 
   const lines = async (svg: typeof kanban) =>
-    (await svg.locator("text, foreignObject").allTextContents())
-      .map((text) => text.replaceAll("\u200b", "").trim())
-      .sort();
+    (await svg.locator("text, foreignObject").allTextContents()).map((text) => text.trim()).sort();
   expect(await lines(mindmap)).toEqual(["Books", "Topics", "Travel"]);
   // Mermaid draws a question mark for a card icon that it cannot resolve.
-  expect(await lines(kanban)).toEqual(["First", "Fourth", "Second", "Third", "Todo"]);
-
-  await expect(tagged.locator("code")).toHaveCount(3);
-  for (const text of ["state", "transition", "note"]) {
-    await expect(tagged.locator("code").getByText(text, { exact: true })).toHaveCount(1);
-  }
-  await expect(tagged.locator("g").first()).not.toContainText(/fa:|fa-(car|road|pen)/);
-  await expect(tagged.locator(":scope > title")).toHaveText("Use <code>fa:fa-car</code> here");
-  await expect(tagged.locator(":scope > desc")).toHaveText("fa:fa-car <b>description</b>");
-  await expect(tagged).toContainText("fa:fa-cab");
-  expect(await lines(metadata)).toEqual(
-    [
-      "Bob's, icon: tool",
-      "Bob, icon: x",
-      "First",
-      'Fix "a", icon: size',
-      "Second",
-      "Todo",
-      "icon:123",
-    ].sort(),
+  expect(await lines(kanban)).toEqual(
+    ["Bob, icon: x", "First", "Second", "Third", "Todo", "icon:123"].sort(),
   );
+
+  // Groups that differ only by icon stay separate, and URLs keep the name.
+  expect(await lines(columns)).toEqual(["Task 1", "Task 2", "Team", "Team"]);
+  await expect(groups.locator(".cluster")).toHaveCount(2);
+  await expect(groups).not.toContainText(/fa:|fa-/);
+  expect(await links(groups, "image")).toEqual(["https://example.com/fa:fa-car.svg"]);
+  expect(await links(classes)).toEqual(["https://example.com/car"]);
+  expect(await lines(classes)).toEqual(["Car", "Road"]);
 
   for (const [index, [type, texts]] of iconLabelDiagrams.entries()) {
     await test.step(type, async () => {
