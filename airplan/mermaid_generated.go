@@ -3,8 +3,8 @@
 package airplan
 
 // MermaidVersion is the exact Mermaid release used by built-in pages.
-const MermaidVersion = "12.4.1"
+const MermaidVersion = "13.0.0"
 
 // DefaultMermaidURL is the exact pinned module URL used by built-in pages.
-const DefaultMermaidURL = "https://cdn.jsdelivr.net/npm/mermaid@" +
-	MermaidVersion + "/dist/mermaid.esm.min.mjs"
+const DefaultMermaidURL = "https://cdn.jsdelivr.net/npm/@mermaid-js/mermaid-max@" +
+	MermaidVersion + "/dist/mermaid-max.esm.min.mjs"

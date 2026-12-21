@@ -87,6 +87,12 @@ export default {
         '<foreignObject x="24" y="126" width="180" height="32">' +
         '<div xmlns="http://www.w3.org/1999/xhtml">HTML label</div>' +
         '</foreignObject></g></svg>',
+      bindFunctions() {
+        if (globalThis.__airplanMermaidFailBinding &&
+            source.includes(globalThis.__airplanMermaidFailBinding)) {
+          throw new Error('intentional binding failure');
+        }
+      },
     };
   },
 };
@@ -3849,6 +3855,46 @@ test("Mermaid isolates one failed diagram from valid diagrams", async ({ page },
     "github-light",
   );
   await expect(page.getByRole("button", { name: "Open diagram viewer" })).toHaveCount(4);
+});
+
+test("Mermaid falls back to source for a diagram whose binding fails", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers binding failures");
+  await page.addInitScript(() => {
+    Object.assign(globalThis, { __airplanMermaidFailBinding: "Source --> Render" });
+  });
+  const warnings: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "warning") warnings.push(message.text());
+  });
+  await page.goto(baseURL);
+
+  const diagrams = page.locator("pre.mermaid");
+  await expect(diagrams.locator(":scope > svg")).toHaveCount(3);
+  await expect(diagrams.nth(1)).toHaveClass(/mermaid-failed/);
+  await expect(diagrams.nth(1)).not.toHaveClass(/mermaid-rendered/);
+  await expect(diagrams.nth(1)).toHaveText(/^flowchart TD\s+Source --> Render --> Share\s*$/);
+  await expect(page.getByRole("button", { name: "Open diagram viewer" })).toHaveCount(3);
+  expect(warnings).toEqual([
+    expect.stringMatching(/^airplan: Mermaid github-light diagram 2 binding failed/),
+  ]);
+
+  // Print has its own cache entry, so it fails once more; neither is retried.
+  for (const media of ["print", "screen", "print", "screen"] as const) {
+    await page.emulateMedia({ media });
+    await expect(diagrams.locator(':scope > svg[data-mermaid-theme="github-light"]')).toHaveCount(
+      3,
+    );
+  }
+  expect(warnings).toHaveLength(2);
+
+  await page.evaluate(() => {
+    Object.assign(globalThis, { __airplanMermaidFailBinding: "" });
+  });
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(diagrams.locator(':scope > svg[data-mermaid-theme="github-dark"]')).toHaveCount(4);
+  await expect(diagrams.nth(1)).not.toHaveClass(/mermaid-failed/);
 });
 
 test("Mermaid opener media behavior follows input and motion preferences", async ({

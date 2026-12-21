@@ -389,7 +389,7 @@ func TestPreviewExternalAssetFlagExplicitFalseOverridesEnvironment(t *testing.T)
 	if err := cmd.Execute(); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(stdout.String(), "cdn.jsdelivr.net/npm/mermaid@") {
+	if !strings.Contains(stdout.String(), airplan.DefaultMermaidURL) {
 		t.Fatal("explicit false did not re-enable Mermaid module loading")
 	}
 }
@@ -433,7 +433,7 @@ func TestPreviewEmptyMermaidURLFlagResetsEnvironment(t *testing.T) {
 	if strings.Contains(page, customURL) {
 		t.Fatal("empty Mermaid URL flag retained inherited custom URL")
 	}
-	if !strings.Contains(page, "cdn.jsdelivr.net/npm/mermaid@") {
+	if !strings.Contains(page, airplan.DefaultMermaidURL) {
 		t.Fatal("empty Mermaid URL flag did not restore built-in default")
 	}
 }

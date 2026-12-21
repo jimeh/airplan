@@ -30,15 +30,31 @@ var printActive = printMedia.matches;
 var prepareTheme;
 var pendingThemes = new Set;
 var requestGuard = createLatestRequestGuard();
+function showSource(index) {
+  const diagram = diagrams[index];
+  diagram.textContent = sources[index];
+  diagram.classList.remove("mermaid-rendered");
+  diagram.classList.add("mermaid-failed");
+}
 function showVariant(index, theme, trackScreen = true) {
   const rendered = variants[index].get(theme);
   if (!rendered)
     return false;
-  diagrams[index].innerHTML = rendered.svg;
-  if (rendered.bindFunctions)
-    rendered.bindFunctions(diagrams[index]);
+  const diagram = diagrams[index];
+  diagram.innerHTML = rendered.svg;
+  try {
+    rendered.bindFunctions?.(diagram);
+  } catch (error) {
+    variants[index].delete(theme);
+    failedVariants[index].add(theme);
+    showSource(index);
+    console.warn(`airplan: Mermaid ${theme} diagram ${index + 1} binding failed`, error);
+    return false;
+  }
+  diagram.classList.add("mermaid-rendered");
+  diagram.classList.remove("mermaid-failed");
   if (viewer)
-    viewer.enhance(diagrams[index]);
+    viewer.enhance(diagram);
   if (trackScreen && theme !== printThemeKey)
     lastScreenThemes[index] = theme;
   return true;
@@ -461,6 +477,41 @@ function createMermaidViewer() {
     }
   };
 }
+var iconLabelTypes = new Set([
+  "block",
+  "classDiagram",
+  "er",
+  "flowchart-elk",
+  "flowchart-v2",
+  "kanban",
+  "mindmap",
+  "requirement",
+  "stateDiagram",
+  "swimlane"
+]);
+var zeroWidthSpace = String.fromCharCode(8203);
+function blankIconNames(source, diagramType) {
+  const blanked = source.replace(/(^|[^\w/])fa[bklrs]?:fa-\w+(?:-\w+)*/g, `$1${zeroWidthSpace}`);
+  if (diagramType !== "mindmap")
+    return blanked;
+  return blanked.replace(/^[ \t]*::icon\([^)\n]*\)[ \t]*$/gm, "");
+}
+async function renderDiagram(mermaid, id, source) {
+  const rendered = await mermaid.render(id, source);
+  const { diagramType, warnings } = rendered;
+  if (!source || !diagramType || !iconLabelTypes.has(diagramType))
+    return rendered;
+  if (!warnings?.some((warning) => warning.code === "ICON_NOT_RENDERED"))
+    return rendered;
+  const blanked = blankIconNames(source, diagramType);
+  if (blanked === source)
+    return rendered;
+  try {
+    return await mermaid.render(id, blanked);
+  } catch {
+    return rendered;
+  }
+}
 try {
   let themePrepared = function(key) {
     return variants.every((cache, index) => cache.has(key) || failedVariants[index].has(key));
@@ -484,15 +535,27 @@ try {
           secure: ["theme", "themeVariables", "themeCSS", "darkMode"],
           theme: "base",
           themeVariables: variables,
-          look: "classic"
+          look: "classic",
+          html: { labels: true },
+          linkSchemes: [
+            "http",
+            "https",
+            "mailto",
+            "ftp",
+            "ftps",
+            "tel",
+            "callto",
+            "sms",
+            "cid",
+            "xmpp",
+            "matrix"
+          ]
         });
       } catch (error) {
         failedVariants.forEach((failures, index) => {
           failures.add(key);
-          if (variants[index].size === 0) {
-            diagrams[index].textContent = sources[index];
-            diagrams[index].classList.add("mermaid-failed");
-          }
+          if (variants[index].size === 0)
+            showSource(index);
         });
         console.warn(`airplan: Mermaid ${themeID} initialization failed`, error);
         return;
@@ -501,19 +564,14 @@ try {
         if (variants[index].has(key) || failedVariants[index].has(key))
           continue;
         try {
-          const rendered = await mermaid.render(`airplan-mermaid-${key.replace(/[^a-z0-9-]/g, "-")}-${index}`, source);
+          const rendered = await renderDiagram(mermaid, `airplan-mermaid-${key.replace(/[^a-z0-9-]/g, "-")}-${index}`, source);
           variants[index].set(key, rendered);
-          const diagram = diagrams[index];
-          diagram.classList.add("mermaid-rendered");
-          diagram.classList.remove("mermaid-failed");
           if (!viewer)
             viewer = createMermaidViewer();
         } catch (error) {
           failedVariants[index].add(key);
-          if (variants[index].size === 0) {
-            diagrams[index].textContent = source;
-            diagrams[index].classList.add("mermaid-failed");
-          }
+          if (variants[index].size === 0)
+            showSource(index);
           console.warn(`airplan: Mermaid ${themeID} diagram ${index + 1} rendering failed`, error);
         }
       }
@@ -526,6 +584,8 @@ try {
   if (!catalog || !mermaidCatalog)
     throw new Error("theme catalog is unavailable");
   const palettes = mermaidCatalog;
+  for (const diagram of diagrams)
+    diagram.setAttribute("data-processed", "true");
   const { default: mermaid } = await import(mermaidModuleURL);
   let queue = Promise.resolve();
   const preparations = new Map;
@@ -565,9 +625,6 @@ try {
   else
     restoreScreenTheme();
 } catch (error) {
-  diagrams.forEach((diagram, index) => {
-    diagram.textContent = sources[index];
-    diagram.classList.add("mermaid-failed");
-  });
+  diagrams.forEach((_diagram, index) => showSource(index));
   console.warn("airplan: Mermaid rendering failed", error);
 }
