@@ -326,20 +326,28 @@ described below.
   release's default for each diagram type; a custom `mermaid_url` may load
   another release. Diagram configuration may override the look and layout but
   not Mermaid's secure keys. Labels may contain HTML, which Mermaid sanitizes.
+  A label that also holds math keeps basic text formatting such as `<b>`, but
+  Mermaid 13 shows its other tags as text.
   Diagram links keep the `http`, `https`, `mailto`, `ftp`, `ftps`, `tel`,
   `callto`, `sms`, `cid`, `xmpp`, and `matrix` schemes; script and data links
-  are never active. The built-in page registers no icon packs. In diagram types
-  whose labels accept icon names, a name Mermaid cannot resolve, such as
-  `fa:fa-car`, is left out of the drawing, as is an unresolved mindmap
-  `::icon(...)`; the displayed and copied source keeps it. Other diagram types
-  show the name as written. At startup it serially renders and caches only
+  are never active. On a page narrower than 1200 CSS pixels, a Gantt chart is
+  laid out at the page width so that its text stays readable. The built-in page
+  registers no icon packs. In diagram types whose labels accept icon names, a
+  label icon Mermaid cannot resolve, such as `fa:fa-car`, is left out of the
+  drawing, as are an unresolved `::icon(...)` line in a mindmap or kanban board
+  and an unresolved icon on a kanban card. The rest of the drawing,
+  including links, titles, and descriptions that contain such a name, is
+  unchanged, and the displayed and copied source keeps every name. Other diagram
+  types show the name as written. At startup it serially renders and caches only
   the themes assigned to the two mode slots plus a fixed GitHub Light print
   result; newly selected themes are rendered lazily and stale asynchronous
   results are ignored. A failed theme retains the last valid SVG, or readable
   source when none has succeeded, without poisoning other themes, and leaves no
   Mermaid error graphic elsewhere on the page. A diagram whose rendered SVG
-  cannot be completed in the page shows its readable source without affecting
-  other diagrams. After a diagram renders
+  cannot be completed in the page shows its readable source in that theme or
+  print output, without affecting other themes or diagrams, and is tried again
+  each time that theme is shown. If the viewer has that diagram open, it closes
+  and focus moves to the diagram's block. After a diagram renders
   successfully, the built-in page adds an
   explicit control that opens its currently displayed SVG in one reused native
   dialog. Inline diagrams remain passive. The viewer initially fits the

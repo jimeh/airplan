@@ -246,9 +246,17 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   diagram needs them; the standard Mermaid 13 package leaves them out. Blocks
   are marked `data-processed` before the import so that Mermaid's own startup
   run skips them. When Mermaid warns that it could not draw an icon, the script
-  renders that diagram again with the icon names blanked. `bindFunctions` fills
-  HTML labels before the viewer clones the SVG, and a binding error falls back
-  to that diagram's source. Settings that only one Mermaid major reads stay in
+  renders that diagram again on a separate `createMermaid()` instance whose icon
+  packs hold a blank icon for every name in the source. The script edits the
+  source of that second render only where a blank icon would not match earlier
+  releases: names in labels that hold an HTML tag, because Mermaid would show
+  the tag as text, and mindmap and kanban node icons, because a blank one takes
+  up space. `bindFunctions`
+  fills HTML labels before the viewer clones the SVG. A binding error shows that
+  diagram's source but keeps the cached render, so what is shown depends only on
+  the requested theme. The Gantt width is set only when the module exports
+  `createMermaid`, because Mermaid 11 and 12 also read that key but already fit
+  the page. Other settings that only one Mermaid major reads stay in
   place because an upgraded document keeps its stored module URL.
   Theme-ID caches, a latest-request guard, and per-theme failures make lazy
   switching race-safe while the synchronous print path uses prepared output.

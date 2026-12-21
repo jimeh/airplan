@@ -18,6 +18,7 @@ const fixturePath = join(here, "testdata", "real-mermaid.md");
 const shortFixturePath = join(here, "testdata", "scroll-overflow.md");
 const brokenFixturePath = join(here, "testdata", "real-mermaid-broken.md");
 const featuresFixturePath = join(here, "testdata", "real-mermaid-features.md");
+const iconsFixturePath = join(here, "testdata", "real-mermaid-icons.md");
 const mermaidPackage = "@mermaid-js/mermaid-max";
 const mermaidModule = "mermaid-max.esm.min.mjs";
 const manifestPath = join(repoRoot, "internal", "deps", "mermaid.json");
@@ -54,6 +55,7 @@ test.beforeAll(async () => {
   const shortOutputPath = join(tempRoot, "short.html");
   const brokenOutputPath = join(tempRoot, "broken.html");
   const featuresOutputPath = join(tempRoot, "features.html");
+  const iconsOutputPath = join(tempRoot, "icons.html");
   await execFileAsync(
     binaryPath,
     ["preview", "--repo", "none", "--output", outputPath, fixturePath],
@@ -74,10 +76,16 @@ test.beforeAll(async () => {
     ["preview", "--repo", "none", "--output", featuresOutputPath, featuresFixturePath],
     { cwd: repoRoot, env: cleanEnv() },
   );
+  await execFileAsync(
+    binaryPath,
+    ["preview", "--repo", "none", "--output", iconsOutputPath, iconsFixturePath],
+    { cwd: repoRoot, env: cleanEnv() },
+  );
   const html = await readFile(outputPath);
   const shortHTML = await readFile(shortOutputPath);
   const brokenHTML = await readFile(brokenOutputPath);
   const featuresHTML = await readFile(featuresOutputPath);
+  const iconsHTML = await readFile(iconsOutputPath);
   expect(html.toString()).toContain(`${mermaidDistURL}${mermaidModule}`);
 
   server = createServer((request, response) => {
@@ -86,6 +94,7 @@ test.beforeAll(async () => {
       "/short": shortHTML,
       "/broken": brokenHTML,
       "/features": featuresHTML,
+      "/icons": iconsHTML,
     };
     const body = request.url ? (pages[request.url] ?? null) : null;
     if (body === null) {
@@ -321,9 +330,15 @@ test("Mermaid features render, unknown icons stay blank, and unsafe content is i
 
   const edges = (svg: typeof elk) =>
     svg
-      .locator(".edgePaths path")
+      .locator(".edgePaths path:not(.marker)")
       .evaluateAll((paths) => paths.map((path) => path.getAttribute("d")));
-  expect(await edges(elk)).not.toEqual(await edges(layered));
+  const elkEdges = await edges(elk);
+  const layeredEdges = await edges(layered);
+  for (const paths of [elkEdges, layeredEdges]) {
+    expect(paths).toHaveLength(6);
+    for (const path of paths) expect(path).toMatch(/^M\S+/);
+  }
+  expect(elkEdges).not.toEqual(layeredEdges);
 
   // Rough outlines replace the plain rectangle of a node.
   await expect(layered.locator(".node rect")).toHaveCount(5);
@@ -355,6 +370,70 @@ test("Mermaid features render, unknown icons stay blank, and unsafe content is i
   expect(unsafe).toEqual([]);
   for (const text of ["Unsafe", "Script link", "Data link"]) {
     await labels.locator(".node").filter({ hasText: text }).dispatchEvent("click");
+  }
+  expect(problems).toEqual([]);
+});
+
+// The labels of each diagram in the icons fixture, after its first three.
+const iconLabelDiagrams = [
+  ["agentflow", ["Review", "Gather"]],
+  ["block", ["Block"]],
+  ["classDiagram", ["Vehicle"]],
+  ["er", ["Vehicle", "makes"]],
+  ["flowchart-elk", ["Layered"]],
+  ["flowchart-v2", ["Flow"]],
+  ["kanban", ["Todo", "Card"]],
+  ["mindmap", ["Topics", "Travel"]],
+  ["requirement", ["Drives"]],
+  ["stateDiagram", ["Parked"]],
+  ["swimlane", ["Lane", "Step"]],
+  ["usecase", ["Reader", "Sign in"]],
+] as const;
+
+test("unknown icon names are left out of the drawing and nothing else is", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers the real runtime");
+
+  const problems: string[] = [];
+  page.on("console", (message) => {
+    if (message.text().startsWith("airplan: Mermaid")) problems.push(message.text());
+  });
+  await routeMermaidRuntime(page);
+  await page.goto(`${baseURL}/icons`);
+
+  const graphics = page.locator("pre.mermaid > svg");
+  await expect(graphics).toHaveCount(3 + iconLabelDiagrams.length);
+  const [boundaries, mindmap, kanban, ...diagrams] = await graphics.all();
+
+  const labels = boundaries.locator("text, foreignObject");
+  const drawn = (await labels.allTextContents()).join("\n");
+  for (const text of ["Cloud", "Line one", "Car", "Write", "pre_", "post", "Own"]) {
+    expect(drawn).toContain(text);
+  }
+  expect(drawn).not.toContain("fa-");
+  await expect(boundaries.getByText("Bold", { exact: true })).toHaveCSS("font-weight", "700");
+  // A tag that only HTML labels support still works beside an icon name.
+  await expect(boundaries.locator("code")).toHaveText(["edge", "unquoted"]);
+  await expect(boundaries.locator(":scope > title")).toHaveText("fa:fa-car title");
+  await expect(boundaries.locator(":scope > desc")).toHaveText("fa:fa-car description");
+  expect(
+    await boundaries
+      .locator("a")
+      .evaluate((link) => link.getAttribute("href") ?? link.getAttribute("xlink:href")),
+  ).toBe("https://example.com/#fa:fa-car");
+
+  const lines = async (svg: typeof kanban) =>
+    (await svg.locator("text, foreignObject").allTextContents()).map((text) => text.trim()).sort();
+  expect(await lines(mindmap)).toEqual(["Books", "Topics", "Travel"]);
+  // Mermaid draws a question mark for a card icon that it cannot resolve.
+  expect(await lines(kanban)).toEqual(["First", "Fourth", "Second", "Third", "Todo"]);
+
+  for (const [index, [type, texts]] of iconLabelDiagrams.entries()) {
+    await test.step(type, async () => {
+      for (const text of texts) await expect(diagrams[index]).toContainText(text);
+      await expect(diagrams[index]).not.toContainText(/fa:|fa-/);
+    });
   }
   expect(problems).toEqual([]);
 });
