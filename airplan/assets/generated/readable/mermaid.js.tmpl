@@ -494,64 +494,60 @@ var iconLabelTypes = new Set([
   "swimlane",
   "usecase"
 ]);
-var blankIcon = { body: "", width: 0.01, height: 16 };
-function blankIconPacks(source) {
-  const packs = new Map;
-  const add = (pack, name) => {
-    const icons = packs.get(pack) ?? new Map;
-    packs.set(pack, icons.set(name, blankIcon));
-  };
-  for (const [, pack, name] of source.matchAll(/(fa[bklrs]?):fa-([\w-]+)/g)) {
-    add(pack, name);
-    add(pack, name.replace(/--.*$/, ""));
-  }
-  return Array.from(packs, ([name, icons]) => ({
-    name,
-    icons: { prefix: name, icons: Object.fromEntries(icons) }
-  }));
-}
 var zeroWidthSpace = String.fromCharCode(8203);
-function blankNamesBesideTags(source) {
-  if (!/<\/?[a-z]/i.test(source))
-    return source;
-  const frontMatter = /^\s*---\n[^]*?\n---[ \t]*\n/.exec(source)?.[0] ?? "";
-  const kept = [
-    /acc(?:Title|Descr)[ \t]*(?::.*|\{[^}]*\})/,
-    /(?:click|links?|callback)[ \t]+\S+[ \t]+(?:href[ \t]+)?".*/,
-    /subgraph\b[^<\n]*$/
-  ].map((pattern) => pattern.source);
-  const names = new RegExp(`^[ \\t]*(?:${kept.join("|")})|(fa[bklrs]?:fa-[\\w-]*?(?=--|[^\\w-]|$))`, "gm");
-  return frontMatter + source.slice(frontMatter.length).replace(names, (match, name) => name ? zeroWidthSpace : match);
+function blankNames(text) {
+  return text.replace(/fa[bklrs]?:fa-[\w-]*?(?=--|[^\w-]|$)/g, zeroWidthSpace);
 }
-function removeIcons(source, diagramType) {
-  const drawn = blankNamesBesideTags(source);
-  if (diagramType !== "mindmap" && diagramType !== "kanban")
-    return drawn;
-  const withoutLines = drawn.replace(/^[ \t]*::icon\([^)\n]*\)[ \t]*(?:%%.*)?$/gm, "");
-  if (diagramType === "mindmap")
-    return withoutLines;
-  const iconKey = /([{,\n]\s*["']?icon["']?\s*:\s*)(?:"[^"]*"|'[^']*'|[^,}\n]*)|:\s*(?:"[^"]*"|'[^']*')/g;
-  return withoutLines.replace(/@\{[^}]*\}/g, (metadata) => metadata.replace(iconKey, (match, key) => key ? `${key}""` : match));
+function blankMetadata(text) {
+  const quoted = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'`;
+  const pattern = new RegExp(String.raw`([{,\n]\s*["']?icon["']?\s*:\s*)(?:${quoted}|[^,}\n]*)|:\s*(?:${quoted})`, "g");
+  return blankNames(text.replace(pattern, (match, key) => key === undefined ? match : `${key}""`));
 }
-async function renderDiagram({ default: mermaid, createMermaid }, options, id, source) {
+function withoutIcons(source, root) {
+  const parts = [];
+  const visit = (node) => {
+    if (["AccTitle", "AccDescr", "Click"].includes(node.type)) {
+      parts.push({ range: node.range, rewrite: (text) => text });
+      return;
+    }
+    if (node.title?.type === "text") {
+      const rewrite = (text) => {
+        const blanked = blankNames(text);
+        return blanked === text ? text : `"${blanked}"`;
+      };
+      parts.push({ range: node.title.range, rewrite });
+    }
+    for (const decoration of node.decorations ?? []) {
+      if (decoration.type === "Icon")
+        parts.push({ range: decoration.range, rewrite: () => "" });
+    }
+    if (node.data)
+      parts.push({ range: node.data.range, rewrite: blankMetadata });
+    node.children?.forEach(visit);
+  };
+  visit(root);
+  parts.sort((left, right) => left.range.start - right.range.start);
+  let position = root.range.start;
+  let result = source.slice(0, position);
+  for (const { range, rewrite } of parts) {
+    result += blankNames(source.slice(position, range.start));
+    result += rewrite(source.slice(range.start, range.end));
+    position = range.end;
+  }
+  return result + blankNames(source.slice(position));
+}
+async function renderDiagram(mermaid, id, source) {
   const rendered = await mermaid.render(id, source);
   const { diagramType, warnings } = rendered;
-  if (!createMermaid || !source || !diagramType || !iconLabelTypes.has(diagramType)) {
+  if (!mermaid.prepare || !source || !diagramType || !iconLabelTypes.has(diagramType)) {
     return rendered;
   }
   if (!warnings?.some((warning) => warning.code === "ICON_NOT_RENDERED"))
     return rendered;
-  const drawn = removeIcons(source, diagramType);
-  const packs = blankIconPacks(drawn);
-  if (packs.length === 0 && drawn === source)
-    return rendered;
   try {
-    const instance = createMermaid();
-    instance.initialize(options);
-    instance.registerIconPacks(packs);
-    const blanked = await instance.render(id, drawn);
-    const known = new Set(warnings.map((warning) => warning.code));
-    return blanked.warnings?.some((warning) => !known.has(warning.code)) ? rendered : blanked;
+    const { ast } = (await mermaid.prepare(source)).parse;
+    const blanked = ast ? withoutIcons(source, ast) : source;
+    return blanked === source ? rendered : await mermaid.render(id, blanked);
   } catch (error) {
     console.warn(`airplan: Mermaid icon fallback failed for ${id}`, error);
     return rendered;
@@ -582,7 +578,7 @@ try {
         themeVariables: variables,
         look: "classic",
         html: { labels: true },
-        ...mermaidModule.createMermaid && pageWidth > 0 && pageWidth < 1200 ? { gantt: { useWidth: pageWidth } } : {},
+        ...mermaid.prepare && pageWidth > 0 && pageWidth < 1200 ? { gantt: { useWidth: pageWidth } } : {},
         linkSchemes: [
           "http",
           "https",
@@ -598,7 +594,7 @@ try {
         ]
       };
       try {
-        mermaidModule.default.initialize(options);
+        mermaid.initialize(options);
       } catch (error) {
         failedVariants.forEach((failures, index) => {
           failures.add(key);
@@ -612,7 +608,7 @@ try {
         if (variants[index].has(key) || failedVariants[index].has(key))
           continue;
         try {
-          const rendered = await renderDiagram(mermaidModule, options, `airplan-mermaid-${key.replace(/[^a-z0-9-]/g, "-")}-${index}`, source);
+          const rendered = await renderDiagram(mermaid, `airplan-mermaid-${key.replace(/[^a-z0-9-]/g, "-")}-${index}`, source);
           variants[index].set(key, rendered);
           const { classList } = diagrams[index];
           if (!classList.contains("mermaid-failed"))
@@ -637,7 +633,7 @@ try {
   const palettes = mermaidCatalog;
   for (const diagram of diagrams)
     diagram.setAttribute("data-processed", "true");
-  const mermaidModule = await import(mermaidModuleURL);
+  const { default: mermaid } = await import(mermaidModuleURL);
   let queue = Promise.resolve();
   const preparations = new Map;
   async function requestTheme(themeID, show = true) {

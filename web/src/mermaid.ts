@@ -15,26 +15,28 @@ interface MermaidRenderResult {
   warnings?: readonly { code: string }[];
 }
 
-type MermaidOptions = Record<string, unknown>;
+interface SourceRange {
+  start: number;
+  end: number;
+}
+
+/** The parts of Mermaid 13's syntax tree that hold icons, or text that is not a label. */
+interface MermaidNode {
+  type: string;
+  range: SourceRange;
+  children?: readonly MermaidNode[];
+  /** A title's type is "text" when it is written without quotes. */
+  title?: { type: string; range: SourceRange };
+  decorations?: readonly MermaidNode[];
+  /** The `@{ ... }` metadata of a kanban item. */
+  data?: { range: SourceRange };
+}
 
 interface MermaidAPI {
-  initialize(options: MermaidOptions): void;
+  initialize(options: Record<string, unknown>): void;
   render(id: string, source: string | null): Promise<MermaidRenderResult>;
-}
-
-interface IconPack {
-  name: string;
-  icons: { prefix: string; icons: Record<string, typeof blankIcon> };
-}
-
-interface MermaidInstance extends MermaidAPI {
-  registerIconPacks(packs: readonly IconPack[]): void;
-}
-
-interface MermaidModule {
-  default: MermaidAPI;
-  /** Returns an instance with its own options and icon packs; absent before Mermaid 13. */
-  createMermaid?: () => MermaidInstance;
+  /** Parses a diagram; absent before Mermaid 13. */
+  prepare?(source: string): Promise<{ parse: { ast?: MermaidNode } }>;
 }
 
 interface MermaidViewer {
@@ -604,106 +606,87 @@ const iconLabelTypes = new Set([
   "usecase",
 ]);
 
-// Mermaid scales an icon to the height of its text, so this one takes no room.
-const blankIcon = { body: "", width: 0.01, height: 16 };
-
-/** Builds packs that hold a blank icon for every icon name in the source. */
-function blankIconPacks(source: string): IconPack[] {
-  // Names come from the document. Map keys and fromEntries keep one such as
-  // __proto__ an ordinary entry.
-  const packs = new Map<string, Map<string, typeof blankIcon>>();
-  const add = (pack: string, name: string) => {
-    const icons = packs.get(pack) ?? new Map<string, typeof blankIcon>();
-    packs.set(pack, icons.set(name, blankIcon));
-  };
-  for (const [, pack, name] of source.matchAll(/(fa[bklrs]?):fa-([\w-]+)/g)) {
-    add(pack, name);
-    // The name ends earlier when an arrow follows, as in `A --fa:fa-car--> B`.
-    add(pack, name.replace(/--.*$/, ""));
-  }
-  return Array.from(packs, ([name, icons]) => ({
-    name,
-    icons: { prefix: name, icons: Object.fromEntries(icons) },
-  }));
-}
-
 // Built at run time so generated assets hold no invisible character.
 const zeroWidthSpace = String.fromCharCode(0x200b);
 
-/**
- * Blanks icon names in a source that holds HTML tags, because Mermaid shows a
- * label's tags as text when the label names any icon. Text outside labels stays:
- * front matter, accessibility text, and link statements. So does a subgraph
- * title without a tag, which needs no change and may not hold the replacement.
- */
-function blankNamesBesideTags(source: string): string {
-  if (!/<\/?[a-z]/i.test(source)) return source;
-  const frontMatter = /^\s*---\n[^]*?\n---[ \t]*\n/.exec(source)?.[0] ?? "";
-  const kept = [
-    /acc(?:Title|Descr)[ \t]*(?::.*|\{[^}]*\})/,
-    /(?:click|links?|callback)[ \t]+\S+[ \t]+(?:href[ \t]+)?".*/,
-    /subgraph\b[^<\n]*$/,
-  ].map((pattern) => pattern.source);
-  // "--" ends a name because it can start an arrow.
-  const names = new RegExp(
-    `^[ \\t]*(?:${kept.join("|")})|(fa[bklrs]?:fa-[\\w-]*?(?=--|[^\\w-]|$))`,
-    "gm",
+/** Blanks each icon name. "--" ends a name because it can start an arrow. */
+function blankNames(text: string): string {
+  return text.replace(/fa[bklrs]?:fa-[\w-]*?(?=--|[^\w-]|$)/g, zeroWidthSpace);
+}
+
+/** Blanks the icon and the icon names in a kanban item's YAML metadata. */
+function blankMetadata(text: string): string {
+  const quoted = String.raw`"(?:[^"\\]|\\.)*"|'(?:[^']|'')*'`;
+  // Quoted values are matched whole, so "icon: x" inside one is not a key.
+  const pattern = new RegExp(
+    String.raw`([{,\n]\s*["']?icon["']?\s*:\s*)(?:${quoted}|[^,}\n]*)|:\s*(?:${quoted})`,
+    "g",
   );
-  return (
-    frontMatter +
-    source
-      .slice(frontMatter.length)
-      .replace(names, (match, name?: string) => (name ? zeroWidthSpace : match))
+  return blankNames(
+    text.replace(pattern, (match, key?: string) => (key === undefined ? match : `${key}""`)),
   );
 }
 
-/** Removes the icons that a blank icon pack cannot leave out as earlier releases did. */
-function removeIcons(source: string, diagramType: string): string {
-  const drawn = blankNamesBesideTags(source);
-  if (diagramType !== "mindmap" && diagramType !== "kanban") return drawn;
-  // Icons on nodes and cards were never drawn, but a blank one takes up space.
-  const withoutLines = drawn.replace(/^[ \t]*::icon\([^)\n]*\)[ \t]*(?:%%.*)?$/gm, "");
-  if (diagramType === "mindmap") return withoutLines;
-  // Quoted values are matched whole, so that text such as "icon: x" in one stays.
-  const iconKey =
-    /([{,\n]\s*["']?icon["']?\s*:\s*)(?:"[^"]*"|'[^']*'|[^,}\n]*)|:\s*(?:"[^"]*"|'[^']*')/g;
-  return withoutLines.replace(/@\{[^}]*\}/g, (metadata) =>
-    metadata.replace(iconKey, (match, key?: string) => (key ? `${key}""` : match)),
-  );
+/**
+ * Returns the source without its icons. Mermaid's own parser says where links,
+ * accessibility text, and front matter are, and those stay as written.
+ */
+function withoutIcons(source: string, root: MermaidNode): string {
+  const parts: { range: SourceRange; rewrite: (text: string) => string }[] = [];
+  const visit = (node: MermaidNode) => {
+    if (["AccTitle", "AccDescr", "Click"].includes(node.type)) {
+      parts.push({ range: node.range, rewrite: (text) => text });
+      return;
+    }
+    if (node.title?.type === "text") {
+      // Mermaid accepts the replacement only in a quoted title.
+      const rewrite = (text: string) => {
+        const blanked = blankNames(text);
+        return blanked === text ? text : `"${blanked}"`;
+      };
+      parts.push({ range: node.title.range, rewrite });
+    }
+    for (const decoration of node.decorations ?? []) {
+      if (decoration.type === "Icon") parts.push({ range: decoration.range, rewrite: () => "" });
+    }
+    if (node.data) parts.push({ range: node.data.range, rewrite: blankMetadata });
+    node.children?.forEach(visit);
+  };
+  visit(root);
+  parts.sort((left, right) => left.range.start - right.range.start);
+
+  let position = root.range.start;
+  let result = source.slice(0, position);
+  for (const { range, rewrite } of parts) {
+    result += blankNames(source.slice(position, range.start));
+    result += rewrite(source.slice(range.start, range.end));
+    position = range.end;
+  }
+  return result + blankNames(source.slice(position));
 }
 
 /**
  * Renders one diagram without the names of icons that Mermaid cannot draw.
- * Airplan registers no icon packs. Mermaid 13 prints an unresolved name, where
- * earlier releases drew nothing. The second render uses a separate instance
- * that draws every name as a blank icon, so packs that a custom module
- * registered stay as they are. That instance does not have those packs, so one
- * missing icon also removes the diagram's other icons. A new warning means that
- * it also lacks something else the custom module set up, such as a layout or
- * icon support, so the first render is kept.
+ * Airplan registers no icon packs. Mermaid 13 prints such a name and shows that
+ * label's HTML tags as text, where earlier releases drew nothing. The second
+ * render blanks every name, so with a custom module that registers only some
+ * packs, one missing icon also removes the diagram's other icons.
  */
 async function renderDiagram(
-  { default: mermaid, createMermaid }: MermaidModule,
-  options: MermaidOptions,
+  mermaid: MermaidAPI,
   id: string,
   source: string | null,
 ): Promise<MermaidRenderResult> {
   const rendered = await mermaid.render(id, source);
   const { diagramType, warnings } = rendered;
-  if (!createMermaid || !source || !diagramType || !iconLabelTypes.has(diagramType)) {
+  if (!mermaid.prepare || !source || !diagramType || !iconLabelTypes.has(diagramType)) {
     return rendered;
   }
   if (!warnings?.some((warning) => warning.code === "ICON_NOT_RENDERED")) return rendered;
-  const drawn = removeIcons(source, diagramType);
-  const packs = blankIconPacks(drawn);
-  if (packs.length === 0 && drawn === source) return rendered;
   try {
-    const instance = createMermaid();
-    instance.initialize(options);
-    instance.registerIconPacks(packs);
-    const blanked = await instance.render(id, drawn);
-    const known = new Set(warnings.map((warning) => warning.code));
-    return blanked.warnings?.some((warning) => !known.has(warning.code)) ? rendered : blanked;
+    const { ast } = (await mermaid.prepare(source)).parse;
+    const blanked = ast ? withoutIcons(source, ast) : source;
+    return blanked === source ? rendered : await mermaid.render(id, blanked);
   } catch (error) {
     console.warn(`airplan: Mermaid icon fallback failed for ${id}`, error);
     return rendered;
@@ -716,7 +699,7 @@ try {
   // Mermaid 13 starts its own run() before initialize() can turn that off when
   // the module arrives after the document has loaded. It skips marked blocks.
   for (const diagram of diagrams) diagram.setAttribute("data-processed", "true");
-  const mermaidModule = (await import(mermaidModuleURL)) as MermaidModule;
+  const { default: mermaid } = (await import(mermaidModuleURL)) as { default: MermaidAPI };
   let queue = Promise.resolve();
   const preparations = new Map<string, Promise<void>>();
 
@@ -733,7 +716,7 @@ try {
     const task = queue.then(async () => {
       if (themePrepared(key)) return;
       const pageWidth = document.body.clientWidth;
-      const options: MermaidOptions = {
+      const options = {
         startOnLoad: false,
         securityLevel: "strict",
         // Without this, a failed render leaves Mermaid's error graphic in
@@ -754,7 +737,7 @@ try {
         // Mermaid 13 lays a Gantt chart out 1200 px wide on every screen, so
         // its text would shrink with the chart on a narrow one. Earlier
         // releases read this key too, but fit the chart to the page without it.
-        ...(mermaidModule.createMermaid && pageWidth > 0 && pageWidth < 1200
+        ...(mermaid.prepare && pageWidth > 0 && pageWidth < 1200
           ? { gantt: { useWidth: pageWidth } }
           : {}),
         // Mermaid 13 keeps only the first three by default. These are the
@@ -774,7 +757,7 @@ try {
         ],
       };
       try {
-        mermaidModule.default.initialize(options);
+        mermaid.initialize(options);
       } catch (error) {
         failedVariants.forEach((failures, index) => {
           failures.add(key);
@@ -787,8 +770,7 @@ try {
         if (variants[index].has(key) || failedVariants[index].has(key)) continue;
         try {
           const rendered = await renderDiagram(
-            mermaidModule,
-            options,
+            mermaid,
             `airplan-mermaid-${key.replace(/[^a-z0-9-]/g, "-")}-${index}`,
             source,
           );

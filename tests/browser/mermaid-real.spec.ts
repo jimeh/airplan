@@ -420,11 +420,15 @@ test("unknown icon names are left out of the drawing and nothing else is", async
   expect(
     await boundaries
       .locator("a")
-      .evaluate((link) => link.getAttribute("href") ?? link.getAttribute("xlink:href")),
-  ).toBe("https://example.com/#fa:fa-car");
+      .evaluateAll((links) =>
+        links.map((link) => link.getAttribute("href") ?? link.getAttribute("xlink:href")),
+      ),
+  ).toEqual(["https://example.com/#fa:fa-car", "https://example.com/two#fa:fa-car"]);
 
   const lines = async (svg: typeof kanban) =>
-    (await svg.locator("text, foreignObject").allTextContents()).map((text) => text.trim()).sort();
+    (await svg.locator("text, foreignObject").allTextContents())
+      .map((text) => text.replaceAll("\u200b", "").trim())
+      .sort();
   expect(await lines(mindmap)).toEqual(["Books", "Topics", "Travel"]);
   // Mermaid draws a question mark for a card icon that it cannot resolve.
   expect(await lines(kanban)).toEqual(["First", "Fourth", "Second", "Third", "Todo"]);
@@ -438,7 +442,15 @@ test("unknown icon names are left out of the drawing and nothing else is", async
   await expect(tagged.locator(":scope > desc")).toHaveText("fa:fa-car <b>description</b>");
   await expect(tagged).toContainText("fa:fa-cab");
   expect(await lines(metadata)).toEqual(
-    ["Bob, icon: x", "First", "Fix icon: size", "Second", "Todo", "icon:123"].sort(),
+    [
+      "Bob's, icon: tool",
+      "Bob, icon: x",
+      "First",
+      'Fix "a", icon: size',
+      "Second",
+      "Todo",
+      "icon:123",
+    ].sort(),
   );
 
   for (const [index, [type, texts]] of iconLabelDiagrams.entries()) {

@@ -3973,58 +3973,21 @@ test("Mermaid viewer closes when its diagram falls back to source", async ({ pag
   await expect(page.locator("body")).not.toHaveClass(/mermaid-dialog-open/);
 });
 
-for (const [name, warnings, expected] of [
-  ["replaces a drawing that has unknown icons", [], "second"],
-  ["is dropped when its instance lacks a custom layout", [{ code: "LAYOUT_UNKNOWN" }], "first"],
-] as const) {
-  test(`Mermaid icon fallback ${name}`, async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== "desktop-light", "one project covers the icon fallback");
-    await page.unroute(mermaidURL);
-    await page.route(mermaidURL, (route) =>
-      route.fulfill({
-        body: `
-const instance = (pass, warnings) => ({
-  initialize() {},
-  registerIconPacks() {},
-  render: async (id) => ({
-    diagramType: "flowchart-v2",
-    svg: '<svg id="' + id + '" viewBox="0 0 10 10" data-pass="' + pass + '"></svg>',
-    warnings,
-  }),
-});
-export default instance("first", [{ code: "ICON_NOT_RENDERED" }]);
-export const createMermaid = () => instance("second", ${JSON.stringify(warnings)});
-`,
-        contentType: "text/javascript; charset=utf-8",
-      }),
-    );
-    // The fixture page has no icons, so its first diagram gets one.
-    await page.route(baseURL, async (route) => {
-      const response = await route.fetch();
-      const html = await response.text();
-      await route.fulfill({
-        response,
-        body: html.replace('<pre class="mermaid">', '<pre class="mermaid">%% fa:fa-car\n'),
-      });
-    });
-    await page.goto(baseURL);
-    await expect(page.locator("pre.mermaid > svg").first()).toHaveAttribute("data-pass", expected);
-  });
-}
-
 test("Mermaid gets a Gantt width only from version 13 on a narrow page", async ({
   page,
 }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-light", "the test sets its own page widths");
-  for (const [exports, width, narrow] of [
+  for (const [addition, width, narrow] of [
     ["", 390, false],
-    ["export const createMermaid = () => ({});", 390, true],
-    ["export const createMermaid = () => ({});", 1600, false],
+    ["mermaid.prepare = async () => ({ parse: {} });", 390, true],
+    ["mermaid.prepare = async () => ({ parse: {} });", 1600, false],
   ] as const) {
     await page.unroute(mermaidURL);
     await page.route(mermaidURL, (route) =>
       route.fulfill({
-        body: `${mermaidModule}\n${exports}`,
+        body: `${mermaidModule.replace("export default {", "const mermaid = {")}
+export default mermaid;
+${addition}`,
         contentType: "text/javascript; charset=utf-8",
       }),
     );

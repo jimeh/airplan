@@ -10,7 +10,7 @@ flowchart LR
     A["Line one\nfa:fa-car Car"] --fa:fa-road--> B[Read/fa:fa-pen Write]
     B --> C[pre_fa:fa-ban post]
     C --> D["fa:fa-user <b>Bold</b>"]
-    D --> E[fa:fa-__proto__ Own]
+    D --> E["fa:fa-user <small>Own</small>"]; click D "https://example.com/two#fa:fa-car"
     E --fa:fa-road <code>edge</code>--> F[fa:fa-user <code>unquoted</code>]
   end
   click A "https://example.com/#fa:fa-car"
@@ -65,7 +65,8 @@ kanban
   todo[Todo]
     first[fa:fa-car First]@{ ticket: icon:123 }
     second[Second]@{ assigned: 'Bob, icon: x', icon: car }
-    third[Third]@{ label: "Fix icon: size", priority: 'High' }
+    third[Third]@{ label: "Fix \"a\", icon: size", priority: 'High' }
+    fourth[Fourth]@{ label: 'Bob''s, icon: tool', icon: "mdi:fire" }
 ```
 
 ## Every type with icons in its labels
