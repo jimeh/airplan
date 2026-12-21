@@ -249,7 +249,7 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   renders that diagram again on a separate `createMermaid()` instance whose icon
   packs hold a blank icon for every name in the source. The script edits the
   source of that second render only where a blank icon would not match earlier
-  releases: names in labels that hold an HTML tag, because Mermaid would show
+  releases: names in a source that holds HTML tags, because Mermaid would show
   the tag as text, and mindmap and kanban node icons, because a blank one takes
   up space. `bindFunctions`
   fills HTML labels before the viewer clones the SVG. A binding error shows that

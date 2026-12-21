@@ -374,7 +374,7 @@ test("Mermaid features render, unknown icons stay blank, and unsafe content is i
   expect(problems).toEqual([]);
 });
 
-// The labels of each diagram in the icons fixture, after its first three.
+// The labels of each diagram in the icons fixture, after its first five.
 const iconLabelDiagrams = [
   ["agentflow", ["Review", "Gather"]],
   ["block", ["Block"]],
@@ -403,8 +403,8 @@ test("unknown icon names are left out of the drawing and nothing else is", async
   await page.goto(`${baseURL}/icons`);
 
   const graphics = page.locator("pre.mermaid > svg");
-  await expect(graphics).toHaveCount(3 + iconLabelDiagrams.length);
-  const [boundaries, mindmap, kanban, ...diagrams] = await graphics.all();
+  await expect(graphics).toHaveCount(5 + iconLabelDiagrams.length);
+  const [boundaries, mindmap, kanban, tagged, metadata, ...diagrams] = await graphics.all();
 
   const labels = boundaries.locator("text, foreignObject");
   const drawn = (await labels.allTextContents()).join("\n");
@@ -428,6 +428,18 @@ test("unknown icon names are left out of the drawing and nothing else is", async
   expect(await lines(mindmap)).toEqual(["Books", "Topics", "Travel"]);
   // Mermaid draws a question mark for a card icon that it cannot resolve.
   expect(await lines(kanban)).toEqual(["First", "Fourth", "Second", "Third", "Todo"]);
+
+  await expect(tagged.locator("code")).toHaveCount(3);
+  for (const text of ["state", "transition", "note"]) {
+    await expect(tagged.locator("code").getByText(text, { exact: true })).toHaveCount(1);
+  }
+  await expect(tagged.locator("g").first()).not.toContainText(/fa:|fa-(car|road|pen)/);
+  await expect(tagged.locator(":scope > title")).toHaveText("Use <code>fa:fa-car</code> here");
+  await expect(tagged.locator(":scope > desc")).toHaveText("fa:fa-car <b>description</b>");
+  await expect(tagged).toContainText("fa:fa-cab");
+  expect(await lines(metadata)).toEqual(
+    ["Bob, icon: x", "First", "Fix icon: size", "Second", "Todo", "icon:123"].sort(),
+  );
 
   for (const [index, [type, texts]] of iconLabelDiagrams.entries()) {
     await test.step(type, async () => {

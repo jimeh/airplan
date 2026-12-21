@@ -510,14 +510,28 @@ function blankIconPacks(source) {
     icons: { prefix: name, icons: Object.fromEntries(icons) }
   }));
 }
+var zeroWidthSpace = String.fromCharCode(8203);
+function blankNamesBesideTags(source) {
+  if (!/<\/?[a-z]/i.test(source))
+    return source;
+  const frontMatter = /^\s*---\n[^]*?\n---[ \t]*\n/.exec(source)?.[0] ?? "";
+  const kept = [
+    /acc(?:Title|Descr)[ \t]*(?::.*|\{[^}]*\})/,
+    /(?:click|links?|callback)[ \t]+\S+[ \t]+(?:href[ \t]+)?".*/,
+    /subgraph\b[^<\n]*$/
+  ].map((pattern) => pattern.source);
+  const names = new RegExp(`^[ \\t]*(?:${kept.join("|")})|(fa[bklrs]?:fa-[\\w-]*?(?=--|[^\\w-]|$))`, "gm");
+  return frontMatter + source.slice(frontMatter.length).replace(names, (match, name) => name ? zeroWidthSpace : match);
+}
 function removeIcons(source, diagramType) {
-  const drawn = source.replace(/"[^"]*"|[^"\n[\](){}|]+/g, (label) => /<\/?[a-z]/i.test(label) ? label.replace(/fa[bklrs]?:fa-[\w-]*?(?=--|[^\w-]|$)/g, "") : label);
+  const drawn = blankNamesBesideTags(source);
   if (diagramType !== "mindmap" && diagramType !== "kanban")
     return drawn;
   const withoutLines = drawn.replace(/^[ \t]*::icon\([^)\n]*\)[ \t]*(?:%%.*)?$/gm, "");
   if (diagramType === "mindmap")
     return withoutLines;
-  return withoutLines.replace(/@\{[^}]*\}/g, (metadata) => metadata.replace(/(\bicon["']?\s*:\s*)("[^"]*"|'[^']*'|[^,}\n]*)/g, '$1""'));
+  const iconKey = /([{,\n]\s*["']?icon["']?\s*:\s*)(?:"[^"]*"|'[^']*'|[^,}\n]*)|:\s*(?:"[^"]*"|'[^']*')/g;
+  return withoutLines.replace(/@\{[^}]*\}/g, (metadata) => metadata.replace(iconKey, (match, key) => key ? `${key}""` : match));
 }
 async function renderDiagram({ default: mermaid, createMermaid }, options, id, source) {
   const rendered = await mermaid.render(id, source);
@@ -535,7 +549,9 @@ async function renderDiagram({ default: mermaid, createMermaid }, options, id, s
     const instance = createMermaid();
     instance.initialize(options);
     instance.registerIconPacks(packs);
-    return await instance.render(id, drawn);
+    const blanked = await instance.render(id, drawn);
+    const known = new Set(warnings.map((warning) => warning.code));
+    return blanked.warnings?.some((warning) => !known.has(warning.code)) ? rendered : blanked;
   } catch (error) {
     console.warn(`airplan: Mermaid icon fallback failed for ${id}`, error);
     return rendered;

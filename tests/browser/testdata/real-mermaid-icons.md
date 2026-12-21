@@ -39,6 +39,35 @@ kanban
     fourth[Fourth]@{ icon: car }
 ```
 
+## Icon names beside HTML tags
+
+```mermaid
+---
+title: fa:fa-cab <b>Lot</b>
+---
+stateDiagram-v2
+  accTitle: Use <code>fa:fa-car</code> here
+  accDescr {
+    fa:fa-car <b>description</b>
+  }
+  A : fa:fa-car Idle (parked) <code>state</code>
+  A --> B : fa:fa-road go (now) <code>transition</code>
+  note right of A
+    fa:fa-pen first
+    <code>note</code>
+  end note
+```
+
+## Kanban metadata that mentions icons
+
+```mermaid
+kanban
+  todo[Todo]
+    first[fa:fa-car First]@{ ticket: icon:123 }
+    second[Second]@{ assigned: 'Bob, icon: x', icon: car }
+    third[Third]@{ label: "Fix icon: size", priority: 'High' }
+```
+
 ## Every type with icons in its labels
 
 ```mermaid

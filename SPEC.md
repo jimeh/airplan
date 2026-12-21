@@ -338,7 +338,9 @@ described below.
   and an unresolved icon on a kanban card. The rest of the drawing,
   including links, titles, and descriptions that contain such a name, is
   unchanged, and the displayed and copied source keeps every name. Other diagram
-  types show the name as written. At startup it serially renders and caches only
+  types show the name as written. A custom module that cannot draw icon packs, or
+  that a second render would draw differently, may show the names. At startup the
+  page serially renders and caches only
   the themes assigned to the two mode slots plus a fixed GitHub Light print
   result; newly selected themes are rendered lazily and stale asynchronous
   results are ignored. A failed theme retains the last valid SVG, or readable

@@ -627,20 +627,48 @@ function blankIconPacks(source: string): IconPack[] {
   }));
 }
 
+// Built at run time so generated assets hold no invisible character.
+const zeroWidthSpace = String.fromCharCode(0x200b);
+
+/**
+ * Blanks icon names in a source that holds HTML tags, because Mermaid shows a
+ * label's tags as text when the label names any icon. Text outside labels stays:
+ * front matter, accessibility text, and link statements. So does a subgraph
+ * title without a tag, which needs no change and may not hold the replacement.
+ */
+function blankNamesBesideTags(source: string): string {
+  if (!/<\/?[a-z]/i.test(source)) return source;
+  const frontMatter = /^\s*---\n[^]*?\n---[ \t]*\n/.exec(source)?.[0] ?? "";
+  const kept = [
+    /acc(?:Title|Descr)[ \t]*(?::.*|\{[^}]*\})/,
+    /(?:click|links?|callback)[ \t]+\S+[ \t]+(?:href[ \t]+)?".*/,
+    /subgraph\b[^<\n]*$/,
+  ].map((pattern) => pattern.source);
+  // "--" ends a name because it can start an arrow.
+  const names = new RegExp(
+    `^[ \\t]*(?:${kept.join("|")})|(fa[bklrs]?:fa-[\\w-]*?(?=--|[^\\w-]|$))`,
+    "gm",
+  );
+  return (
+    frontMatter +
+    source
+      .slice(frontMatter.length)
+      .replace(names, (match, name?: string) => (name ? zeroWidthSpace : match))
+  );
+}
+
 /** Removes the icons that a blank icon pack cannot leave out as earlier releases did. */
 function removeIcons(source: string, diagramType: string): string {
-  // Mermaid shows a label's HTML tags as text when the label names any icon, so
-  // names leave labels that hold a tag. A label is a quoted string or the text
-  // between brackets, and "--" ends a name because it can start an arrow.
-  const drawn = source.replace(/"[^"]*"|[^"\n[\](){}|]+/g, (label) =>
-    /<\/?[a-z]/i.test(label) ? label.replace(/fa[bklrs]?:fa-[\w-]*?(?=--|[^\w-]|$)/g, "") : label,
-  );
+  const drawn = blankNamesBesideTags(source);
   if (diagramType !== "mindmap" && diagramType !== "kanban") return drawn;
   // Icons on nodes and cards were never drawn, but a blank one takes up space.
   const withoutLines = drawn.replace(/^[ \t]*::icon\([^)\n]*\)[ \t]*(?:%%.*)?$/gm, "");
   if (diagramType === "mindmap") return withoutLines;
+  // Quoted values are matched whole, so that text such as "icon: x" in one stays.
+  const iconKey =
+    /([{,\n]\s*["']?icon["']?\s*:\s*)(?:"[^"]*"|'[^']*'|[^,}\n]*)|:\s*(?:"[^"]*"|'[^']*')/g;
   return withoutLines.replace(/@\{[^}]*\}/g, (metadata) =>
-    metadata.replace(/(\bicon["']?\s*:\s*)("[^"]*"|'[^']*'|[^,}\n]*)/g, '$1""'),
+    metadata.replace(iconKey, (match, key?: string) => (key ? `${key}""` : match)),
   );
 }
 
@@ -650,7 +678,9 @@ function removeIcons(source: string, diagramType: string): string {
  * earlier releases drew nothing. The second render uses a separate instance
  * that draws every name as a blank icon, so packs that a custom module
  * registered stay as they are. That instance does not have those packs, so one
- * missing icon also removes the diagram's other icons.
+ * missing icon also removes the diagram's other icons. A new warning means that
+ * it also lacks something else the custom module set up, such as a layout or
+ * icon support, so the first render is kept.
  */
 async function renderDiagram(
   { default: mermaid, createMermaid }: MermaidModule,
@@ -671,7 +701,9 @@ async function renderDiagram(
     const instance = createMermaid();
     instance.initialize(options);
     instance.registerIconPacks(packs);
-    return await instance.render(id, drawn);
+    const blanked = await instance.render(id, drawn);
+    const known = new Set(warnings.map((warning) => warning.code));
+    return blanked.warnings?.some((warning) => !known.has(warning.code)) ? rendered : blanked;
   } catch (error) {
     console.warn(`airplan: Mermaid icon fallback failed for ${id}`, error);
     return rendered;
