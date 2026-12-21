@@ -94,11 +94,11 @@ func TestIntegrationRoundTrip(t *testing.T) {
 
 	// Upstream MinIO no longer publishes community images, so this pins
 	// Chainguard's build, which only carries the moving latest tag. The
-	// multi-platform digest below reports RELEASE.2026-10-23T20-06-51Z
+	// multi-platform digest below reports RELEASE.2026-12-14T00-10-59Z
 	// when run with --version. Refresh the digest and that release
 	// together, then run this test before accepting a newer MinIO image.
 	const minioImage = "cgr.dev/chainguard/minio:latest@" +
-		"sha256:a1d2b3516a41296510f7fb49184c18b88287fa8f35cf3ce5c047289053b94964"
+		"sha256:a9e0dbb756a51d4fdbf529f1b8918ef497578517cb964d9a1c57ab7978dacd4a"
 	minioC, err := tcminio.Run(ctx, minioImage)
 	testcontainers.CleanupContainer(t, minioC)
 	if err != nil {

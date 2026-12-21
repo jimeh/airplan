@@ -3,8 +3,8 @@
 set -Eeuo pipefail
 
 readonly image="${AIRPLAN_CONTAINER_IMAGE:-airplan:container-test}"
-readonly minio_image="cgr.dev/chainguard/minio:latest@sha256:a1d2b3516a41296510f7fb49184c18b88287fa8f35cf3ce5c047289053b94964"
-readonly mc_image="cgr.dev/chainguard/minio-client:latest@sha256:778b2dac231584d5d5749ab663f9f61979d60dd5c00abf682af888db6a9f46e4"
+readonly minio_image="cgr.dev/chainguard/minio:latest@sha256:a9e0dbb756a51d4fdbf529f1b8918ef497578517cb964d9a1c57ab7978dacd4a"
+readonly mc_image="cgr.dev/chainguard/minio-client:latest@sha256:cc9ffb16e7edded457951b7a198c31c8e53b9ef4a47a2dc2c43078e98f8989a3"
 readonly suite="airplan-container-${RANDOM}-$$"
 readonly network="${suite}-network"
 readonly state="${suite}-state"
