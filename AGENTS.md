@@ -302,10 +302,10 @@ coverage has no equivalent local task on non-Windows hosts.
   assigning the exact version and a still-current `latest`. GHCR does not
   enforce tag immutability against external writers; consumers needing that
   guarantee must pin the index digest.
-- **Workflow lint runs jactionlint and Zizmor**: jactionlint's default profile
+- **Workflow lint runs arbitre and Zizmor**: arbitre's default profile
   checks workflow syntax, bug patterns, and policy rules for the workflows and
   `.github/dependabot.yml`. Zizmor adds its security audits.
-  `.github/jactionlint.yaml` lowers the Dependabot cooldown minimum to the
+  `.github/arbitre.yaml` lowers the Dependabot cooldown minimum to the
   repository's three days. Every job that runs steps sets `timeout-minutes`;
   size it from the job's slowest passing run, not a typical one. The browser
   job has passed after a 14-minute Playwright install.
