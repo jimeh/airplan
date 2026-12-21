@@ -112,7 +112,11 @@ test.afterAll(async () => {
   if (tempRoot) await rm(tempRoot, { recursive: true, force: true });
 });
 
-async function routeMermaidRuntime(page: Page, moduleGate: Promise<void> = Promise.resolve()) {
+async function routeMermaidRuntime(
+  page: Page,
+  gate: Promise<void> = Promise.resolve(),
+  isGated: (relativePath: string) => boolean = (relativePath) => relativePath === mermaidModule,
+) {
   const mermaidDistPath = new URL(mermaidDistURL).pathname;
   await page.route(`${mermaidDistURL}**`, async (route) => {
     const requestURL = new URL(route.request().url());
@@ -122,7 +126,7 @@ async function routeMermaidRuntime(page: Page, moduleGate: Promise<void> = Promi
       await route.abort();
       return;
     }
-    if (relativePath === mermaidModule) await moduleGate;
+    if (isGated(relativePath)) await gate;
     await route.fulfill({
       contentType: "text/javascript; charset=utf-8",
       headers: { "Access-Control-Allow-Origin": "*" },
@@ -295,8 +299,8 @@ test("Mermaid features render, unknown icons stay blank, and unsafe content is i
   await page.goto(`${baseURL}/features`);
 
   const graphics = page.locator("pre.mermaid > svg");
-  await expect(graphics).toHaveCount(6);
-  const [labels, elk, layered, sketch, sequence, mindmap] = await graphics.all();
+  await expect(graphics).toHaveCount(8);
+  const [labels, elk, layered, sketch, sequence, mindmap, kanban] = await graphics.all();
 
   await expect(labels.locator("code")).toHaveText("airplan");
   await expect(labels.locator("small")).toHaveText("Reader");
@@ -309,6 +313,11 @@ test("Mermaid features render, unknown icons stay blank, and unsafe content is i
   await expect(mindmap).toContainText("Travel");
   await expect(mindmap).not.toContainText(/fa-(book|car)/);
   await expect(sequence).toContainText("fa:fa-car message");
+
+  await expect(kanban.locator("a").getByText("2038")).toHaveCSS(
+    "text-decoration-line",
+    "underline",
+  );
 
   const edges = (svg: typeof elk) =>
     svg
@@ -348,6 +357,51 @@ test("Mermaid features render, unknown icons stay blank, and unsafe content is i
     await labels.locator(".node").filter({ hasText: text }).dispatchEvent("click");
   }
   expect(problems).toEqual([]);
+});
+
+test("a Gantt chart keeps its text size on a narrow screen", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "narrow-light", "the layout depends on a narrow page");
+
+  await routeMermaidRuntime(page);
+  await page.goto(`${baseURL}/features`);
+  const chart = page.locator("pre.mermaid > svg").filter({ hasText: "Draft" });
+  await expect(chart).toHaveCount(1);
+  const scale = await chart.evaluate(
+    (svg: SVGSVGElement) => svg.getBoundingClientRect().width / svg.viewBox.baseVal.width,
+  );
+  // The chart fills the page width less padding; a 1200 px layout gives 0.26.
+  expect(scale).toBeGreaterThan(0.7);
+});
+
+test("diagrams that draw late keep the block being read in place", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers the real runtime");
+
+  let releaseChunk = () => {};
+  const chunkGate = new Promise<void>((release) => {
+    releaseChunk = release;
+  });
+  // The last diagram waits for its chunk while the earlier ones are rendered.
+  await routeMermaidRuntime(page, chunkGate, (relativePath) =>
+    relativePath.endsWith("/diagram-gantt.mjs"),
+  );
+  const chunkRequest = page.waitForRequest(/\/diagram-gantt\.mjs$/);
+  await page.goto(`${baseURL}/features`);
+  await chunkRequest;
+  const block = page.locator("pre.mermaid").nth(3);
+  // The top of the block sits above the viewport, so the reader is inside it.
+  await block.evaluate((element) => {
+    const top = element.getBoundingClientRect().top + scrollY + 20;
+    scrollTo({ top, behavior: "instant" });
+  });
+  const top = () => block.evaluate((element) => Math.round(element.getBoundingClientRect().top));
+  expect(await top()).toBe(-20);
+  // Scroll anchoring picks its anchor when a frame is drawn.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  releaseChunk();
+  await expect(page.locator("pre.mermaid > svg")).toHaveCount(8);
+  await expect.poll(top).toBe(-20);
 });
 
 test("HTML labels survive theme, print, and viewer changes", async ({ page }, testInfo) => {

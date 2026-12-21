@@ -1318,6 +1318,11 @@ pre.mermaid.mermaid-rendered svg {
   max-width: 100%;
 }
 
+/* Mermaid underlines a link on its SVG element, which an HTML label ignores. */
+:is(pre.mermaid, .mermaid-surface) a[text-decoration="underline"] .html-label {
+  text-decoration: underline;
+}
+
 pre.mermaid.mermaid-failed {
   display: block;
   color: var(--muted);

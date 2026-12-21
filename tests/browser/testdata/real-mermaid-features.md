@@ -74,3 +74,26 @@ mindmap
     ::icon(fa fa-book)
     fa:fa-car Travel
 ```
+
+## Ticket link
+
+```mermaid
+---
+config:
+  kanban:
+    ticketBaseUrl: "https://example.com/#TICKET#"
+---
+kanban
+  todo[Todo]
+    card[Write the plan]@{ ticket: 2038 }
+```
+
+## Gantt chart
+
+```mermaid
+gantt
+  dateFormat YYYY-MM-DD
+  section Plan
+  Draft :draft, 2026-01-01, 10d
+  Review :after draft, 5d
+```

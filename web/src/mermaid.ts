@@ -658,6 +658,9 @@ try {
           // Mermaid 13 draws HTML labels only when asked. Earlier releases
           // ignore this key, so their output does not change.
           html: { labels: true },
+          // Mermaid 13 lays a Gantt chart out 1200 px wide on every screen, so
+          // its text would shrink with the chart on a narrow one.
+          gantt: { useWidth: Math.min(document.body.clientWidth, 1200) },
           // Mermaid 13 keeps only the first three by default. These are the
           // schemes that earlier releases kept under strict security.
           linkSchemes: [
@@ -691,6 +694,10 @@ try {
             source,
           );
           variants[index].set(key, rendered);
+          // The browser drops scroll anchoring for a block whose box changes in
+          // the same step as its content, so style it before showVariant runs.
+          const { classList } = diagrams[index];
+          if (!classList.contains("mermaid-failed")) classList.add("mermaid-rendered");
           if (!viewer) viewer = createMermaidViewer();
         } catch (error) {
           failedVariants[index].add(key);

@@ -537,6 +537,7 @@ try {
           themeVariables: variables,
           look: "classic",
           html: { labels: true },
+          gantt: { useWidth: Math.min(document.body.clientWidth, 1200) },
           linkSchemes: [
             "http",
             "https",
@@ -566,6 +567,9 @@ try {
         try {
           const rendered = await renderDiagram(mermaid, `airplan-mermaid-${key.replace(/[^a-z0-9-]/g, "-")}-${index}`, source);
           variants[index].set(key, rendered);
+          const { classList } = diagrams[index];
+          if (!classList.contains("mermaid-failed"))
+            classList.add("mermaid-rendered");
           if (!viewer)
             viewer = createMermaidViewer();
         } catch (error) {

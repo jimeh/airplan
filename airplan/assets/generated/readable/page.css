@@ -1593,6 +1593,18 @@ pre.mermaid.mermaid-rendered svg {
   height: auto;
 }
 
+:-webkit-any(pre.mermaid, .mermaid-surface) a[text-decoration="underline"] .html-label {
+  text-decoration: underline;
+}
+
+:-moz-any(pre.mermaid, .mermaid-surface) a[text-decoration="underline"] .html-label {
+  text-decoration: underline;
+}
+
+:is(pre.mermaid, .mermaid-surface) a[text-decoration="underline"] .html-label {
+  text-decoration: underline;
+}
+
 pre.mermaid.mermaid-failed {
   display: block;
   color: var(--muted);

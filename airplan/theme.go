@@ -525,7 +525,9 @@ func mermaidVariables(theme Theme) map[string]any {
 		"secondaryColor": mixHex(t.Success, background, 14), "secondaryTextColor": compositeHex(t.Foreground, background), "secondaryBorderColor": compositeHex(t.Border, background),
 		"tertiaryColor": mixHex(t.Important, background, 12), "tertiaryTextColor": compositeHex(t.Foreground, background), "tertiaryBorderColor": compositeHex(t.Border, background),
 		"textColor": compositeHex(t.Foreground, background), "lineColor": compositeHex(t.Muted, background), "edgeLabelBackground": compositeHex(t.Surface, background),
-		"fontFamily": `-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif`,
+		// Architecture groups have no fill, so their border must stand out.
+		"archGroupBorderColor": compositeHex(t.Muted, background),
+		"fontFamily":           `-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif`,
 	}
 }
 
