@@ -32,6 +32,21 @@ func TestRenderMarkdownDefinitionListsAndGFMExtendedAutolinks(t *testing.T) {
 	}
 }
 
+func TestRenderMarkdownRuleAfterTableKeepsLeadingParagraph(t *testing.T) {
+	source := []byte("Intro:\n| a | b |\n| - | - |\n| 1 | 2 |\n---\n")
+	rendered := renderedSection(
+		t, render(t, source, RenderOptions{Title: "Tables"}),
+	)
+	position := 0
+	for _, fragment := range []string{"<p>Intro:</p>", "<table>", "<hr>"} {
+		index := strings.Index(rendered[position:], fragment)
+		if index < 0 {
+			t.Fatalf("missing %q in order: %s", fragment, rendered)
+		}
+		position += index + len(fragment)
+	}
+}
+
 func TestRenderInputFrontMatter(t *testing.T) {
 	tests := []struct {
 		name   string

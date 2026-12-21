@@ -32,10 +32,10 @@ jobs:
         with:
           go-version-file: .go-version
           cache-dependency-path: go.sum
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           add_shims_to_path: false
-          version: 2026.12.2
+          version: 2026.12.12
           persist_github_token: true
           cache_save: ${{ github.event_name != 'pull_request' }}
           install_args: golangci-lint
@@ -48,10 +48,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           add_shims_to_path: false
-          version: 2026.12.2
+          version: 2026.12.12
           persist_github_token: true
           cache_save: ${{ github.event_name != 'pull_request' }}
           install_args: bun
@@ -75,10 +75,10 @@ jobs:
         with:
           go-version-file: .go-version
           cache-dependency-path: go.sum
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           add_shims_to_path: false
-          version: 2026.12.2
+          version: 2026.12.12
           cache_save: ${{ github.event_name != 'pull_request' }}
           install: false
       - run: mise run --skip-tools test
@@ -94,10 +94,10 @@ jobs:
         with:
           go-version-file: .go-version
           cache-dependency-path: go.sum
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           add_shims_to_path: false
-          version: 2026.12.2
+          version: 2026.12.12
           persist_github_token: true
           cache_save: ${{ github.event_name != 'pull_request' }}
           install_args: bun golangci-lint
@@ -115,10 +115,10 @@ jobs:
         with:
           go-version-file: .go-version
           cache-dependency-path: go.sum
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           add_shims_to_path: false
-          version: 2026.12.2
+          version: 2026.12.12
           persist_github_token: true
           cache_save: ${{ github.event_name != 'pull_request' }}
           install_args: bun
@@ -139,10 +139,10 @@ jobs:
         with:
           go-version-file: .go-version
           cache-dependency-path: go.sum
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           add_shims_to_path: false
-          version: 2026.12.2
+          version: 2026.12.12
           cache_save: false
           install: false
       - run: mise run --skip-tools check:spec-sync
@@ -161,10 +161,10 @@ jobs:
         with:
           go-version-file: .go-version
           cache-dependency-path: go.sum
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           add_shims_to_path: false
-          version: 2026.12.2
+          version: 2026.12.12
           cache_save: ${{ github.event_name != 'pull_request' }}
           install: false
       - run: mise run --skip-tools test-integration
@@ -180,10 +180,10 @@ jobs:
         with:
           go-version-file: .go-version
           cache-dependency-path: go.sum
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           add_shims_to_path: false
-          version: 2026.12.2
+          version: 2026.12.12
           persist_github_token: true
           cache_save: ${{ github.event_name != 'pull_request' }}
           install_args: goreleaser syft
@@ -202,10 +202,10 @@ jobs:
         with:
           go-version-file: .go-version
           cache-dependency-path: go.sum
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           add_shims_to_path: false
-          version: 2026.12.2
+          version: 2026.12.12
           cache_save: ${{ github.event_name != 'pull_request' }}
           install_args: bun
       - run: bun ci
@@ -241,10 +241,10 @@ jobs:
         with:
           go-version-file: .go-version
           cache-dependency-path: go.sum
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           add_shims_to_path: false
-          version: 2026.12.2
+          version: 2026.12.12
           cache_save: ${{ github.event_name != 'pull_request' }}
           install: false
       # -o to a scratch path: a bare "go build ." would try to write a
@@ -262,10 +262,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: jdx/mise-action@7e2b3c3d1450331892809a84e22e30e3f52c1e92 # v5.5.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           add_shims_to_path: false
-          version: 2026.12.2
+          version: 2026.12.12
           cache_save: ${{ github.event_name != 'pull_request' }}
-          install_args: github:jdx/jactionlint zizmor pinact
+          install_args: github:jdx/arbitre zizmor pinact
       - run: mise run --skip-tools lint:workflows
