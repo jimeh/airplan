@@ -289,7 +289,7 @@ const maximumScale = 8;
 // Between the two, a whole diagram beats a cropped one with larger text.
 const readableFitScale = 0.6;
 const openingScale = 0.75;
-// Matches a phone in either orientation, but not a short desktop window.
+// Matches a phone in either orientation, and any other window as small as one.
 const phoneMedia = matchMedia("(max-width: 479.98px), (max-height: 479.98px)");
 
 function createMermaidViewer(): MermaidViewer | null {
