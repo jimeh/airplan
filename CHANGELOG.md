@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.17.0](https://github.com/jimeh/airplan/compare/v0.16.1...v0.17.0) (2026-12-22)
+
+
+### Features
+
+* **page:** upgrade diagrams to Mermaid 13 ([#175](https://github.com/jimeh/airplan/issues/175)) ([53bbec8](https://github.com/jimeh/airplan/commit/53bbec842d2656c31658a4add945460fef5dcfc8))
+
 ## [0.16.1](https://github.com/jimeh/airplan/compare/v0.16.0...v0.16.1) (2026-12-21)
 
 
