@@ -4741,6 +4741,18 @@ test("Mermaid viewer reveals an off-screen link for the keyboard only", async ({
   expect(await viewer.viewBox()).toEqual(resting);
   await page.mouse.move(cut.x - 40, cut.y + 10);
   await page.mouse.up();
+
+  // A theme change replaces the link, but keeps focus and the reader's position.
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Tab");
+  for (let step = 0; step < 4; step++) await page.keyboard.press("ArrowLeft");
+  const beforeTheme = await viewer.viewBox();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(viewer.svg).toHaveAttribute("data-mermaid-theme", "github-dark");
+  await expect(viewer.links.nth(1)).toBeFocused();
+  expect(await viewer.viewBox()).toEqual(beforeTheme);
+  await page.keyboard.press("ArrowRight");
+  expect((await viewer.viewBox())[0]).toBeGreaterThan(beforeTheme[0]);
 });
 
 test("Mermaid viewer opens a diagram too small to read at its beginning on phones", async ({
@@ -4810,14 +4822,25 @@ test("Mermaid viewer opens a diagram too small to read at its beginning on phone
   expect(tall.bottom).toBeCloseTo(3000 + 32);
   expect(tall.left + tall.right).toBeCloseTo(300);
 
+  // Rotating keeps the beginning in view, then the reader's own position.
+  const landscape = { width: phone.height, height: phone.width };
   const large = await open(phone, { width: 8000, height: 100, body: node(0) });
   expect(large.percent).toBe(75);
-  await page.setViewportSize({ width: phone.height, height: phone.width });
-  await expect.poll(async () => (await viewer.viewBox())[3]).toBeLessThan(phone.width / 0.75);
-  await expect(viewer.zoom).toHaveText("75%");
+  await page.setViewportSize(landscape);
+  await expect.poll(async () => (await viewer.viewBox())[2]).toBeCloseTo(810 / 0.75);
+  expect((await viewer.viewBox())[0]).toBeCloseTo(-32);
+  await page.keyboard.press("Shift+ArrowRight");
+  const moved = await viewer.viewBox();
   await page.setViewportSize(phone);
   await expect.poll(async () => (await viewer.viewBox())[2]).toBeCloseTo(372 / 0.75);
+  const rotated = await viewer.viewBox();
+  expect(rotated[0] + rotated[2] / 2).toBeCloseTo(moved[0] + moved[2] / 2);
+
   await viewer.dialog.getByRole("button", { name: "Fit diagram" }).click();
+  await expect(viewer.zoom).toHaveText("4%");
+  await page.setViewportSize(landscape);
+  await expect(viewer.zoom).toHaveText("10%");
+  await page.setViewportSize(phone);
   await expect(viewer.zoom).toHaveText("4%");
   const fitted = await viewer.viewBox();
   expect(fitted[0]).toBeLessThan(0);

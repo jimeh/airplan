@@ -281,6 +281,7 @@ function createMermaidViewer() {
   const activePointers = new Map;
   let panning = false;
   let pressBeganOnBackdrop = false;
+  let automaticView = null;
   let pointerStartX = 0;
   let pointerStartY = 0;
   let pointerPanX = 0;
@@ -300,6 +301,10 @@ function createMermaidViewer() {
     const centerY = geometry.y + geometry.height / 2 + panY;
     viewerSVG.setAttribute("viewBox", [centerX - viewWidth / 2, centerY - viewHeight / 2, viewWidth, viewHeight].join(" "));
   }
+  function moveView() {
+    automaticView = null;
+    applyViewBox();
+  }
   function fittedScale() {
     const bounds = canvas.getBoundingClientRect();
     return Math.min(Math.max(bounds.width - 2 * fitMargin, 1) / geometry.width, Math.max(bounds.height - 2 * fitMargin, 1) / geometry.height, 1);
@@ -308,6 +313,7 @@ function createMermaidViewer() {
     return clamp(value, Math.min(minimumScale, fittedScale(), scale), maximumScale);
   }
   function fitDiagram() {
+    automaticView = fitDiagram;
     scale = fittedScale();
     panX = 0;
     panY = 0;
@@ -315,6 +321,7 @@ function createMermaidViewer() {
   }
   function showOpeningView() {
     fitDiagram();
+    automaticView = showOpeningView;
     if (scale >= readableFitScale || !phoneMedia.matches)
       return;
     const { left, top, width, height } = canvas.getBoundingClientRect();
@@ -340,7 +347,7 @@ function createMermaidViewer() {
     panX += (fromClientX - centerX) / scale - (toClientX - centerX) / clamped;
     panY += (fromClientY - centerY) / scale - (toClientY - centerY) / clamped;
     scale = clamped;
-    applyViewBox();
+    moveView();
   }
   function setZoom(nextScale, clientX, clientY) {
     if (clientX !== undefined && clientY !== undefined) {
@@ -351,7 +358,7 @@ function createMermaidViewer() {
     if (clamped === scale)
       return;
     scale = clamped;
-    applyViewBox();
+    moveView();
   }
   function beginSinglePointerPan(pointer) {
     pointerStartX = pointer.x;
@@ -391,16 +398,25 @@ function createMermaidViewer() {
     clone.style.height = "100%";
     clone.style.maxWidth = "none";
     clone.style.maxHeight = "none";
+    const linkIndex = Array.from(surface.querySelectorAll("a")).findIndex((link) => link === document.activeElement);
+    const view = { automaticView, panX, panY };
     surface.replaceChildren(clone);
+    if (linkIndex >= 0)
+      (clone.querySelectorAll("a")[linkIndex] ?? canvas).focus();
+    ({ automaticView, panX, panY } = view);
     if (reset)
       fitDiagram();
     else
       applyViewBox();
   }
+  function resizeView() {
+    if (dialog.open)
+      (automaticView ?? applyViewBox)();
+  }
   if (typeof ResizeObserver === "function") {
-    new ResizeObserver(() => applyViewBox()).observe(canvas);
+    new ResizeObserver(resizeView).observe(canvas);
   } else {
-    window.addEventListener("resize", applyViewBox);
+    window.addEventListener("resize", resizeView);
   }
   function closeViewer() {
     if (!dialog.open)
@@ -480,7 +496,7 @@ function createMermaidViewer() {
     event.preventDefault();
     panX += direction[0] / scale;
     panY += direction[1] / scale;
-    applyViewBox();
+    moveView();
   });
   canvas.addEventListener("wheel", (event) => {
     event.preventDefault();
@@ -495,9 +511,13 @@ function createMermaidViewer() {
     const bounds = canvas.getBoundingClientRect();
     const target = link.getBoundingClientRect();
     const inset = 16;
-    panX += revealDistance({ start: target.left, end: target.right }, { start: bounds.left + inset, end: bounds.right - inset }) / scale;
-    panY += revealDistance({ start: target.top, end: target.bottom }, { start: bounds.top + inset, end: bounds.bottom - inset }) / scale;
-    applyViewBox();
+    const moveX = revealDistance({ start: target.left, end: target.right }, { start: bounds.left + inset, end: bounds.right - inset });
+    const moveY = revealDistance({ start: target.top, end: target.bottom }, { start: bounds.top + inset, end: bounds.bottom - inset });
+    if (moveX === 0 && moveY === 0)
+      return;
+    panX += moveX / scale;
+    panY += moveY / scale;
+    moveView();
   });
   canvas.addEventListener("pointerdown", (event) => {
     if (event.button !== 0)
@@ -535,7 +555,7 @@ function createMermaidViewer() {
       }
       panX = pointerPanX - moveX / scale;
       panY = pointerPanY - moveY / scale;
-      applyViewBox();
+      moveView();
       return;
     }
     const [first, second] = Array.from(activePointers.values());
