@@ -143,6 +143,8 @@ function cloneMermaidSVG(svg) {
   });
   elements.forEach((element) => {
     Array.from(element.attributes).forEach((attribute) => {
+      if (element.localName === "a" && /^(xlink:)?href$/.test(attribute.name))
+        return;
       let value = attribute.value;
       ids.forEach((replacement, original) => {
         value = value.replaceAll(`url(#${original})`, `url(#${replacement})`);
@@ -172,6 +174,48 @@ function cloneMermaidSVG(svg) {
 function clamp(value, minimum, maximum) {
   return Math.min(Math.max(value, minimum), maximum);
 }
+function closestLink(target) {
+  return target instanceof Element ? target.closest("a") : null;
+}
+function opensFragmentHere(link) {
+  if (!/^(_self)?$/i.test(link.getAttribute("target") ?? ""))
+    return false;
+  const href = link.getAttribute("href") ?? link.getAttribute("xlink:href");
+  if (!href?.includes("#"))
+    return false;
+  try {
+    const [destination] = new URL(href, document.baseURI).href.split("#");
+    return destination === location.href.split("#")[0];
+  } catch {
+    return false;
+  }
+}
+function openingPan(length, first, view, margin) {
+  const limit = (length - view) / 2 + margin;
+  if (limit <= 0)
+    return 0;
+  if (!first)
+    return -limit;
+  const center = (first.start + first.end) / 2;
+  const outerThird = length / 6;
+  if (center <= -outerThird && first.end <= view / 2 - limit)
+    return -limit;
+  if (center >= outerThird && first.start >= limit - view / 2)
+    return limit;
+  return clamp(center, -limit, limit);
+}
+function revealDistance(span, view) {
+  if (span.start < view.start || span.end - span.start > view.end - view.start) {
+    return span.start - view.start;
+  }
+  return Math.max(span.end - view.end, 0);
+}
+var fitMargin = 24;
+var minimumScale = 0.05;
+var maximumScale = 8;
+var readableFitScale = 0.6;
+var openingScale = 0.75;
+var phoneMedia = matchMedia("(max-width: 479.98px), (max-height: 479.98px)");
 function createMermaidViewer() {
   const dialog = document.createElement("dialog");
   if (typeof dialog.showModal !== "function")
@@ -215,7 +259,15 @@ function createMermaidViewer() {
   canvas.appendChild(surface);
   const help = document.createElement("p");
   help.className = "mermaid-help";
-  help.textContent = "Scroll or pinch to zoom · Drag to pan · 0 to fit";
+  for (const [input, text] of [
+    ["hover", "Scroll or pinch to zoom · Drag to pan · 0 to fit"],
+    ["touch", "Pinch to zoom · Drag to pan · Fit shows it all"]
+  ]) {
+    const line = document.createElement("span");
+    line.className = `mermaid-help-${input}`;
+    line.textContent = text;
+    help.appendChild(line);
+  }
   shell.append(header, canvas, help);
   dialog.appendChild(shell);
   document.body.appendChild(dialog);
@@ -227,6 +279,8 @@ function createMermaidViewer() {
   let panX = 0;
   let panY = 0;
   const activePointers = new Map;
+  let panning = false;
+  let pressBeganOnBackdrop = false;
   let pointerStartX = 0;
   let pointerStartY = 0;
   let pointerPanX = 0;
@@ -236,6 +290,7 @@ function createMermaidViewer() {
   let pinchMidpointY = 0;
   function applyViewBox() {
     zoomValue.textContent = `${Math.round(scale * 100)}%`;
+    surface.style.setProperty("--mermaid-scale", String(scale));
     if (!viewerSVG)
       return;
     const bounds = canvas.getBoundingClientRect();
@@ -245,17 +300,40 @@ function createMermaidViewer() {
     const centerY = geometry.y + geometry.height / 2 + panY;
     viewerSVG.setAttribute("viewBox", [centerX - viewWidth / 2, centerY - viewHeight / 2, viewWidth, viewHeight].join(" "));
   }
-  function fitDiagram() {
+  function fittedScale() {
     const bounds = canvas.getBoundingClientRect();
-    const availableWidth = Math.max(bounds.width - 48, 1);
-    const availableHeight = Math.max(bounds.height - 48, 1);
-    scale = clamp(Math.min(availableWidth / geometry.width, availableHeight / geometry.height, 1), 0.05, 8);
+    return Math.min(Math.max(bounds.width - 2 * fitMargin, 1) / geometry.width, Math.max(bounds.height - 2 * fitMargin, 1) / geometry.height, 1);
+  }
+  function clampScale(value) {
+    return clamp(value, Math.min(minimumScale, fittedScale(), scale), maximumScale);
+  }
+  function fitDiagram() {
+    scale = fittedScale();
     panX = 0;
     panY = 0;
     applyViewBox();
   }
+  function showOpeningView() {
+    fitDiagram();
+    if (scale >= readableFitScale || !phoneMedia.matches)
+      return;
+    const { left, top, width, height } = canvas.getBoundingClientRect();
+    const box = viewerSVG?.querySelector(".node, .mindmap-node")?.getBoundingClientRect();
+    const first = box && box.width > 0 && box.height > 0 ? box : null;
+    const span = (from, to, center) => ({
+      start: (from - center) / scale,
+      end: (to - center) / scale
+    });
+    const firstX = first && span(first.left, first.right, left + width / 2);
+    const firstY = first && span(first.top, first.bottom, top + height / 2);
+    scale = openingScale;
+    const margin = fitMargin / scale;
+    panX = openingPan(geometry.width, firstX, width / scale, margin);
+    panY = openingPan(geometry.height, firstY, height / scale, margin);
+    applyViewBox();
+  }
   function setZoomBetweenPoints(nextScale, fromClientX, fromClientY, toClientX, toClientY) {
-    const clamped = clamp(nextScale, 0.05, 8);
+    const clamped = clampScale(nextScale);
     const bounds = canvas.getBoundingClientRect();
     const centerX = bounds.left + bounds.width / 2;
     const centerY = bounds.top + bounds.height / 2;
@@ -269,7 +347,7 @@ function createMermaidViewer() {
       setZoomBetweenPoints(nextScale, clientX, clientY, clientX, clientY);
       return;
     }
-    const clamped = clamp(nextScale, 0.05, 8);
+    const clamped = clampScale(nextScale);
     if (clamped === scale)
       return;
     scale = clamped;
@@ -291,6 +369,20 @@ function createMermaidViewer() {
     pinchMidpointX = (first.x + second.x) / 2;
     pinchMidpointY = (first.y + second.y) / 2;
   }
+  function beginPanning() {
+    panning = true;
+    canvas.classList.add("mermaid-canvas-panning");
+    for (const pointerId of activePointers.keys()) {
+      try {
+        canvas.setPointerCapture(pointerId);
+      } catch {}
+    }
+  }
+  function endGesture() {
+    activePointers.clear();
+    pinchDistance = 0;
+    canvas.classList.remove("mermaid-canvas-panning");
+  }
   function showSVG(svg, reset) {
     const clone = cloneMermaidSVG(svg);
     viewerSVG = clone;
@@ -311,8 +403,10 @@ function createMermaidViewer() {
     window.addEventListener("resize", applyViewBox);
   }
   function closeViewer() {
-    if (dialog.open)
-      dialog.close();
+    if (!dialog.open)
+      return;
+    document.body.classList.remove("mermaid-dialog-open");
+    dialog.close();
   }
   function openViewer(block, trigger, pointerInitiated) {
     const svg = block.querySelector("svg");
@@ -323,7 +417,7 @@ function createMermaidViewer() {
     showSVG(svg, false);
     dialog.showModal();
     document.body.classList.add("mermaid-dialog-open");
-    fitDiagram();
+    showOpeningView();
     canvas.classList.toggle("mermaid-canvas-pointer-focus", pointerInitiated);
     canvas.focus();
   }
@@ -335,14 +429,17 @@ function createMermaidViewer() {
     event.preventDefault();
     closeViewer();
   });
+  dialog.addEventListener("pointerdown", (event) => {
+    pressBeganOnBackdrop = event.target === dialog;
+  });
   dialog.addEventListener("click", (event) => {
-    if (event.target === dialog)
+    if (event.target === dialog && pressBeganOnBackdrop)
       closeViewer();
   });
   dialog.addEventListener("close", () => {
     document.body.classList.remove("mermaid-dialog-open");
-    activePointers.clear();
-    canvas.classList.remove("mermaid-canvas-panning", "mermaid-canvas-pointer-focus");
+    endGesture();
+    canvas.classList.remove("mermaid-canvas-pointer-focus");
     const target = returnFocus;
     sourceBlock = null;
     returnFocus = null;
@@ -369,7 +466,7 @@ function createMermaidViewer() {
       fitDiagram();
       return;
     }
-    if (event.target !== canvas)
+    if (!(event.target instanceof Node && canvas.contains(event.target)))
       return;
     const panStep = event.shiftKey ? 120 : 40;
     const direction = {
@@ -391,31 +488,53 @@ function createMermaidViewer() {
     const delta = clamp(event.deltaY * deltaMultiplier, -500, 500);
     setZoom(scale * Math.exp(-delta * 0.001), event.clientX, event.clientY);
   }, { passive: false });
-  canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || activePointers.has(event.pointerId) || activePointers.size >= 2) {
+  canvas.addEventListener("focusin", (event) => {
+    const link = closestLink(event.target);
+    if (!link?.matches(":focus-visible"))
       return;
-    }
+    const bounds = canvas.getBoundingClientRect();
+    const target = link.getBoundingClientRect();
+    const inset = 16;
+    panX += revealDistance({ start: target.left, end: target.right }, { start: bounds.left + inset, end: bounds.right - inset }) / scale;
+    panY += revealDistance({ start: target.top, end: target.bottom }, { start: bounds.top + inset, end: bounds.bottom - inset }) / scale;
+    applyViewBox();
+  });
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0)
+      return;
+    activePointers.delete(event.pointerId);
+    if (activePointers.size >= 2)
+      return;
+    if (activePointers.size === 0)
+      panning = false;
     activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    canvas.classList.add("mermaid-canvas-panning");
     canvas.classList.add("mermaid-canvas-pointer-focus");
-    try {
-      canvas.setPointerCapture(event.pointerId);
-    } catch {}
     if (activePointers.size === 1) {
       beginSinglePointerPan({ x: event.clientX, y: event.clientY });
+      if (!closestLink(event.target))
+        beginPanning();
     } else {
+      beginPanning();
       beginPinch();
     }
   });
-  canvas.addEventListener("pointermove", (event) => {
+  window.addEventListener("pointermove", (event) => {
     const pointer = activePointers.get(event.pointerId);
     if (!pointer)
       return;
     pointer.x = event.clientX;
     pointer.y = event.clientY;
     if (activePointers.size === 1) {
-      panX = pointerPanX - (event.clientX - pointerStartX) / scale;
-      panY = pointerPanY - (event.clientY - pointerStartY) / scale;
+      const moveX = event.clientX - pointerStartX;
+      const moveY = event.clientY - pointerStartY;
+      if (!panning) {
+        const slop = event.pointerType === "mouse" ? 4 : 10;
+        if (Math.hypot(moveX, moveY) <= slop)
+          return;
+        beginPanning();
+      }
+      panX = pointerPanX - moveX / scale;
+      panY = pointerPanY - moveY / scale;
       applyViewBox();
       return;
     }
@@ -432,24 +551,40 @@ function createMermaidViewer() {
     pinchMidpointX = nextMidpointX;
     pinchMidpointY = nextMidpointY;
   });
-  function stopPanning(event) {
-    if (!activePointers.has(event.pointerId))
+  function releasePointer(event) {
+    if (!activePointers.delete(event.pointerId))
       return;
     try {
       canvas.releasePointerCapture(event.pointerId);
     } catch {}
-    activePointers.delete(event.pointerId);
-    if (activePointers.size === 0) {
-      pinchDistance = 0;
-      canvas.classList.remove("mermaid-canvas-panning");
-      return;
-    }
     const remaining = activePointers.values().next().value;
     if (remaining)
       beginSinglePointerPan(remaining);
+    else
+      endGesture();
   }
-  canvas.addEventListener("pointerup", stopPanning);
-  canvas.addEventListener("pointercancel", stopPanning);
+  window.addEventListener("pointerup", releasePointer);
+  window.addEventListener("pointercancel", releasePointer);
+  window.addEventListener("contextmenu", (event) => {
+    if (event.pointerType !== "touch")
+      endGesture();
+  });
+  canvas.addEventListener("dragstart", (event) => event.preventDefault());
+  canvas.addEventListener("click", (event) => {
+    if (panning && event.detail > 0)
+      event.preventDefault();
+  }, { capture: true });
+  canvas.addEventListener("click", (event) => {
+    if (event.defaultPrevented)
+      return;
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey)
+      return;
+    const link = closestLink(event.target);
+    if (!link || !opensFragmentHere(link))
+      return;
+    returnFocus = null;
+    closeViewer();
+  });
   return {
     enhance(block) {
       const svg = block.querySelector("svg");

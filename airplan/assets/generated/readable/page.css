@@ -1752,6 +1752,7 @@ body.mermaid-dialog-open {
   background-color: var(--surface-subtle);
   background-image: radial-gradient(circle, color-mix(in srgb, var(--muted) 24%, transparent) 1px, transparent 1px);
   cursor: grab;
+  -webkit-user-select: none;
   user-select: none;
   background-size: 1.25rem 1.25rem;
   min-height: 0;
@@ -1772,6 +1773,11 @@ body.mermaid-dialog-open {
   height: 100%;
 }
 
+.mermaid-surface a:focus-visible {
+  outline: calc(2px / var(--mermaid-scale, 1)) solid var(--link);
+  outline-offset: calc(2px / var(--mermaid-scale, 1));
+}
+
 .mermaid-help {
   color: var(--muted);
   background: var(--bg);
@@ -1781,6 +1787,20 @@ body.mermaid-dialog-open {
   padding: .4rem .75rem;
   font-size: .75rem;
   line-height: 1.4;
+}
+
+.mermaid-help-touch {
+  display: none;
+}
+
+@media (hover: none) {
+  .mermaid-help-hover {
+    display: none;
+  }
+
+  .mermaid-help-touch {
+    display: inline;
+  }
 }
 
 @media (hover: none), (any-pointer: coarse) {
