@@ -279,7 +279,8 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   10 px for other pointers, or when a second pointer lands. The canvas then
   cancels the click that ends the pan. Pointer moves and releases are handled
   on the window, so a press ends even outside the canvas or on a link that a
-  theme swap removed, and a move without a pressed button counts as a release.
+  theme swap removed. A move without a pressed button counts as a release, and
+  a window that loses focus ends the gesture.
   The viewer closes before a fragment link scrolls the page and does not
   refocus its opener, which would scroll it back. The opening view on phones
   reads the first `.node` or `.mindmap-node` of the fitted clone, which is the

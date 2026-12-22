@@ -4723,6 +4723,11 @@ test("Mermaid viewer taps open links while touch drags and pinches do not", asyn
     expect(await viewer.cancelledClicks()).not.toContain(false);
     await expect(page).toHaveURL(`${baseURL}/`);
 
+    // Another window takes the release of the mouse, and the next input is a tap.
+    await page.mouse.move(pressed.x, pressed.y);
+    await page.mouse.down();
+    await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+
     // A tap that trembles is still a tap.
     const tap = { id: 1, ...(await centerOf(viewer.links.nth(1))) };
     await touch("touchStart", [tap]);

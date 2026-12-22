@@ -714,6 +714,8 @@ function createMermaidViewer(): MermaidViewer | null {
   }
   window.addEventListener("pointerup", releasePointer);
   window.addEventListener("pointercancel", releasePointer);
+  // Another window can take the release, and the next input may not be a move.
+  window.addEventListener("blur", endGesture);
   // Native dragging of a link would cancel the pointer.
   canvas.addEventListener("dragstart", (event) => event.preventDefault());
   canvas.addEventListener(
