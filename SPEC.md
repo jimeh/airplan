@@ -378,7 +378,7 @@ described below.
   Escape, backdrop, and close controls dismiss the viewer and restore focus. A
   press that starts inside the dialog and ends on the backdrop does not dismiss
   it. Theme changes keep the zoom, the pan, and focus on a link. Until the reader
-  zooms or pans, resizing, such as rotating a phone, applies the opening or
+  zooms or pans, not counting a press that barely moves, resizing, such as rotating a phone, applies the opening or
   fitted view again. After that it keeps the zoom and the center. The control is
   always visible on touch input and otherwise appears on hover or focus; the
   control and dialog are hidden in print. No viewer is created when Mermaid

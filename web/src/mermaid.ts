@@ -237,7 +237,12 @@ function closestLink(target: EventTarget | null): Element | null {
 
 function opensFragmentHere(link: Element): boolean {
   // The target property of an SVG link is not a string, so read the attribute.
-  if (!/^(_self)?$/i.test(link.getAttribute("target") ?? "")) return false;
+  const target = (link.getAttribute("target") ?? "").toLowerCase();
+  const staysHere =
+    ["", "_self"].includes(target) ||
+    (target === "_parent" && window === window.parent) ||
+    (target === "_top" && window === window.top);
+  if (!staysHere) return false;
   const href = link.getAttribute("href") ?? link.getAttribute("xlink:href");
   if (!href?.includes("#")) return false;
   try {
@@ -358,17 +363,16 @@ function createMermaidViewer(): MermaidViewer | null {
   let scale = 1;
   let panX = 0;
   let panY = 0;
-  const activePointers = new Map<number, { x: number; y: number }>();
+  const activePointers = new Map<
+    number,
+    { x: number; y: number; startX: number; startY: number }
+  >();
   // False while a press on a link may still turn out to be a click. It keeps its
   // value after the last pointer lifts, for the click that follows.
   let panning = false;
   let pressBeganOnBackdrop = false;
   // The view that a resize applies again, until the reader moves the diagram.
   let automaticView: (() => void) | null = null;
-  let pointerStartX = 0;
-  let pointerStartY = 0;
-  let pointerPanX = 0;
-  let pointerPanY = 0;
   let pinchDistance = 0;
   let pinchMidpointX = 0;
   let pinchMidpointY = 0;
@@ -445,6 +449,7 @@ function createMermaidViewer(): MermaidViewer | null {
     toClientY: number,
   ) {
     const clamped = clampScale(nextScale);
+    if (clamped === scale && fromClientX === toClientX && fromClientY === toClientY) return;
     const bounds = canvas.getBoundingClientRect();
     const centerX = bounds.left + bounds.width / 2;
     const centerY = bounds.top + bounds.height / 2;
@@ -463,13 +468,6 @@ function createMermaidViewer(): MermaidViewer | null {
     if (clamped === scale) return;
     scale = clamped;
     moveView();
-  }
-
-  function beginSinglePointerPan(pointer: { x: number; y: number }) {
-    pointerStartX = pointer.x;
-    pointerStartY = pointer.y;
-    pointerPanX = panX;
-    pointerPanY = panY;
   }
 
   function beginPinch() {
@@ -520,11 +518,7 @@ function createMermaidViewer(): MermaidViewer | null {
   }
 
   function resizeView() {
-    if (!dialog.open) return;
-    (automaticView ?? applyViewBox)();
-    // A pointer that is down keeps dragging from the view it now sees.
-    const [held] = activePointers.values();
-    if (held && activePointers.size === 1) beginSinglePointerPan(held);
+    if (dialog.open) (automaticView ?? applyViewBox)();
   }
   if (typeof ResizeObserver === "function") {
     new ResizeObserver(resizeView).observe(canvas);
@@ -648,39 +642,41 @@ function createMermaidViewer(): MermaidViewer | null {
   });
   canvas.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
-    // A tracked pointer that is pressed again was released out of sight.
-    activePointers.delete(event.pointerId);
+    // A primary pointer is the first one down, so any other was released unseen.
+    if (event.isPrimary) endGesture();
     if (activePointers.size >= 2) return;
     if (activePointers.size === 0) panning = false;
-    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const { clientX: x, clientY: y } = event;
+    activePointers.set(event.pointerId, { x, y, startX: x, startY: y });
     canvas.classList.add("mermaid-canvas-pointer-focus");
-    if (activePointers.size === 1) {
-      beginSinglePointerPan({ x: event.clientX, y: event.clientY });
-      // A captured pointer clicks the canvas instead of the link under it.
-      if (!closestLink(event.target)) beginPanning();
-    } else {
-      beginPanning();
-      beginPinch();
-    }
+    // A captured pointer clicks the canvas instead of the link under it.
+    if (activePointers.size === 2 || !closestLink(event.target)) beginPanning();
+    if (activePointers.size === 2) beginPinch();
   });
   // On the window, because a press on a link is not captured: it can end outside
   // the canvas, or on a link that a theme change has replaced.
   window.addEventListener("pointermove", (event) => {
     const pointer = activePointers.get(event.pointerId);
     if (!pointer) return;
+    // A menu or another window can swallow the release of a button.
+    if (event.pointerType !== "touch" && !(event.buttons & 1)) {
+      releasePointer(event);
+      return;
+    }
+    const slop = event.pointerType === "mouse" ? 4 : 10;
+    const moved = Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY) > slop;
+    if (!panning && !moved) return;
+    const deltaX = event.clientX - pointer.x;
+    const deltaY = event.clientY - pointer.y;
     pointer.x = event.clientX;
     pointer.y = event.clientY;
     if (activePointers.size === 1) {
-      const moveX = event.clientX - pointerStartX;
-      const moveY = event.clientY - pointerStartY;
-      if (!panning) {
-        const slop = event.pointerType === "mouse" ? 4 : 10;
-        if (Math.hypot(moveX, moveY) <= slop) return;
-        beginPanning();
-      }
-      panX = pointerPanX - moveX / scale;
-      panY = pointerPanY - moveY / scale;
-      moveView();
+      if (!panning) beginPanning();
+      // A press that trembles does not count as moving the diagram.
+      if (moved) automaticView = null;
+      panX -= deltaX / scale;
+      panY -= deltaY / scale;
+      applyViewBox();
       return;
     }
     const [first, second] = Array.from(activePointers.values());
@@ -706,17 +702,10 @@ function createMermaidViewer(): MermaidViewer | null {
     try {
       canvas.releasePointerCapture(event.pointerId);
     } catch {}
-    const remaining = activePointers.values().next().value;
-    if (remaining) beginSinglePointerPan(remaining);
-    else endGesture();
+    if (activePointers.size === 0) endGesture();
   }
   window.addEventListener("pointerup", releasePointer);
   window.addEventListener("pointercancel", releasePointer);
-  // An open menu can swallow a mouse release. A long touch also sends this event
-  // where no menu opens, and the browser cancels the touch where one does.
-  window.addEventListener("contextmenu", (event) => {
-    if ((event as PointerEvent).pointerType !== "touch") endGesture();
-  });
   // Native dragging of a link would cancel the pointer.
   canvas.addEventListener("dragstart", (event) => event.preventDefault());
   canvas.addEventListener(
@@ -753,7 +742,9 @@ function createMermaidViewer(): MermaidViewer | null {
         );
         block.appendChild(trigger);
       }
-      if (sourceBlock === block && dialog.open) {
+      // The dialog is hidden in print, where its links cannot take focus. The
+      // screen theme that follows brings it up to date.
+      if (sourceBlock === block && dialog.open && !printActive) {
         returnFocus = trigger;
         showSVG(svg, false);
       }

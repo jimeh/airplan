@@ -4369,6 +4369,7 @@ test("Mermaid viewer zooms, pans, and preserves its view across themes", async (
   await expect(canvas).toHaveCSS("transform", "none");
   await canvas.dispatchEvent("pointermove", {
     pointerId: 7,
+    buttons: 1,
     clientX: 260,
     clientY: 230,
   });
@@ -4580,12 +4581,33 @@ test("Mermaid viewer ends a press on a link wherever it is released", async ({
   await page.mouse.up();
   await expectIdle();
 
-  // An open menu takes the release, so the menu event has to end the press.
-  await page.mouse.move(press.x, press.y);
+  // A menu or another window takes the release, so the next move has no button.
+  const session = await page.context().newCDPSession(page);
+  for (const link of [viewer.links.first(), viewer.canvas]) {
+    const { x, y } = link === viewer.canvas ? { x: 600, y: 500 } : await centerOf(link);
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    const resting = await viewer.viewBox();
+    await session.send("Input.dispatchMouseEvent", {
+      type: "mouseMoved",
+      x: x + 90,
+      y,
+      buttons: 0,
+    });
+    await expect(viewer.canvas).not.toHaveClass(/mermaid-canvas-panning/);
+    expect(await viewer.viewBox()).toEqual(resting);
+    await page.mouse.move(3, 3);
+    await page.mouse.up();
+  }
+
+  // Fitting in the middle of a drag does not make the next move jump.
+  await page.mouse.move(600, 500);
   await page.mouse.down();
-  await page.mouse.down({ button: "right" });
-  await expectIdle();
-  await page.mouse.up({ button: "right" });
+  await page.mouse.move(400, 500);
+  await page.keyboard.press("0");
+  const fitted = await viewer.viewBox();
+  await page.mouse.move(410, 500);
+  expect((await viewer.viewBox())[0] - fitted[0]).toBeCloseTo(-10);
   await page.mouse.up();
 
   const beforeNext = await viewer.viewBox();
@@ -4611,7 +4633,7 @@ test("Mermaid viewer taps open links while touch drags and pinches do not", asyn
     const viewer = await openMermaidDrawing(page, {
       width: 320,
       height: 300,
-      body: viewerLink("/short", 20, 100) + viewerLink("/short", 200, 100),
+      body: viewerLink("/short", 20, 100) + viewerLink("#final-checks", 200, 100),
     });
     await expect(viewer.dialog.getByText("Fit shows it all")).toBeVisible();
     await expect(viewer.dialog.getByText("0 to fit")).toBeHidden();
@@ -4628,13 +4650,9 @@ test("Mermaid viewer taps open links while touch drags and pinches do not", asyn
     // Touch moves arrive with the next frame, so each result is polled.
     const viewStart = async (axis: 0 | 1) => (await viewer.viewBox())[axis];
 
-    // Within the distance where the browser still reports a tap. A long touch
-    // sends a menu event first, which does not end the drag.
+    // Within the distance where the browser still reports a tap.
     const openedX = await viewStart(0);
     await touch("touchStart", [left]);
-    await viewer.canvas.evaluate((el) =>
-      el.dispatchEvent(new PointerEvent("contextmenu", { bubbles: true, pointerType: "touch" })),
-    );
     await touch("touchMove", [{ ...left, x: left.x + 13 }]);
     await expect.poll(() => viewStart(0)).toBeCloseTo(openedX - 13);
     await touch("touchEnd", [{ ...left, x: left.x + 13 }]);
@@ -4657,11 +4675,11 @@ test("Mermaid viewer taps open links while touch drags and pinches do not", asyn
     await expect(page).toHaveURL(`${baseURL}/`);
 
     // A tap that trembles is still a tap.
-    const tap = { id: 1, ...(await centerOf(viewer.links.first())) };
+    const tap = { id: 1, ...(await centerOf(viewer.links.nth(1))) };
     await touch("touchStart", [tap]);
     await touch("touchMove", [{ ...tap, x: tap.x + 6 }]);
     await touch("touchEnd", [{ ...tap, x: tap.x + 6 }]);
-    await expect(page).toHaveURL(shortURL);
+    await expect(page).toHaveURL(`${baseURL}/#final-checks`);
   } finally {
     await context.close();
   }
@@ -4676,15 +4694,18 @@ test("Mermaid viewer closes for a fragment link and leaves the page at its targe
   const viewer = await openMermaidDrawing(page, {
     width: 800,
     height: 300,
-    body: viewerLink("#final-checks", 100, 100),
+    body:
+      viewerLink("#final-checks", 100, 100) +
+      // Mermaid 11 and 12 write xlink:href.
+      '<a xlink:href="#final-checks" target="_top"><rect x="300" y="100" width="100" height="40"/></a>',
   });
 
   const tab = page.context().waitForEvent("page");
-  await viewer.links.click({ modifiers: ["ControlOrMeta"] });
+  await viewer.links.first().click({ modifiers: ["ControlOrMeta"] });
   await (await tab).close();
   await expect(viewer.dialog).toBeVisible();
 
-  await viewer.links.click();
+  await viewer.links.first().click();
   await expect(viewer.dialog).toBeHidden();
   await expect(page).toHaveURL(`${baseURL}/#final-checks`);
   // Returning focus to the opener is deferred, so let that task pass.
@@ -4699,6 +4720,12 @@ test("Mermaid viewer closes for a fragment link and leaves the page at its targe
   await page.locator("pre.mermaid a").first().click();
   await expect(page).toHaveURL(`${baseURL}/#final-checks`);
   expect(await page.evaluate(() => scrollY)).toBe(fromViewer);
+
+  await page.goto(baseURL);
+  const reopened = await openMermaidViewer(page);
+  await reopened.links.nth(1).press("Enter");
+  await expect(reopened.dialog).toBeHidden();
+  await expect.poll(() => page.evaluate(() => scrollY)).toBe(fromViewer);
 });
 
 test("Mermaid viewer reveals an off-screen link for the keyboard only", async ({
@@ -4751,6 +4778,8 @@ test("Mermaid viewer reveals an off-screen link for the keyboard only", async ({
   await expect(viewer.svg).toHaveAttribute("data-mermaid-theme", "github-dark");
   await expect(viewer.links.nth(1)).toBeFocused();
   expect(await viewer.viewBox()).toEqual(beforeTheme);
+  await page.pdf();
+  await expect(viewer.links.nth(1)).toBeFocused();
   await page.keyboard.press("ArrowRight");
   expect((await viewer.viewBox())[0]).toBeGreaterThan(beforeTheme[0]);
 });
@@ -4787,18 +4816,18 @@ test("Mermaid viewer opens a diagram too small to read at its beginning on phone
   }
 
   // The canvas is 372 px wide at 390, so 540 units are the widest that fit at 60%.
-  for (const [viewport, width, fits] of [
-    [phone, 530, true],
-    [phone, 550, false],
-    [{ width: 479, height: 844 }, 3000, false],
-    [{ width: 480, height: 844 }, 3000, true],
-    [{ width: 844, height: 390 }, 3000, false],
-    [{ width: 1280, height: 500 }, 3000, true],
+  for (const [viewport, width, fitted] of [
+    [phone, 530, 61],
+    [phone, 550, null],
+    [{ width: 479, height: 844 }, 3000, null],
+    [{ width: 480, height: 844 }, 3000, 14],
+    [{ width: 844, height: 390 }, 3000, null],
+    [{ width: 1280, height: 500 }, 3000, 40],
   ] as const) {
     const view = await open(viewport, { width, height: 100, body: node(0) });
     const label = `${width} units at ${viewport.width}x${viewport.height}`;
-    if (fits) {
-      expect(view.percent, label).not.toBe(75);
+    if (fitted) {
+      expect(view.percent, label).toBe(fitted);
       expect(view.left + view.right, label).toBeCloseTo(width);
     } else {
       expect(view.percent, label).toBe(75);
@@ -4826,9 +4855,12 @@ test("Mermaid viewer opens a diagram too small to read at its beginning on phone
   const landscape = { width: phone.height, height: phone.width };
   const large = await open(phone, { width: 8000, height: 100, body: node(0) });
   expect(large.percent).toBe(75);
-  // A pointer held through the rotation drags from the new view.
-  await page.mouse.move(200, 300);
+  // Neither a press that trembles nor a sideways scroll moves the diagram, and a
+  // pointer held through the rotation drags from the new view.
+  await page.mouse.move(202, 300);
+  await page.mouse.wheel(80, 0);
   await page.mouse.down();
+  await page.mouse.move(200, 300);
   await page.setViewportSize(landscape);
   await expect.poll(async () => (await viewer.viewBox())[2]).toBeCloseTo(810 / 0.75);
   expect((await viewer.viewBox())[0]).toBeCloseTo(-32);

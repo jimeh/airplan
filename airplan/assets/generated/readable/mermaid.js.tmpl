@@ -178,7 +178,9 @@ function closestLink(target) {
   return target instanceof Element ? target.closest("a") : null;
 }
 function opensFragmentHere(link) {
-  if (!/^(_self)?$/i.test(link.getAttribute("target") ?? ""))
+  const target = (link.getAttribute("target") ?? "").toLowerCase();
+  const staysHere = ["", "_self"].includes(target) || target === "_parent" && window === window.parent || target === "_top" && window === window.top;
+  if (!staysHere)
     return false;
   const href = link.getAttribute("href") ?? link.getAttribute("xlink:href");
   if (!href?.includes("#"))
@@ -282,10 +284,6 @@ function createMermaidViewer() {
   let panning = false;
   let pressBeganOnBackdrop = false;
   let automaticView = null;
-  let pointerStartX = 0;
-  let pointerStartY = 0;
-  let pointerPanX = 0;
-  let pointerPanY = 0;
   let pinchDistance = 0;
   let pinchMidpointX = 0;
   let pinchMidpointY = 0;
@@ -341,6 +339,8 @@ function createMermaidViewer() {
   }
   function setZoomBetweenPoints(nextScale, fromClientX, fromClientY, toClientX, toClientY) {
     const clamped = clampScale(nextScale);
+    if (clamped === scale && fromClientX === toClientX && fromClientY === toClientY)
+      return;
     const bounds = canvas.getBoundingClientRect();
     const centerX = bounds.left + bounds.width / 2;
     const centerY = bounds.top + bounds.height / 2;
@@ -359,12 +359,6 @@ function createMermaidViewer() {
       return;
     scale = clamped;
     moveView();
-  }
-  function beginSinglePointerPan(pointer) {
-    pointerStartX = pointer.x;
-    pointerStartY = pointer.y;
-    pointerPanX = panX;
-    pointerPanY = panY;
   }
   function beginPinch() {
     const [first, second] = Array.from(activePointers.values());
@@ -410,12 +404,8 @@ function createMermaidViewer() {
       applyViewBox();
   }
   function resizeView() {
-    if (!dialog.open)
-      return;
-    (automaticView ?? applyViewBox)();
-    const [held] = activePointers.values();
-    if (held && activePointers.size === 1)
-      beginSinglePointerPan(held);
+    if (dialog.open)
+      (automaticView ?? applyViewBox)();
   }
   if (typeof ResizeObserver === "function") {
     new ResizeObserver(resizeView).observe(canvas);
@@ -526,40 +516,44 @@ function createMermaidViewer() {
   canvas.addEventListener("pointerdown", (event) => {
     if (event.button !== 0)
       return;
-    activePointers.delete(event.pointerId);
+    if (event.isPrimary)
+      endGesture();
     if (activePointers.size >= 2)
       return;
     if (activePointers.size === 0)
       panning = false;
-    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    const { clientX: x, clientY: y } = event;
+    activePointers.set(event.pointerId, { x, y, startX: x, startY: y });
     canvas.classList.add("mermaid-canvas-pointer-focus");
-    if (activePointers.size === 1) {
-      beginSinglePointerPan({ x: event.clientX, y: event.clientY });
-      if (!closestLink(event.target))
-        beginPanning();
-    } else {
+    if (activePointers.size === 2 || !closestLink(event.target))
       beginPanning();
+    if (activePointers.size === 2)
       beginPinch();
-    }
   });
   window.addEventListener("pointermove", (event) => {
     const pointer = activePointers.get(event.pointerId);
     if (!pointer)
       return;
+    if (event.pointerType !== "touch" && !(event.buttons & 1)) {
+      releasePointer(event);
+      return;
+    }
+    const slop = event.pointerType === "mouse" ? 4 : 10;
+    const moved = Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY) > slop;
+    if (!panning && !moved)
+      return;
+    const deltaX = event.clientX - pointer.x;
+    const deltaY = event.clientY - pointer.y;
     pointer.x = event.clientX;
     pointer.y = event.clientY;
     if (activePointers.size === 1) {
-      const moveX = event.clientX - pointerStartX;
-      const moveY = event.clientY - pointerStartY;
-      if (!panning) {
-        const slop = event.pointerType === "mouse" ? 4 : 10;
-        if (Math.hypot(moveX, moveY) <= slop)
-          return;
+      if (!panning)
         beginPanning();
-      }
-      panX = pointerPanX - moveX / scale;
-      panY = pointerPanY - moveY / scale;
-      moveView();
+      if (moved)
+        automaticView = null;
+      panX -= deltaX / scale;
+      panY -= deltaY / scale;
+      applyViewBox();
       return;
     }
     const [first, second] = Array.from(activePointers.values());
@@ -581,18 +575,11 @@ function createMermaidViewer() {
     try {
       canvas.releasePointerCapture(event.pointerId);
     } catch {}
-    const remaining = activePointers.values().next().value;
-    if (remaining)
-      beginSinglePointerPan(remaining);
-    else
+    if (activePointers.size === 0)
       endGesture();
   }
   window.addEventListener("pointerup", releasePointer);
   window.addEventListener("pointercancel", releasePointer);
-  window.addEventListener("contextmenu", (event) => {
-    if (event.pointerType !== "touch")
-      endGesture();
-  });
   canvas.addEventListener("dragstart", (event) => event.preventDefault());
   canvas.addEventListener("click", (event) => {
     if (panning && event.detail > 0)
@@ -624,7 +611,7 @@ function createMermaidViewer() {
         trigger.addEventListener("click", (event) => openViewer(block, activeTrigger, event.detail > 0));
         block.appendChild(trigger);
       }
-      if (sourceBlock === block && dialog.open) {
+      if (sourceBlock === block && dialog.open && !printActive) {
         returnFocus = trigger;
         showSVG(svg, false);
       }
