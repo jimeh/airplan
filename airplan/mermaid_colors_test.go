@@ -63,6 +63,9 @@ func TestMermaidSectionColorsInDarkThemes(t *testing.T) {
 			if got, want := radar["graticuleColor"], color("primaryBorderColor"); got != want {
 				t.Errorf("radar ring color = %v, want %s", got, want)
 			}
+			if got, want := radar["axisColor"], color("lineColor"); got != want {
+				t.Errorf("radar axis color = %v, want %s", got, want)
+			}
 			pageColors := []string{color("background"), color("edgeLabelBackground")}
 			fills := make([]string, mermaidSectionCount)
 			for i := range fills {

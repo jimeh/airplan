@@ -46,8 +46,10 @@ func mermaidSectionVariables(t ThemeTokens) map[string]any {
 	}
 
 	variables := map[string]any{
-		// Mermaid's light gray radar rings would hide the curves.
+		// Mermaid's light gray radar rings would hide the curves. The axis color
+		// repeats lineColor because Mermaid 11 drops it from a partial override.
 		"radar": map[string]any{
+			"axisColor":      compositeHex(t.Muted, background),
 			"graticuleColor": compositeHex(t.Border, background), "graticuleOpacity": 0.15,
 		},
 	}
