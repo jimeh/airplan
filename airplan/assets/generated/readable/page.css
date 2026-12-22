@@ -1605,10 +1605,14 @@ pre.mermaid.mermaid-rendered svg {
   text-decoration: underline;
 }
 
-svg[id^="airplan-mermaid-"] code, .html-label code {
+svg[id^="airplan-mermaid-"] code, .html-label:not(.content *) code {
   background: none;
   border: 0;
   padding: 0;
+}
+
+pre.mermaid.mermaid-failed {
+  color: var(--fg);
 }
 
 .mermaid-open {

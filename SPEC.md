@@ -350,8 +350,8 @@ described below.
   and focus moves to the diagram's block. A block that shows its source because
   its diagram could not be drawn carries a note directly above it: "This diagram
   could not be drawn. Its source is shown instead." The note names the block for
-  assistive technology and is not announced on its own. It prints on the same
-  page as the start of the source, is not part of a text selection, and goes
+  assistive technology and can be read there, but is not announced when it
+  appears. It prints on the same page as the start of the source, is not part of a text selection, and goes
   away once the diagram is drawn. There is no note while a diagram is loading,
   when external assets are disabled, without JavaScript, or when a theme fails
   while an earlier drawing stays visible. Inline code in a diagram label uses
@@ -550,8 +550,8 @@ described below.
     described above. Its near-full-viewport canvas follows the selected light
     or dark page theme, adapts its controls for narrow screens, and removes its
     control fade when reduced motion is requested. Reduced motion also stops
-    animations inside diagrams, on the page and in the viewer, and follows a
-    change of the setting while the page is open. Animated edges stay dashed.
+    animated edges, on the page and in the viewer, and follows a change of the
+    setting while the page is open. The edges stay dashed.
   - Graceful degradation: with JS disabled the rendered view stays
     fully readable and controls are hidden. Controls are likewise
     hidden in print styles. Clipboard API needs a secure context,

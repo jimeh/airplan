@@ -59,6 +59,7 @@ export default {
     if (globalThis.__airplanMermaidDelay) {
       await new Promise((resolve) => setTimeout(resolve, globalThis.__airplanMermaidDelay));
     }
+    await globalThis.__airplanMermaidGates?.[name];
     if (name === 'tokyo-night') await new Promise((resolve) => setTimeout(resolve, 20));
     if (name === 'one-dark') throw new Error('intentional per-theme failure');
     if (globalThis.__airplanMermaidFailSource &&
@@ -3813,9 +3814,11 @@ test("Mermaid startup applies print changes that arrive while rendering", async 
     localStorage.setItem("airplan-color-mode", "dark");
     const fixtureWindow = globalThis as typeof globalThis & {
       __airplanMermaidDelay?: number;
+      __airplanMermaidFailSource?: string;
       __airplanMermaidStartupPrint?: boolean;
     };
     fixtureWindow.__airplanMermaidDelay = 30;
+    fixtureWindow.__airplanMermaidFailSource = "Source --> Render";
     fixtureWindow.__airplanMermaidStartupPrint = true;
   });
   await page.goto(baseURL);
@@ -3824,6 +3827,37 @@ test("Mermaid startup applies print changes that arrive while rendering", async 
     "data-mermaid-theme",
     "github-light",
   );
+  // With nothing drawn for the screen yet, print decides that this one failed.
+  await expect(page.getByText(failureNote)).toHaveCount(1);
+});
+
+test("Mermaid shows no failure note while the visible theme can still draw", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-dark", "the failing theme must be the hidden one");
+  await page.addInitScript(() => {
+    localStorage.setItem("airplan-light-theme", "one-dark");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    Object.assign(globalThis, {
+      __airplanMermaidGates: { "github-dark": promise },
+      releaseDarkTheme: resolve,
+    });
+  });
+  await page.goto(baseURL);
+  // Startup renders the light slot first, so all of its failures are in.
+  await page.waitForFunction(
+    () =>
+      (globalThis as typeof globalThis & { __airplanMermaidRenders?: Record<string, number> })
+        .__airplanMermaidRenders?.["github-dark"] === 1,
+  );
+  await expect(page.getByText(failureNote)).toHaveCount(0);
+  await expect(page.locator("pre.mermaid:is(.mermaid-failed, [role])")).toHaveCount(0);
+
+  await page.evaluate(() =>
+    (globalThis as typeof globalThis & { releaseDarkTheme: () => void }).releaseDarkTheme(),
+  );
+  await expect(page.locator("pre.mermaid > svg")).toHaveCount(4);
+  await expect(page.getByText(failureNote)).toHaveCount(0);
 });
 
 test("Mermaid print render IDs replace disallowed key characters with hyphens", async ({

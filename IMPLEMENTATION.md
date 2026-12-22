@@ -249,8 +249,10 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   the SVG. A binding error shows that diagram's source but keeps the cached
   render, so what is shown depends only on the requested theme. `showSource`
   and `showVariant` are the only ways into and out of the failed state, and they
-  add and remove its note. The note is a sibling before the `pre`, so the block's
-  text stays exactly the source, and `aria-labelledby` ties the two together.
+  add and remove its note. A failed render or initialization is only recorded.
+  What is shown is decided when a theme is applied, because startup also renders
+  themes that the reader does not see. The note is a sibling before the `pre`,
+  so the block's text stays exactly the source, and `aria-labelledby` ties the two together.
   Touch screens reserve room for the open control on `.mermaid-rendered` rather
   than on the control, because that class is set before the drawing arrives and
   so keeps scroll anchoring. `page.css` strips the page's code styling from
@@ -259,8 +261,9 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   label measured with other styling would be off center. For reduced motion, the
   script pauses the SVG animations of version 13 once each SVG is in the
   document, because Firefox ignores an earlier pause, and `page.css` turns off
-  the CSS animations of versions 11 and 12. The Gantt width is set only when the
-  module exports `createMermaid`, because Mermaid 11 and 12 also read that key
+  the CSS animations of edges in versions 11 and 12. It cannot stop one that an
+  author sets on a node with `classDef`, which those versions write inline as
+  `!important`. The Gantt width is set only when the module exports `createMermaid`, because Mermaid 11 and 12 also read that key
   but already fit the page. Other settings that only one Mermaid major reads
   stay in place because an upgraded document keeps its stored module URL.
   For dark themes, `mermaid_colors.go` also derives the `cScale*` and `venn*`

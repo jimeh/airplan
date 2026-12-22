@@ -10,3 +10,8 @@ flowchart LR
   A -->
   this is not valid ][
 ```
+
+> ```mermaid
+> flowchart LR
+>   Quoted --> ][
+> ```

@@ -81,7 +81,13 @@ function showVariant(index, theme) {
     lastScreenThemes[index] = theme;
 }
 function showPrintTheme() {
-  variants.forEach((_themes, index) => showVariant(index, printThemeKey));
+  variants.forEach((themes, index) => {
+    if (themes.has(printThemeKey))
+      showVariant(index, printThemeKey);
+    else if (failedVariants[index].has(printThemeKey) && !diagrams[index].querySelector(":scope > svg")) {
+      showSource(index);
+    }
+  });
 }
 function showScreenTheme() {
   variants.forEach((themes, index) => {
@@ -709,11 +715,7 @@ try {
           ]
         });
       } catch (error) {
-        failedVariants.forEach((failures, index) => {
-          failures.add(key);
-          if (variants[index].size === 0)
-            showSource(index);
-        });
+        failedVariants.forEach((failures) => failures.add(key));
         console.warn(`airplan: Mermaid ${themeID} initialization failed`, error);
         return;
       }
@@ -730,8 +732,6 @@ try {
             viewer = createMermaidViewer();
         } catch (error) {
           failedVariants[index].add(key);
-          if (variants[index].size === 0)
-            showSource(index);
           console.warn(`airplan: Mermaid ${themeID} diagram ${index + 1} rendering failed`, error);
         }
       }

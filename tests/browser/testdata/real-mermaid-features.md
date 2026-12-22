@@ -107,3 +107,7 @@ gantt
   Draft :draft, 2026-01-01, 10d
   Review :after draft, 5d
 ```
+
+## Authored HTML
+
+<div class="html-label"><code>not a diagram label</code></div>

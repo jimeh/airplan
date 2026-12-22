@@ -240,6 +240,11 @@ test("failed diagrams leave no Mermaid error graphic behind", async ({ page }, t
   await expect(diagrams.first().locator(":scope > svg")).toContainText("Rendered");
   await expect(diagrams.nth(1)).toHaveClass(/mermaid-failed/);
   await expect(diagrams.nth(1)).toContainText("this is not valid ][");
+  // A quote has muted text, but the source stays as readable as elsewhere.
+  const quoted = page.locator("blockquote > pre.mermaid.mermaid-failed");
+  const color = await diagrams.nth(1).evaluate((block) => getComputedStyle(block).color);
+  await expect(quoted).toHaveCSS("color", color);
+  await expect(page.locator("blockquote")).not.toHaveCSS("color", color);
   // The dark variant is shown only after every diagram's dark render,
   // including the failed one, has finished.
   await page.getByRole("button", { name: "Appearance" }).click();
@@ -573,6 +578,8 @@ test("code in labels is centered on one line without the page's code styling", a
       expect(offset, root).toBeLessThanOrEqual(1);
     }
   }
+  // Authored HTML that shares Mermaid's class name keeps the page's styling.
+  await expect(page.locator("#rendered > .html-label code")).not.toHaveCSS("padding", "0px");
 });
 
 test("reduced motion pauses animated edges and follows a live change", async ({
@@ -605,10 +612,12 @@ test("reduced motion pauses animated edges and follows a live change", async ({
     await expect.poll(() => paused(viewer)).toBe(expected);
   }
   // A paused edge keeps its dashes.
-  await expect(inline.locator(":has(> animate) > path:not(.marker)")).not.toHaveCSS(
-    "stroke-dasharray",
-    "none",
-  );
+  for (const svg of [inline, viewer]) {
+    await expect(svg.locator(":has(> animate) > path:not(.marker)")).not.toHaveCSS(
+      "stroke-dasharray",
+      "none",
+    );
+  }
   await page.emulateMedia({ media: "print" });
   await expect(inline).toHaveId(/github-light/);
   expect(await paused(inline)).toBe(true);

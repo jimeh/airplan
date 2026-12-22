@@ -1328,10 +1328,15 @@ pre.mermaid.mermaid-rendered svg {
    releases measure in a temporary SVG. The page's chip colors would also be
    unreadable on a node that the author colored. */
 svg[id^="airplan-mermaid-"] code,
-.html-label code {
+.html-label:not(.content *) code {
   background: none;
   border: 0;
   padding: 0;
+}
+
+/* A quote would otherwise pass on its muted color. */
+pre.mermaid.mermaid-failed {
+  color: var(--fg);
 }
 
 .mermaid-open {
