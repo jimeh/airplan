@@ -2167,7 +2167,9 @@ For a theme with variant `dark`, the Mermaid palette also sets 12 distinct
 section colors derived from the theme's semantic colors. Section labels have a
 contrast of at least 4.5:1 on every section color. Section colors, which also
 draw connecting lines, have a contrast of at least 3:1 against `background` and
-`surface` unless the label contrast rules that out, as in `solarized-dark`.
+`surface` where the page color leaves room for that, readable labels, and
+distinct sections. `solarized-dark` and custom themes with a gray page can fall
+below 3:1.
 Mermaid draws some parts, such as timeline events, in a lighter or darker shade
 of a section color, where contrast can differ. Radar charts draw their rings
 faintly in the theme's `border` color so that the curves stand out. Themes with

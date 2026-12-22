@@ -42,8 +42,14 @@ func TestMermaidSectionColorsInDarkThemes(t *testing.T) {
 		c.Background, c.Surface, c.Foreground = "#101010f0", "#ffffff18", "#ffffffcc"
 		c.Accent, c.Success, c.Danger = "#6699ff80", "#66bb7740", "#ee667700"
 	})
-	custom("mid-gray page", 1.8, 7, func(c *ThemeTokens) {
+	custom("translucent background", 3, 7, func(c *ThemeTokens) {
+		c.Background, c.Surface = "#101010c0", "#101010"
+	})
+	custom("dark gray page", 1.8, 7, func(c *ThemeTokens) {
 		c.Background, c.Surface = "#3b3b3b", "#4a4a4a"
+	})
+	custom("mid-gray page", 3, 3, func(c *ThemeTokens) {
+		c.Background, c.Surface = "#757575", "#757575"
 	})
 	custom("black page and dark foreground", 3, 7, func(c *ThemeTokens) {
 		c.Background, c.Surface, c.Foreground = "#000000", "#000000", "#333333"

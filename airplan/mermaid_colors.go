@@ -24,10 +24,7 @@ func mermaidSectionVariables(t ThemeTokens) map[string]any {
 	token := func(value string) linearRGB { return parseLinearRGB(compositeHex(value, background)) }
 
 	// Diagrams sit on the surface in the page and on the background elsewhere.
-	page := max(token(t.Background).luminance(), token(t.Surface).luminance())
-	// Lines need 3:1 against the page, but white labels must still reach 4.5:1.
-	luminance := min(3.05*(page+0.05)-0.05, 1.05/4.6-0.05)
-
+	luminance := mermaidSectionLuminance(parseLinearRGB(background).luminance(), token(t.Surface).luminance())
 	fills := mermaidSectionFills([]linearRGB{
 		token(t.Accent), token(t.Success), token(t.Important), token(t.Warning), token(t.Danger), token(t.Info),
 	}, luminance)
@@ -41,7 +38,7 @@ func mermaidSectionVariables(t ThemeTokens) map[string]any {
 	// The label stays light because Mermaid also draws timeline connectors on
 	// the page with it. White always passes, so mixing toward it terminates.
 	label := token(t.Foreground)
-	for (parseLinearRGB(label.hex()).luminance()+0.05)/(brightest+0.05) < 4.5 {
+	for luminanceContrast(parseLinearRGB(label.hex()).luminance(), brightest) < 4.5 {
 		label = label.mix(linearRGB{1, 1, 1}, 0.05)
 	}
 
@@ -63,6 +60,22 @@ func mermaidSectionVariables(t ThemeTokens) map[string]any {
 		}
 	}
 	return variables
+}
+
+// mermaidSectionLuminance picks the one luminance that all fills share. Lines
+// need 3:1 against both page colors, but white labels must still reach 4.5:1.
+func mermaidSectionLuminance(background, surface float64) float64 {
+	worst := func(fill float64) float64 {
+		return min(luminanceContrast(fill, background), luminanceContrast(fill, surface))
+	}
+	lighter := min(3.05*(max(background, surface)+0.05)-0.05, 1.05/4.6-0.05)
+	// A mid-gray page leaves no room above it for lines and labels. The floor
+	// keeps the fills distinguishable.
+	darker := max((min(background, surface)+0.05)/3.05-0.05, 0.015)
+	if worst(lighter) < 3 && worst(darker) > worst(lighter) {
+		return darker
+	}
+	return lighter
 }
 
 // mermaidSectionFills keeps the distinguishable seeds, moved to one luminance,
@@ -129,6 +142,10 @@ func (c linearRGB) hex() string {
 
 func (c linearRGB) luminance() float64 {
 	return 0.2126*c[0] + 0.7152*c[1] + 0.0722*c[2]
+}
+
+func luminanceContrast(a, b float64) float64 {
+	return (max(a, b) + 0.05) / (min(a, b) + 0.05)
 }
 
 func (c linearRGB) mix(other linearRGB, amount float64) linearRGB {
