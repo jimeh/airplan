@@ -1,6 +1,6 @@
 # airplan — Tool Specification
 
-**Spec version: 0.69.0**
+**Spec version: 0.70.0**
 
 Semantic versioning, applied to the spec itself: while below 1.0,
 **minor** covers observable behavior changes — including breaking
@@ -320,16 +320,32 @@ described below.
   load-failure fallback and remains exact in source view. The built-in page
   loads Mermaid only when such a block exists and external assets are allowed,
   using an exact pinned ECMAScript module URL, strict security, explicit
-  rendering, Mermaid's classic look, and `theme: "base"` with explicit
-  variables derived from the resolved Airplan theme. Layout follows the loaded
-  Mermaid release's default for each diagram type; a custom `mermaid_url` may
-  load another release. Diagram configuration may override the look and layout
-  but not Mermaid's secure keys. At startup it serially renders and caches only
+  rendering, and `theme: "base"` with explicit variables derived from the
+  resolved Airplan theme. It requests Mermaid's classic look, which takes effect
+  in releases that offer a choice of look. Layout follows the loaded Mermaid
+  release's default for each diagram type; a custom `mermaid_url` may load
+  another release. Diagram configuration may override the look and layout but
+  not Mermaid's secure keys. Labels may contain HTML, which Mermaid sanitizes.
+  A label that also holds math or an icon name keeps basic text formatting such
+  as `<b>`, but Mermaid 13 shows its other tags as text.
+  Diagram links keep the `http`, `https`, `mailto`, `ftp`, `ftps`, `tel`,
+  `callto`, `sms`, `cid`, `xmpp`, and `matrix` schemes; script and data links
+  are never active. On a page narrower than 1200 CSS pixels, a Gantt chart is
+  laid out at the page width so that its text stays readable. The built-in page
+  registers no icon packs. Mermaid 13 shows a label icon that it cannot resolve,
+  such as `fa:fa-car`, by its name as written. Outside a label, such an icon
+  shows as its name, a placeholder, an empty frame, or an empty space. Icons
+  built into Mermaid, such as `cloud` in an architecture diagram, are drawn. At
+  startup it serially renders and caches only
   the themes assigned to the two mode slots plus a fixed GitHub Light print
   result; newly selected themes are rendered lazily and stale asynchronous
   results are ignored. A failed theme retains the last valid SVG, or readable
   source when none has succeeded, without poisoning other themes, and leaves no
-  Mermaid error graphic elsewhere on the page. After a diagram renders
+  Mermaid error graphic elsewhere on the page. A diagram whose rendered SVG
+  cannot be completed in the page shows its readable source in that theme or
+  print output, without affecting other themes or diagrams, and is tried again
+  each time that theme is shown. If the viewer has that diagram open, it closes
+  and focus moves to the diagram's block. After a diagram renders
   successfully, the built-in page adds an
   explicit control that opens its currently displayed SVG in one reused native
   dialog. Inline diagrams remain passive. The viewer initially fits the

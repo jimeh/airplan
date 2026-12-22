@@ -24,7 +24,18 @@ const (
 	bunLockPath         = "bun.lock"
 	renderGoldenPattern = "airplan/testdata/TestRenderMarkdownGolden/*.html"
 	minimumAge          = 72 * time.Hour
+
+	// mermaidPackage is the only npm package this command updates; the
+	// manifest and package.json must both name it.
+	mermaidPackage = "@mermaid-js/mermaid-max"
+	registryURL    = "https://registry.npmjs.org/" + mermaidPackage
 )
+
+// moduleURL returns the browser module that built-in pages load for version.
+func moduleURL(version string) string {
+	return "https://cdn.jsdelivr.net/npm/" + mermaidPackage + "@" + version +
+		"/dist/mermaid-max.esm.min.mjs"
+}
 
 type manifest struct {
 	Package    string `json:"package"`
@@ -142,6 +153,10 @@ func update(now time.Time, client *http.Client, opts options) error {
 	if err := json.Unmarshal(original, &current); err != nil {
 		return err
 	}
+	if current.Package != mermaidPackage {
+		return fmt.Errorf("%s package %q is not %q",
+			manifestPath, current.Package, mermaidPackage)
+	}
 	currentVersion, err := parseVersion(current.Version)
 	if err != nil {
 		return err
@@ -209,9 +224,7 @@ func update(now time.Time, client *http.Client, opts options) error {
 	if next == nil {
 		fmt.Println("Mermaid is current; no eligible update")
 	} else {
-		url := "https://cdn.jsdelivr.net/npm/mermaid@" + next.raw +
-			"/dist/mermaid.esm.min.mjs"
-		if err := probe(client, url); err != nil {
+		if err := probe(client, moduleURL(next.raw)); err != nil {
 			updateErr = err
 		} else if opts.dryRun {
 			fmt.Printf("would update Mermaid %s -> %s\n", current.Version, next.raw)
@@ -248,7 +261,7 @@ func apply(
 	originals map[string][]byte, currentRaw string, next release,
 ) (retErr error) {
 	updated := manifest{
-		Package: "mermaid", Version: next.raw,
+		Package: mermaidPackage, Version: next.raw,
 		ReleasedAt: next.time.UTC().Format(time.RFC3339Nano),
 	}
 	encoded, err := json.MarshalIndent(updated, "", "  ")
@@ -311,11 +324,11 @@ func requirePackageVersion(data []byte, want string) error {
 	if err := json.Unmarshal(data, &packageJSON); err != nil {
 		return fmt.Errorf("parse %s: %w", packageJSONPath, err)
 	}
-	got := packageJSON.DevDependencies["mermaid"]
+	got := packageJSON.DevDependencies[mermaidPackage]
 	if got != want {
 		return fmt.Errorf(
-			"%s Mermaid version %q does not match %s version %q",
-			packageJSONPath, got, manifestPath, want,
+			"%s %s version %q does not match %s version %q",
+			packageJSONPath, mermaidPackage, got, manifestPath, want,
 		)
 	}
 	return nil
@@ -325,11 +338,13 @@ func replacePackageVersion(data []byte, current, next string) ([]byte, error) {
 	if err := requirePackageVersion(data, current); err != nil {
 		return nil, err
 	}
-	oldValue := []byte(`"mermaid": "` + current + `"`)
-	newValue := []byte(`"mermaid": "` + next + `"`)
+	key := `"` + mermaidPackage + `": "`
+	oldValue := []byte(key + current + `"`)
+	newValue := []byte(key + next + `"`)
 	if bytes.Count(data, oldValue) != 1 {
 		return nil, fmt.Errorf(
-			"%s must contain one formatted Mermaid dependency", packageJSONPath,
+			"%s must contain one formatted %s dependency",
+			packageJSONPath, mermaidPackage,
 		)
 	}
 	return bytes.Replace(data, oldValue, newValue, 1), nil
@@ -386,8 +401,7 @@ func globRenderGoldens() ([]string, error) {
 
 func fetchRegistry(client *http.Client) (registryDocument, error) {
 	var doc registryDocument
-	req, err := http.NewRequest(http.MethodGet,
-		"https://registry.npmjs.org/mermaid", nil)
+	req, err := http.NewRequest(http.MethodGet, registryURL, nil)
 	if err != nil {
 		return doc, err
 	}

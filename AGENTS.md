@@ -123,7 +123,9 @@ coverage has no equivalent local task on non-Windows hosts.
 - **Page assets** (`web/`, `airplan/assets/generated/`): authored TypeScript and
   CSS are built by Bun into committed readable/minified assets embedded via
   go:embed. `generate:web:check` byte-compares a temporary rebuild. Mermaid is the
-  only airplan-managed external load and is conditional. Update its pin with
+  only airplan-managed external load and is conditional. The pinned package is
+  `@mermaid-js/mermaid-max`: standard `mermaid` 13 lacks ELK, math, hand-drawn,
+  and HTML-label support. Update its pin with
   `mise run update:mermaid`; dependency-only updates never bump SPEC.md. The
   updater fails when an eligible newer major exists, after writing any
   same-major update. Review that major's breaking changes and its effect on

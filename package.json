@@ -14,10 +14,10 @@
     "typecheck:web": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.tooling.json"
   },
   "devDependencies": {
+    "@mermaid-js/mermaid-max": "13.0.0",
     "@playwright/test": "1.66.1",
     "@primer/octicons": "19.44.0",
     "@types/bun": "1.4.5",
-    "mermaid": "12.4.1",
     "oxfmt": "0.83.0",
     "oxlint": "1.98.0",
     "oxlint-tsgolint": "7.1.2000",

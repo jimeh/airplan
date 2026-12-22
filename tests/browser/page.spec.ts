@@ -33,6 +33,7 @@ function escapeHTML(value) {
 }
 export default {
   initialize(config) {
+    globalThis.__airplanMermaidOptions = config;
     theme = config.themeVariables.airplanTheme;
     themeVariables = config.themeVariables;
   },
@@ -87,6 +88,13 @@ export default {
         '<foreignObject x="24" y="126" width="180" height="32">' +
         '<div xmlns="http://www.w3.org/1999/xhtml">HTML label</div>' +
         '</foreignObject></g></svg>',
+      bindFunctions() {
+        if (globalThis.__airplanMermaidFailBinding &&
+            source.includes(globalThis.__airplanMermaidFailBinding) &&
+            (globalThis.__airplanMermaidFailBindingTheme ?? name) === name) {
+          throw new Error('intentional binding failure');
+        }
+      },
     };
   },
 };
@@ -3849,6 +3857,148 @@ test("Mermaid isolates one failed diagram from valid diagrams", async ({ page },
     "github-light",
   );
   await expect(page.getByRole("button", { name: "Open diagram viewer" })).toHaveCount(4);
+});
+
+test("Mermaid falls back to source for a diagram whose binding fails", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers binding failures");
+  await page.addInitScript(() => {
+    Object.assign(globalThis, { __airplanMermaidFailBinding: "Source --> Render" });
+  });
+  const warnings: string[] = [];
+  page.on("console", (message) => {
+    if (message.type() === "warning") warnings.push(message.text());
+  });
+  await page.goto(baseURL);
+
+  const diagrams = page.locator("pre.mermaid");
+  await expect(diagrams.locator(":scope > svg")).toHaveCount(3);
+  await expect(diagrams.nth(1)).toHaveClass(/mermaid-failed/);
+  await expect(diagrams.nth(1)).not.toHaveClass(/mermaid-rendered/);
+  await expect(diagrams.nth(1)).toHaveText(/^flowchart TD\s+Source --> Render --> Share\s*$/);
+  await expect(page.getByRole("button", { name: "Open diagram viewer" })).toHaveCount(3);
+  expect(warnings).toEqual([
+    expect.stringMatching(/^airplan: Mermaid github-light diagram 2 binding failed/),
+  ]);
+
+  // Showing the same theme again tries again, without another render.
+  await page.evaluate(() => {
+    Object.assign(globalThis, { __airplanMermaidFailBinding: "" });
+  });
+  for (const colorScheme of ["dark", "light"] as const) {
+    await page.emulateMedia({ colorScheme });
+    await expect(
+      diagrams.locator(`:scope > svg[data-mermaid-theme="github-${colorScheme}"]`),
+    ).toHaveCount(4);
+  }
+  await expect(page.locator("pre.mermaid.mermaid-failed")).toHaveCount(0);
+  expect(
+    await page.evaluate(
+      () =>
+        (globalThis as typeof globalThis & { __airplanMermaidRenders: Record<string, number> })
+          .__airplanMermaidRenders["github-light"],
+    ),
+  ).toBe(4);
+});
+
+for (const [failing, theme] of [
+  ["screen", "github-dark"],
+  ["print", "github-light"],
+] as const) {
+  test(`Mermaid shows source only on ${failing} when that binding fails`, async ({
+    page,
+  }, testInfo) => {
+    test.skip(testInfo.project.name !== "desktop-dark", "print and screen themes must differ");
+    await page.addInitScript((failingTheme) => {
+      Object.assign(globalThis, {
+        __airplanMermaidFailBinding: "Source --> Render",
+        __airplanMermaidFailBindingTheme: failingTheme,
+      });
+    }, theme);
+    await page.goto(baseURL);
+
+    const block = page.locator("pre.mermaid").nth(1);
+    for (const media of ["screen", "print", "screen", "print", "screen"] as const) {
+      await page.emulateMedia({ media });
+      if (media === failing) {
+        await expect(block).toHaveText(/^flowchart TD\s+Source --> Render --> Share\s*$/);
+        await expect(block).toHaveClass(/mermaid-failed/);
+      } else {
+        await expect(block.locator(":scope > svg")).toHaveAttribute(
+          "data-mermaid-theme",
+          media === "print" ? "github-light" : "github-dark",
+        );
+        await expect(block).not.toHaveClass(/mermaid-failed/);
+      }
+    }
+  });
+}
+
+test("Mermaid shows source after print when the screen theme never rendered", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers failed screen themes");
+  await page.addInitScript(() => localStorage.setItem("airplan-light-theme", "one-dark"));
+  await page.goto(baseURL);
+
+  const diagrams = page.locator("pre.mermaid");
+  await expect(page.locator("pre.mermaid.mermaid-failed")).toHaveCount(4);
+  await page.emulateMedia({ media: "print" });
+  await expect(diagrams.locator(':scope > svg[data-mermaid-theme="github-light"]')).toHaveCount(4);
+  await page.emulateMedia({ media: "screen" });
+  await expect(page.locator("pre.mermaid.mermaid-failed")).toHaveCount(4);
+  await expect(diagrams.locator(":scope > svg")).toHaveCount(0);
+});
+
+test("Mermaid viewer closes when its diagram falls back to source", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers binding failures");
+  await page.addInitScript(() => {
+    Object.assign(globalThis, {
+      __airplanMermaidFailBinding: "Source --> Render",
+      __airplanMermaidFailBindingTheme: "github-dark",
+    });
+  });
+  await page.goto(baseURL);
+
+  const block = page.locator("pre.mermaid").nth(1);
+  await block.hover();
+  await block.getByRole("button", { name: "Open diagram viewer" }).click();
+  const dialog = page.locator("[data-airplan-mermaid-dialog]");
+  await expect(dialog).toBeVisible();
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(block).toHaveClass(/mermaid-failed/);
+  await expect(dialog).toBeHidden();
+  await expect(block).toBeFocused();
+  await expect(page.locator("body")).not.toHaveClass(/mermaid-dialog-open/);
+});
+
+test("Mermaid gets a Gantt width only from version 13 on a narrow page", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "the test sets its own page widths");
+  for (const [exports, width, narrow] of [
+    ["", 390, false],
+    ["export const createMermaid = () => ({});", 390, true],
+    ["export const createMermaid = () => ({});", 1600, false],
+  ] as const) {
+    await page.unroute(mermaidURL);
+    await page.route(mermaidURL, (route) =>
+      route.fulfill({
+        body: `${mermaidModule}\n${exports}`,
+        contentType: "text/javascript; charset=utf-8",
+      }),
+    );
+    await page.setViewportSize({ width, height: 844 });
+    await page.goto(baseURL);
+    await expect(page.locator("pre.mermaid > svg")).toHaveCount(4);
+    const { gantt, pageWidth } = await page.evaluate(() => ({
+      gantt: (globalThis as typeof globalThis & { __airplanMermaidOptions: { gantt?: unknown } })
+        .__airplanMermaidOptions.gantt,
+      pageWidth: document.body.clientWidth,
+    }));
+    expect(gantt).toEqual(narrow ? { useWidth: pageWidth } : undefined);
+  }
 });
 
 test("Mermaid opener media behavior follows input and motion preferences", async ({

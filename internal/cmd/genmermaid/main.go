@@ -12,6 +12,9 @@ import (
 	"time"
 )
 
+// mermaidPackage is the npm package whose module built-in pages load.
+const mermaidPackage = "@mermaid-js/mermaid-max"
+
 var stableSemver = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
 
 type manifest struct {
@@ -44,7 +47,7 @@ func run(manifestPath, outputPath string, check bool) error {
 	if err := dec.Decode(&pin); err != nil {
 		return fmt.Errorf("decode Mermaid manifest: %w", err)
 	}
-	if pin.Package != "mermaid" || !stableSemver.MatchString(pin.Version) {
+	if pin.Package != mermaidPackage || !stableSemver.MatchString(pin.Version) {
 		return fmt.Errorf("invalid stable Mermaid package/version")
 	}
 	released, err := time.Parse(time.RFC3339Nano, pin.ReleasedAt)
@@ -59,9 +62,9 @@ package airplan
 const MermaidVersion = %q
 
 // DefaultMermaidURL is the exact pinned module URL used by built-in pages.
-const DefaultMermaidURL = "https://cdn.jsdelivr.net/npm/mermaid@" +
-	MermaidVersion + "/dist/mermaid.esm.min.mjs"
-`, pin.Version)
+const DefaultMermaidURL = "https://cdn.jsdelivr.net/npm/%s@" +
+	MermaidVersion + "/dist/mermaid-max.esm.min.mjs"
+`, pin.Version, pin.Package)
 	want, err := format.Source([]byte(source))
 	if err != nil {
 		return err

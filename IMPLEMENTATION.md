@@ -3,7 +3,7 @@
 How _our_ implementation of [SPEC.md](SPEC.md) is built: language,
 dependencies, code structure, repo deliverables, phasing, and
 testing. Behavior is defined exclusively by the spec; nothing here
-may contradict it. Targets spec version 0.69.0.
+may contradict it. Targets spec version 0.70.0.
 
 ---
 
@@ -241,6 +241,17 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   Mermaid's `base` theme with explicit variables and the classic look (which
   those palettes target), and serially renders only the
   two assigned slot themes plus fixed GitHub Light print output at startup.
+  The module is the browser build of `@mermaid-js/mermaid-max`, which loads
+  ELK, math, hand-drawn, and HTML-label support from its own chunks when a
+  diagram needs them; the standard Mermaid 13 package leaves them out. Blocks
+  are marked `data-processed` before the import so that Mermaid's own startup
+  run skips them. `bindFunctions` fills HTML labels before the viewer clones
+  the SVG. A binding error shows that diagram's source but keeps the cached
+  render, so what is shown depends only on the requested theme. The Gantt
+  width is set only when the module exports `createMermaid`, because Mermaid
+  11 and 12 also read that key but already fit the page. Other settings that
+  only one Mermaid major reads stay in place because an upgraded document
+  keeps its stored module URL.
   Theme-ID caches, a latest-request guard, and per-theme failures make lazy
   switching race-safe while the synchronous print path uses prepared output.
   After successful rendering that

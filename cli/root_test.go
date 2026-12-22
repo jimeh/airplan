@@ -609,7 +609,7 @@ func TestRootEmptyMermaidURLFlagResetsEnvironment(t *testing.T) {
 	if strings.Contains(page, customURL) {
 		t.Fatal("empty Mermaid URL flag retained inherited custom URL")
 	}
-	if !strings.Contains(page, "cdn.jsdelivr.net/npm/mermaid@") {
+	if !strings.Contains(page, airplan.DefaultMermaidURL) {
 		t.Fatal("empty Mermaid URL flag did not restore built-in default")
 	}
 }

@@ -389,7 +389,7 @@ func TestRenderMarkdownMermaid(t *testing.T) {
 		`look: "classic"`,
 		`suppressErrorRendering: true`,
 		`window.addEventListener("beforeprint", () => {`,
-		`showTheme(printThemeKey);`,
+		`showPrintTheme();`,
 		`window.addEventListener("airplan:themechange"`,
 	} {
 		if !strings.Contains(mermaidSource, fragment) {

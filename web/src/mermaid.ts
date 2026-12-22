@@ -17,8 +17,16 @@ interface MermaidAPI {
   render(id: string, source: string | null): Promise<MermaidRenderResult>;
 }
 
+interface MermaidModule {
+  default: MermaidAPI;
+  /** Absent before Mermaid 13. */
+  createMermaid?: () => MermaidAPI;
+}
+
 interface MermaidViewer {
   enhance(block: HTMLPreElement): void;
+  /** Closes the viewer if it shows this block, whose drawing is about to go. */
+  release(block: HTMLPreElement): void;
 }
 
 declare global {
@@ -45,29 +53,48 @@ let prepareTheme: ((themeID: string, show?: boolean) => Promise<void>) | undefin
 const pendingThemes = new Set<string>();
 const requestGuard = createLatestRequestGuard();
 
-function showVariant(index: number, theme: string, trackScreen = true): boolean {
+function showSource(index: number): void {
+  const diagram = diagrams[index];
+  viewer?.release(diagram);
+  diagram.textContent = sources[index];
+  diagram.classList.remove("mermaid-rendered");
+  diagram.classList.add("mermaid-failed");
+}
+
+/**
+ * Shows a rendered theme, or the source when its labels cannot be completed. The
+ * variant is kept either way, so each later request for the theme tries again.
+ */
+function showVariant(index: number, theme: string): void {
   const rendered = variants[index].get(theme);
-  if (!rendered) return false;
-  diagrams[index].innerHTML = rendered.svg;
-  if (rendered.bindFunctions) rendered.bindFunctions(diagrams[index]);
-  if (viewer) viewer.enhance(diagrams[index]);
-  if (trackScreen && theme !== printThemeKey) lastScreenThemes[index] = theme;
-  return true;
+  if (!rendered) return;
+  const diagram = diagrams[index];
+  diagram.innerHTML = rendered.svg;
+  try {
+    // The SVG string can hold placeholders for HTML labels, which this call
+    // fills. It must run before the viewer clones the SVG.
+    rendered.bindFunctions?.(diagram);
+  } catch (error) {
+    showSource(index);
+    console.warn(`airplan: Mermaid ${theme} diagram ${index + 1} binding failed`, error);
+    return;
+  }
+  diagram.classList.add("mermaid-rendered");
+  diagram.classList.remove("mermaid-failed");
+  if (viewer) viewer.enhance(diagram);
+  if (theme !== printThemeKey) lastScreenThemes[index] = theme;
 }
 
-function showTheme(theme: string): boolean {
-  let complete = true;
-  variants.forEach((_themes, index) => {
-    if (!showVariant(index, theme)) complete = false;
-  });
-  return complete;
+function showPrintTheme(): void {
+  variants.forEach((_themes, index) => showVariant(index, printThemeKey));
 }
 
-function restoreScreenTheme(): void {
-  variants.forEach((_themes, index) => {
-    if (!showVariant(index, visibleTheme)) {
-      showVariant(index, lastScreenThemes[index]);
-    }
+function showScreenTheme(): void {
+  variants.forEach((themes, index) => {
+    const theme = [visibleTheme, lastScreenThemes[index]].find((id) => themes.has(id));
+    if (theme !== undefined) showVariant(index, theme);
+    // A theme that is still rendering is not a failure, so it changes nothing.
+    else if (failedVariants[index].has(visibleTheme)) showSource(index);
   });
 }
 
@@ -90,20 +117,20 @@ window.addEventListener("airplan:themeprepare", (event) => {
 });
 printMedia.addEventListener("change", (event) => {
   printActive = event.matches;
-  if (printActive) showTheme(printThemeKey);
+  if (printActive) showPrintTheme();
   else {
     requestPreparation(visibleTheme);
-    restoreScreenTheme();
+    showScreenTheme();
   }
 });
 window.addEventListener("beforeprint", () => {
   printActive = true;
-  showTheme(printThemeKey);
+  showPrintTheme();
 });
 window.addEventListener("afterprint", () => {
   printActive = false;
   requestPreparation(visibleTheme);
-  restoreScreenTheme();
+  showScreenTheme();
 });
 
 function createButton(label: string, action: string, content: string) {
@@ -258,7 +285,7 @@ function createMermaidViewer(): MermaidViewer | null {
   document.body.appendChild(dialog);
 
   let sourceBlock: HTMLPreElement | null = null;
-  let returnFocus: HTMLButtonElement | null = null;
+  let returnFocus: HTMLElement | null = null;
   let viewerSVG: SVGSVGElement | null = null;
   let geometry: SVGGeometry = { x: 0, y: 0, width: 1, height: 1 };
   let scale = 1;
@@ -535,15 +562,24 @@ function createMermaidViewer(): MermaidViewer | null {
         showSVG(svg, false);
       }
     },
+    release(block: HTMLPreElement) {
+      if (sourceBlock !== block || !dialog.open) return;
+      // The opener goes away with the drawing, so focus returns to the block.
+      block.tabIndex = -1;
+      block.addEventListener("blur", () => block.removeAttribute("tabindex"), { once: true });
+      returnFocus = block;
+      closeViewer();
+    },
   };
 }
 
 try {
   if (!catalog || !mermaidCatalog) throw new Error("theme catalog is unavailable");
   const palettes = mermaidCatalog;
-  const { default: mermaid } = (await import(mermaidModuleURL)) as {
-    default: MermaidAPI;
-  };
+  // Mermaid 13 starts its own run() before initialize() can turn that off when
+  // the module arrives after the document has loaded. It skips marked blocks.
+  for (const diagram of diagrams) diagram.setAttribute("data-processed", "true");
+  const { default: mermaid, createMermaid } = (await import(mermaidModuleURL)) as MermaidModule;
   let queue = Promise.resolve();
   const preparations = new Map<string, Promise<void>>();
 
@@ -559,6 +595,7 @@ try {
     if (!variables) return Promise.resolve();
     const task = queue.then(async () => {
       if (themePrepared(key)) return;
+      const pageWidth = document.body.clientWidth;
       try {
         mermaid.initialize({
           startOnLoad: false,
@@ -570,17 +607,40 @@ try {
           secure: ["theme", "themeVariables", "themeCSS", "darkMode"],
           theme: "base",
           themeVariables: variables,
-          // Our palettes target the classic look; Mermaid 12 defaults to neo.
-          // Layout stays Mermaid's per-diagram default, so mindmaps keep theirs.
+          // Our palettes target the classic look. Mermaid 13 always draws it and
+          // ignores this value, but documents can keep a stored mermaid_url for
+          // Mermaid 12, which defaults to neo. Layout stays Mermaid's
+          // per-diagram default, so mindmaps keep theirs.
           look: "classic",
+          // Mermaid 13 draws HTML labels only when asked. Earlier releases
+          // ignore this key, so their output does not change.
+          html: { labels: true },
+          // Mermaid 13 lays a Gantt chart out 1200 px wide on every screen, so
+          // its text would shrink with the chart on a narrow one. Earlier
+          // releases read this key too, but fit the chart to the page without it.
+          ...(createMermaid && pageWidth > 0 && pageWidth < 1200
+            ? { gantt: { useWidth: pageWidth } }
+            : {}),
+          // Mermaid 13 keeps only the first three by default. These are the
+          // schemes that earlier releases kept under strict security.
+          linkSchemes: [
+            "http",
+            "https",
+            "mailto",
+            "ftp",
+            "ftps",
+            "tel",
+            "callto",
+            "sms",
+            "cid",
+            "xmpp",
+            "matrix",
+          ],
         });
       } catch (error) {
         failedVariants.forEach((failures, index) => {
           failures.add(key);
-          if (variants[index].size === 0) {
-            diagrams[index].textContent = sources[index];
-            diagrams[index].classList.add("mermaid-failed");
-          }
+          if (variants[index].size === 0) showSource(index);
         });
         console.warn(`airplan: Mermaid ${themeID} initialization failed`, error);
         return;
@@ -593,16 +653,14 @@ try {
             source,
           );
           variants[index].set(key, rendered);
-          const diagram = diagrams[index];
-          diagram.classList.add("mermaid-rendered");
-          diagram.classList.remove("mermaid-failed");
+          // The browser drops scroll anchoring for a block whose box changes in
+          // the same step as its content, so style it before showVariant runs.
+          const { classList } = diagrams[index];
+          if (!classList.contains("mermaid-failed")) classList.add("mermaid-rendered");
           if (!viewer) viewer = createMermaidViewer();
         } catch (error) {
           failedVariants[index].add(key);
-          if (variants[index].size === 0) {
-            diagrams[index].textContent = source;
-            diagrams[index].classList.add("mermaid-failed");
-          }
+          if (variants[index].size === 0) showSource(index);
           console.warn(`airplan: Mermaid ${themeID} diagram ${index + 1} rendering failed`, error);
         }
       }
@@ -620,7 +678,7 @@ try {
     const request = show ? requestGuard.next() : 0;
     await renderTheme(themeID);
     if (show && requestGuard.isCurrent(request) && visibleTheme === themeID && !printActive) {
-      showTheme(themeID);
+      showScreenTheme();
     }
   }
   prepareTheme = requestTheme;
@@ -644,12 +702,9 @@ try {
   for (const themeID of pendingThemes) await renderTheme(themeID);
   pendingThemes.clear();
   await renderTheme(visibleTheme);
-  if (printActive) showTheme(printThemeKey);
-  else restoreScreenTheme();
+  if (printActive) showPrintTheme();
+  else showScreenTheme();
 } catch (error) {
-  diagrams.forEach((diagram, index) => {
-    diagram.textContent = sources[index];
-    diagram.classList.add("mermaid-failed");
-  });
+  diagrams.forEach((_diagram, index) => showSource(index));
   console.warn("airplan: Mermaid rendering failed", error);
 }

@@ -30,7 +30,7 @@ func TestUpdateMinimumAge(t *testing.T) {
 		{"one nanosecond too new", now.Add(-72*time.Hour + time.Nanosecond), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			withManifest(t, `{"package":"mermaid","version":"11.15.0",`+
+			withManifest(t, `{"package":"@mermaid-js/mermaid-max","version":"11.15.0",`+
 				`"released_at":"2026-06-01T00:00:00Z"}`)
 			probed := false
 			client := &http.Client{Transport: roundTripFunc(
@@ -98,7 +98,7 @@ func TestUpdateFailsClosedOnIncompleteRegistry(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			withManifest(t, `{"package":"mermaid","version":"11.15.0",`+
+			withManifest(t, `{"package":"@mermaid-js/mermaid-max","version":"11.15.0",`+
 				`"released_at":"2026-06-01T00:00:00Z"}`)
 			err := update(now, registryClient(tc.body),
 				options{dryRun: true, major: majorFail})
@@ -109,8 +109,44 @@ func TestUpdateFailsClosedOnIncompleteRegistry(t *testing.T) {
 	}
 }
 
+func TestUpdateRequestsScopedPackageMetadata(t *testing.T) {
+	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
+	withManifest(t, `{"package":"@mermaid-js/mermaid-max","version":"11.15.0",`+
+		`"released_at":"2026-06-01T00:00:00Z"}`)
+	requested := ""
+	client := &http.Client{Transport: roundTripFunc(
+		func(req *http.Request) (*http.Response, error) {
+			requested = req.URL.String()
+			return nil, errors.New("stop after the registry request")
+		},
+	)}
+	if err := update(now, client, options{dryRun: true, major: majorFail}); err == nil {
+		t.Fatal("registry failure was ignored")
+	}
+	want := "https://registry.npmjs.org/@mermaid-js/mermaid-max"
+	if requested != want {
+		t.Fatalf("registry URL = %q, want %q", requested, want)
+	}
+}
+
+func TestUpdateRejectsOtherPackageBeforeRegistryAccess(t *testing.T) {
+	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
+	withManifest(t, `{"package":"mermaid","version":"11.15.0",`+
+		`"released_at":"2026-06-01T00:00:00Z"}`)
+	client := &http.Client{Transport: roundTripFunc(
+		func(req *http.Request) (*http.Response, error) {
+			t.Errorf("requested %s for an unexpected package", req.URL)
+			return nil, errors.New("unexpected request")
+		},
+	)}
+	err := update(now, client, options{dryRun: true, major: majorFail})
+	if err == nil || !strings.Contains(err.Error(), `package "mermaid"`) {
+		t.Fatalf("error = %v, want manifest package rejection", err)
+	}
+}
+
 func TestRequirePackageVersion(t *testing.T) {
-	matching := []byte(`{"devDependencies":{"mermaid":"11.16.1"}}`)
+	matching := []byte(`{"devDependencies":{"@mermaid-js/mermaid-max":"11.16.1"}}`)
 	if err := requirePackageVersion(matching, "11.16.1"); err != nil {
 		t.Fatal(err)
 	}
@@ -120,7 +156,7 @@ func TestRequirePackageVersion(t *testing.T) {
 }
 
 func TestReplacePackageVersion(t *testing.T) {
-	original := []byte("{\n  \"devDependencies\": {\n    \"mermaid\": \"11.16.1\"\n  }\n}\n")
+	original := []byte("{\n  \"devDependencies\": {\n    \"@mermaid-js/mermaid-max\": \"11.16.1\"\n  }\n}\n")
 	got, err := replacePackageVersion(original, "11.16.1", "11.17.0")
 	if err != nil {
 		t.Fatal(err)
@@ -133,7 +169,7 @@ func TestReplacePackageVersion(t *testing.T) {
 
 func TestUpdateSelectsEligibleReleaseBehindTooNewLatest(t *testing.T) {
 	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
-	withManifest(t, `{"package":"mermaid","version":"11.14.0",`+
+	withManifest(t, `{"package":"@mermaid-js/mermaid-max","version":"11.14.0",`+
 		`"released_at":"2026-06-01T00:00:00Z"}`)
 	probedURL := ""
 	client := &http.Client{Transport: roundTripFunc(
@@ -160,7 +196,7 @@ func TestUpdateSelectsEligibleReleaseBehindTooNewLatest(t *testing.T) {
 	if err := update(now, client, options{dryRun: true, major: majorFail}); err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(probedURL, "mermaid@11.15.0/") {
+	if !strings.Contains(probedURL, "/npm/@mermaid-js/mermaid-max@11.15.0/") {
 		t.Fatalf("probed URL = %q, want eligible 11.15.0", probedURL)
 	}
 }
@@ -200,7 +236,7 @@ func TestUpdateNewerMajorPolicy(t *testing.T) {
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			withManifest(t, `{"package":"mermaid","version":"`+tc.current+`",`+
+			withManifest(t, `{"package":"@mermaid-js/mermaid-max","version":"`+tc.current+`",`+
 				`"released_at":"2026-06-01T00:00:00Z"}`)
 			probedURL := ""
 			client := registryProbeClient(
@@ -219,8 +255,8 @@ func TestUpdateNewerMajorPolicy(t *testing.T) {
 			}
 			wantURL := ""
 			if tc.wantProbe != "" {
-				wantURL = "https://cdn.jsdelivr.net/npm/mermaid@" + tc.wantProbe +
-					"/dist/mermaid.esm.min.mjs"
+				wantURL = "https://cdn.jsdelivr.net/npm/@mermaid-js/mermaid-max@" +
+					tc.wantProbe + "/dist/mermaid-max.esm.min.mjs"
 			}
 			if probedURL != wantURL {
 				t.Fatalf("probed URL = %q, want %q", probedURL, wantURL)
@@ -232,7 +268,7 @@ func TestUpdateNewerMajorPolicy(t *testing.T) {
 func TestUpdateFailWritesSameMajorBeforeReportingMajor(t *testing.T) {
 	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
 	eligibleAt := now.Add(-72 * time.Hour).Format(time.RFC3339Nano)
-	withManifest(t, `{"package":"mermaid","version":"11.14.0",`+
+	withManifest(t, `{"package":"@mermaid-js/mermaid-max","version":"11.14.0",`+
 		`"released_at":"2026-06-01T00:00:00Z"}`)
 	probedURL := ""
 	client := registryProbeClient(
@@ -259,7 +295,7 @@ func TestUpdateFailedApplyStillReportsMajor(t *testing.T) {
 	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
 	eligibleAt := now.Add(-72 * time.Hour).Format(time.RFC3339Nano)
 	tooNewAt := now.Add(-24 * time.Hour).Format(time.RFC3339Nano)
-	withManifest(t, `{"package":"mermaid","version":"11.14.0",`+
+	withManifest(t, `{"package":"@mermaid-js/mermaid-max","version":"11.14.0",`+
 		`"released_at":"2026-06-01T00:00:00Z"}`)
 	probedURL := ""
 	client := registryProbeClient(
@@ -282,7 +318,7 @@ func TestUpdateFailedApplyStillReportsMajor(t *testing.T) {
 func TestUpdateIgnoresWithdrawnReleases(t *testing.T) {
 	now := time.Date(2026, 7, 11, 12, 0, 0, 0, time.UTC)
 	eligibleAt := now.Add(-72 * time.Hour).Format(time.RFC3339Nano)
-	withManifest(t, `{"package":"mermaid","version":"11.14.0",`+
+	withManifest(t, `{"package":"@mermaid-js/mermaid-max","version":"11.14.0",`+
 		`"released_at":"2026-06-01T00:00:00Z"}`)
 	probedURL := ""
 	// 11.16.0 and 12.0.0 keep eligible timestamps after being withdrawn.
@@ -296,7 +332,7 @@ func TestUpdateIgnoresWithdrawnReleases(t *testing.T) {
 	if err := update(now, client, options{dryRun: true, major: majorFail}); err != nil {
 		t.Fatalf("withdrawn release was reported: %v", err)
 	}
-	if !strings.Contains(probedURL, "mermaid@11.15.0/") {
+	if !strings.Contains(probedURL, "/npm/@mermaid-js/mermaid-max@11.15.0/") {
 		t.Fatalf("probed URL = %q, want published 11.15.0", probedURL)
 	}
 }
@@ -414,7 +450,7 @@ func withManifest(t *testing.T, contents string) {
 		t.Fatal(err)
 	}
 	packageJSON := fmt.Sprintf(
-		"{\n  \"devDependencies\": {\n    \"mermaid\": %q\n  }\n}\n",
+		"{\n  \"devDependencies\": {\n    \"@mermaid-js/mermaid-max\": %q\n  }\n}\n",
 		current.Version,
 	)
 	if err := os.WriteFile(filepath.Join(dir, packageJSONPath),
