@@ -279,10 +279,11 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   10 px for other pointers, or when a second pointer lands. The canvas then
   cancels the click that ends the pan. Pointer moves and releases are handled
   on the window, so a press ends even outside the canvas or on a link that a
-  theme swap removed, and a move without a pressed button counts as a release. The viewer closes before a fragment link scrolls the
-  page and does not refocus its opener, which would scroll it back. The
-  opening view on phones reads the first `.node` or `.mindmap-node` of the
-  fitted clone, which is the first node in the source in Mermaid 11 to 13.
+  theme swap removed, and a move without a pressed button counts as a release.
+  The viewer closes before a fragment link scrolls the page and does not
+  refocus its opener, which would scroll it back. The opening view on phones
+  reads the first `.node` or `.mindmap-node` of the fitted clone, which is the
+  first node in the source in Mermaid 11 to 13.
   Pointer-opened viewers suppress Safari's keyboard-only canvas focus ring
   until keyboard input resumes. It keeps an open clone synchronized with theme
   swaps while retaining its view. The pin manifest under `internal/deps`

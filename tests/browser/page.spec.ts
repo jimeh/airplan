@@ -4610,6 +4610,26 @@ test("Mermaid viewer ends a press on a link wherever it is released", async ({
   expect((await viewer.viewBox())[0] - fitted[0]).toBeCloseTo(-10);
   await page.mouse.up();
 
+  // Dragging back to where the press began still moves the fitted diagram.
+  await page.mouse.move(600, 500);
+  await page.mouse.down();
+  await page.mouse.move(400, 500);
+  await page.keyboard.press("0");
+  await page.mouse.move(600, 500);
+  await page.mouse.up();
+  const viewCenter = async () => {
+    const [x, , width] = await viewer.viewBox();
+    return x + width / 2;
+  };
+  const draggedCenter = await viewCenter();
+  expect(draggedCenter - (fitted[0] + fitted[2] / 2)).toBeCloseTo(-200);
+  const viewport = page.viewportSize()!;
+  await page.setViewportSize({ ...viewport, width: viewport.width - 200 });
+  await expect.poll(async () => (await viewer.viewBox())[2]).toBeCloseTo(fitted[2] - 200);
+  expect(await viewCenter()).toBeCloseTo(draggedCenter);
+  await page.setViewportSize(viewport);
+  await expect.poll(async () => (await viewer.viewBox())[2]).toBeCloseTo(fitted[2]);
+
   const beforeNext = await viewer.viewBox();
   await page.mouse.move(600, 500);
   await page.mouse.down();
@@ -4670,6 +4690,35 @@ test("Mermaid viewer taps open links while touch drags and pinches do not", asyn
     await touch("touchMove", [left]);
     await expect.poll(() => viewStart(1)).toBeCloseTo(pinchedY);
     await touch("touchEnd", [left]);
+    await expect(viewer.canvas).not.toHaveClass(/mermaid-canvas-panning/);
+    expect(await viewer.cancelledClicks()).not.toContain(false);
+    await expect(page).toHaveURL(`${baseURL}/`);
+
+    // A finger that moves a little before the second one lands does not make
+    // the pinch jump.
+    await page.keyboard.press("0");
+    const viewWidth = async () => (await viewer.viewBox())[2];
+    const fittedWidth = await viewWidth();
+    const first = { id: 1, ...(await centerOf(viewer.links.first())) };
+    const moved = { ...first, x: first.x + 9 };
+    const second = { id: 2, x: moved.x + 60, y: first.y };
+    await touch("touchStart", [first]);
+    await touch("touchMove", [moved]);
+    await touch("touchStart", [moved, second]);
+    await touch("touchMove", [moved, { ...second, x: moved.x + 66 }]);
+    await expect.poll(viewWidth).toBeCloseTo(fittedWidth / 1.1);
+    await touch("touchEnd", []);
+    await expect(viewer.canvas).not.toHaveClass(/mermaid-canvas-panning/);
+
+    // A touch joins a mouse press instead of replacing it.
+    const pressed = await centerOf(viewer.links.first());
+    await page.mouse.move(pressed.x, pressed.y);
+    await page.mouse.down();
+    await touch("touchStart", [{ id: 1, x: pressed.x + 100, y: pressed.y }]);
+    await page.mouse.move(pressed.x - 30, pressed.y);
+    await expect.poll(viewWidth).toBeCloseTo(fittedWidth / 1.1 / 1.3);
+    await page.mouse.up();
+    await touch("touchEnd", []);
     await expect(viewer.canvas).not.toHaveClass(/mermaid-canvas-panning/);
     expect(await viewer.cancelledClicks()).not.toContain(false);
     await expect(page).toHaveURL(`${baseURL}/`);

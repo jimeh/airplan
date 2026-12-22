@@ -365,7 +365,7 @@ function createMermaidViewer(): MermaidViewer | null {
   let panY = 0;
   const activePointers = new Map<
     number,
-    { x: number; y: number; startX: number; startY: number }
+    { type: string; x: number; y: number; startX: number; startY: number; moved: boolean }
   >();
   // False while a press on a link may still turn out to be a click. It keeps its
   // value after the last pointer lifts, for the click that follows.
@@ -642,12 +642,17 @@ function createMermaidViewer(): MermaidViewer | null {
   });
   canvas.addEventListener("pointerdown", (event) => {
     if (event.button !== 0) return;
-    // A primary pointer is the first one down, so any other was released unseen.
-    if (event.isPrimary) endGesture();
+    const { pointerType: type, clientX: x, clientY: y } = event;
+    // A primary pointer is the first of its type to go down, so any other of
+    // that type was released unseen.
+    if (event.isPrimary) {
+      for (const [pointerId, pointer] of activePointers) {
+        if (pointer.type === type) releasePointer({ pointerId });
+      }
+    }
     if (activePointers.size >= 2) return;
     if (activePointers.size === 0) panning = false;
-    const { clientX: x, clientY: y } = event;
-    activePointers.set(event.pointerId, { x, y, startX: x, startY: y });
+    activePointers.set(event.pointerId, { type, x, y, startX: x, startY: y, moved: false });
     canvas.classList.add("mermaid-canvas-pointer-focus");
     // A captured pointer clicks the canvas instead of the link under it.
     if (activePointers.size === 2 || !closestLink(event.target)) beginPanning();
@@ -664,16 +669,19 @@ function createMermaidViewer(): MermaidViewer | null {
       return;
     }
     const slop = event.pointerType === "mouse" ? 4 : 10;
-    const moved = Math.hypot(event.clientX - pointer.startX, event.clientY - pointer.startY) > slop;
-    if (!panning && !moved) return;
-    const deltaX = event.clientX - pointer.x;
-    const deltaY = event.clientY - pointer.y;
-    pointer.x = event.clientX;
-    pointer.y = event.clientY;
+    const { clientX: x, clientY: y } = event;
+    const { startX, startY } = pointer;
+    pointer.moved ||= Math.hypot(x - startX, y - startY) > slop;
+    // The first pan makes up for the moves that could still have been a click.
+    const deltaX = x - (panning ? pointer.x : startX);
+    const deltaY = y - (panning ? pointer.y : startY);
+    pointer.x = x;
+    pointer.y = y;
+    if (!panning && !pointer.moved) return;
     if (activePointers.size === 1) {
       if (!panning) beginPanning();
       // A press that trembles does not count as moving the diagram.
-      if (moved) automaticView = null;
+      if (pointer.moved) automaticView = null;
       panX -= deltaX / scale;
       panY -= deltaY / scale;
       applyViewBox();
@@ -697,10 +705,10 @@ function createMermaidViewer(): MermaidViewer | null {
     pinchMidpointX = nextMidpointX;
     pinchMidpointY = nextMidpointY;
   });
-  function releasePointer(event: PointerEvent) {
-    if (!activePointers.delete(event.pointerId)) return;
+  function releasePointer({ pointerId }: Pick<PointerEvent, "pointerId">) {
+    if (!activePointers.delete(pointerId)) return;
     try {
-      canvas.releasePointerCapture(event.pointerId);
+      canvas.releasePointerCapture(pointerId);
     } catch {}
     if (activePointers.size === 0) endGesture();
   }
