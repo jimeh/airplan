@@ -1,6 +1,6 @@
 # airplan — Tool Specification
 
-**Spec version: 0.70.0**
+**Spec version: 0.71.0**
 
 Semantic versioning, applied to the spec itself: while below 1.0,
 **minor** covers observable behavior changes — including breaking
@@ -321,13 +321,15 @@ described below.
   loads Mermaid only when such a block exists and external assets are allowed,
   using an exact pinned ECMAScript module URL, strict security, explicit
   rendering, and `theme: "base"` with explicit variables derived from the
-  resolved Airplan theme. It requests Mermaid's classic look, which takes effect
-  in releases that offer a choice of look. Layout follows the loaded Mermaid
-  release's default for each diagram type; a custom `mermaid_url` may load
-  another release. Diagram configuration may override the look and layout but
-  not Mermaid's secure keys. Labels may contain HTML, which Mermaid sanitizes.
-  A label that also holds math or an icon name keeps basic text formatting such
-  as `<b>`, but Mermaid 13 shows its other tags as text.
+  resolved Airplan theme. In dark themes these include the section colors
+  described under "Theme catalog" in §7, which mindmap, kanban, timeline, radar,
+  treemap, and Venn diagrams share. It requests Mermaid's classic look, which
+  takes effect in releases that offer a choice of look. Layout follows the
+  loaded Mermaid release's default for each diagram type; a custom `mermaid_url`
+  may load another release. Diagram configuration may override the look and
+  layout but not Mermaid's secure keys. Labels may contain HTML, which Mermaid
+  sanitizes. A label that also holds math or an icon name keeps basic text
+  formatting such as `<b>`, but Mermaid 13 shows its other tags as text.
   Diagram links keep the `http`, `https`, `mailto`, `ftp`, `ftps`, `tel`,
   `callto`, `sms`, `cid`, `xmpp`, and `matrix` schemes; script and data links
   are never active. On a page narrower than 1200 CSS pixels, a Gantt chart is
@@ -2161,6 +2163,18 @@ order plus both defaults are SHA-256 hashed for render provenance. Built-in
 pages embed semantic CSS and lightweight browser metadata only for that
 immutable selection. Mermaid palettes are embedded only on documents that
 contain Mermaid, and cover the selection plus an internal fixed print palette.
+For a theme with variant `dark`, the Mermaid palette also sets 12 distinct
+section colors derived from the theme's semantic colors. Section labels have a
+contrast of at least 4.5:1 on every section color. Section colors, which also
+draw connecting lines, have a contrast of at least 3:1 against `background` and
+`surface` where the page color leaves room for that, readable labels, and
+distinct sections. `solarized-dark` and custom themes with a gray page can fall
+below 3:1.
+Mermaid draws some parts, such as timeline events, in a lighter or darker shade
+of a section color, where contrast can differ. Radar charts draw their rings
+faintly in the theme's `border` color so that the curves stand out. Themes with
+variant `light` and the print palette leave section colors and radar rings to
+Mermaid.
 Under `@media print`, page tokens, syntax, and prepared Mermaid output
 are always GitHub Light regardless of mode, slot assignments, or custom themes.
 

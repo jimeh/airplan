@@ -3,7 +3,7 @@
 How _our_ implementation of [SPEC.md](SPEC.md) is built: language,
 dependencies, code structure, repo deliverables, phasing, and
 testing. Behavior is defined exclusively by the spec; nothing here
-may contradict it. Targets spec version 0.70.0.
+may contradict it. Targets spec version 0.71.0.
 
 ---
 
@@ -252,6 +252,18 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   11 and 12 also read that key but already fit the page. Other settings that
   only one Mermaid major reads stay in place because an upgraded document
   keeps its stored module URL.
+  For dark themes, `mermaid_colors.go` also derives the `cScale*` and `venn*`
+  section colors, because Mermaid's dark mode darkens its own to black. All 12
+  fills share one luminance, chosen from the page and label contrast limits. It
+  is above the page's luminance, or below it or between `background` and
+  `surface` when a gray page leaves no room above. A floor keeps kanban columns,
+  which Mermaid darkens further, from turning black. The
+  theme's semantic colors come first, and the remaining slots take the hues
+  farthest from them in OKLab, with limited chroma so that blues do not glare.
+  The colors are computed from the tokens rather than stored in the theme, so
+  the catalog digest does not change. Before version 13, Mermaid draws kanban
+  column titles in `textColor`, so `themeCSS` gives them the section label color
+  when the module does not export `createMermaid`.
   Theme-ID caches, a latest-request guard, and per-theme failures make lazy
   switching race-safe while the synchronous print path uses prepared output.
   After successful rendering that

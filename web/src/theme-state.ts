@@ -9,8 +9,8 @@ export interface BrowserTheme {
 }
 
 export interface MermaidThemeCatalog {
-  themes: Record<string, Record<string, string | boolean>>;
-  print: Record<string, string | boolean>;
+  themes: Record<string, Record<string, unknown>>;
+  print: Record<string, unknown>;
 }
 
 export interface ThemeCatalog {
