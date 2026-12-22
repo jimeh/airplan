@@ -1611,11 +1611,6 @@ svg[id^="airplan-mermaid-"] code, .html-label code {
   padding: 0;
 }
 
-pre.mermaid.mermaid-failed {
-  display: block;
-  color: var(--muted);
-}
-
 .mermaid-open {
   position: absolute;
   z-index: 1;

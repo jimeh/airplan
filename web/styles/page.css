@@ -1334,11 +1334,6 @@ svg[id^="airplan-mermaid-"] code,
   padding: 0;
 }
 
-pre.mermaid.mermaid-failed {
-  display: block;
-  color: var(--muted);
-}
-
 .mermaid-open {
   position: absolute;
   top: 0.5rem;
