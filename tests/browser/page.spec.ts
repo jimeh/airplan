@@ -36,6 +36,7 @@ export default {
     globalThis.__airplanMermaidOptions = config;
     theme = config.themeVariables.airplanTheme;
     themeVariables = config.themeVariables;
+    (globalThis.__airplanMermaidThemeCSS ||= {})[theme] = config.themeCSS ?? null;
   },
   async render(id, source) {
     const name = theme;
@@ -3998,6 +3999,37 @@ test("Mermaid gets a Gantt width only from version 13 on a narrow page", async (
       pageWidth: document.body.clientWidth,
     }));
     expect(gantt).toEqual(narrow ? { useWidth: pageWidth } : undefined);
+  }
+});
+
+test("kanban titles get the section label color only before Mermaid 13 in dark themes", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers Mermaid's options");
+  for (const [exports, dark] of [
+    ["", expect.stringMatching(/\.cluster-label span \{ color: #[0-9a-f]{6}; \}$/)],
+    ["export const createMermaid = () => ({});", null],
+  ] as const) {
+    await page.unroute(mermaidURL);
+    await page.route(mermaidURL, (route) =>
+      route.fulfill({
+        body: `${mermaidModule}\n${exports}`,
+        contentType: "text/javascript; charset=utf-8",
+      }),
+    );
+    await page.goto(baseURL);
+    await expect
+      .poll(() =>
+        page.evaluate(
+          () =>
+            (
+              globalThis as typeof globalThis & {
+                __airplanMermaidThemeCSS?: Record<string, string | null>;
+              }
+            ).__airplanMermaidThemeCSS,
+        ),
+      )
+      .toEqual({ "github-light": null, "github-dark": dark });
   }
 });
 

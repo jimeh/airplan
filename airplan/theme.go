@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"html/template"
+	"maps"
 	"regexp"
 	"sort"
 	"strconv"
@@ -518,7 +519,7 @@ func syntaxStyle(theme Theme) (*chroma.Style, error) {
 func mermaidVariables(theme Theme) map[string]any {
 	t := theme.Tokens
 	background := compositeHex(t.Background, t.Background)
-	return map[string]any{
+	variables := map[string]any{
 		"airplanTheme": theme.ID,
 		"background":   background, "darkMode": theme.Variant == ThemeVariantDark,
 		"primaryColor": mixHex(t.Accent, background, 18), "primaryTextColor": compositeHex(t.Foreground, background), "primaryBorderColor": compositeHex(t.Border, background),
@@ -529,6 +530,10 @@ func mermaidVariables(theme Theme) map[string]any {
 		"archGroupBorderColor": compositeHex(t.Muted, background),
 		"fontFamily":           `-apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif`,
 	}
+	if theme.Variant == ThemeVariantDark {
+		maps.Copy(variables, mermaidSectionVariables(t))
+	}
+	return variables
 }
 
 // ThemeRecipe is the render-provenance identity introduced by marker v5.

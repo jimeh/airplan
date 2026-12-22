@@ -607,6 +607,14 @@ try {
           secure: ["theme", "themeVariables", "themeCSS", "darkMode"],
           theme: "base",
           themeVariables: variables,
+          // Before Mermaid 13, kanban column titles use textColor, which can be
+          // unreadable on a dark theme's section colors. Mermaid 13 picks a
+          // readable title color itself and has no themeCSS.
+          ...(!createMermaid && variables.cScaleLabel0
+            ? {
+                themeCSS: `[class*="section-"] .cluster-label span { color: ${variables.cScaleLabel0}; }`,
+              }
+            : {}),
           // Our palettes target the classic look. Mermaid 13 always draws it and
           // ignores this value, but documents can keep a stored mermaid_url for
           // Mermaid 12, which defaults to neo. Layout stays Mermaid's

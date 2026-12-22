@@ -504,6 +504,9 @@ try {
           secure: ["theme", "themeVariables", "themeCSS", "darkMode"],
           theme: "base",
           themeVariables: variables,
+          ...!createMermaid && variables.cScaleLabel0 ? {
+            themeCSS: `[class*="section-"] .cluster-label span { color: ${variables.cScaleLabel0}; }`
+          } : {},
           look: "classic",
           html: { labels: true },
           ...createMermaid && pageWidth > 0 && pageWidth < 1200 ? { gantt: { useWidth: pageWidth } } : {},

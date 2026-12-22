@@ -86,6 +86,8 @@ config:
 kanban
   todo[Todo]
     card[Write the plan]@{ ticket: 2038 }
+  done[Done]
+    shipped[Ship the fix]
 ```
 
 ## Gantt chart

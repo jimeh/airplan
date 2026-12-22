@@ -364,6 +364,53 @@ test("Mermaid features render, icon names show as written, and unsafe content is
   expect(problems).toEqual([]);
 });
 
+test("dark themes draw distinct, readable mindmap branches and kanban columns", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-dark", "one project covers dark section colors");
+
+  // Its foreground and light surface leave the least room for contrast.
+  await page.addInitScript(() => localStorage.setItem("airplan-dark-theme", "solarized-dark"));
+  await routeMermaidRuntime(page);
+  await page.goto(`${baseURL}/features`);
+
+  for (const [diagram, sections, shape] of [
+    ["mindmap", ".mindmap-node:not(.section-root)", ".node-bkg"],
+    ["kanban", ".cluster", "rect"],
+  ] as const) {
+    const graphic = page.locator(`pre.mermaid > svg[aria-roledescription="${diagram}"]`);
+    await expect(graphic).toHaveId(/solarized-dark/);
+    const colors = await graphic.locator(sections).evaluateAll((elements, shape) => {
+      const context = document.createElement("canvas").getContext("2d")!;
+      const rendered = (color: string) => {
+        context.fillStyle = color;
+        context.fillRect(0, 0, 1, 1);
+        const channels = Array.from(context.getImageData(0, 0, 1, 1).data.slice(0, 3));
+        const [r, g, b] = channels.map((value) => {
+          const channel = value / 255;
+          return channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+        });
+        return { channels, luminance: 0.2126 * r + 0.7152 * g + 0.0722 * b };
+      };
+      return elements.map((element) => {
+        const fill = rendered(getComputedStyle(element.querySelector(shape)!).fill);
+        // A label with an icon name is SVG text instead of HTML.
+        const text = element.querySelector(".nodeLabel, text")!;
+        const style = getComputedStyle(text);
+        const label = rendered(text instanceof SVGElement ? style.fill : style.color);
+        const [low, high] = [fill.luminance, label.luminance].sort((a, b) => a - b);
+        return { contrast: (high + 0.05) / (low + 0.05), fill: fill.channels.join() };
+      });
+    }, shape);
+    expect(colors, diagram).toHaveLength(2);
+    expect(new Set(colors.map(({ fill }) => fill)).size, diagram).toBe(2);
+    for (const { contrast, fill } of colors) {
+      expect(fill, diagram).not.toBe("0,0,0");
+      expect(contrast, `${diagram} label on ${fill}`).toBeGreaterThanOrEqual(4.5);
+    }
+  }
+});
+
 test("a Gantt chart keeps its text size on a narrow screen", async ({ page }, testInfo) => {
   test.skip(testInfo.project.name !== "narrow-light", "the layout depends on a narrow page");
 
