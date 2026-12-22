@@ -586,7 +586,11 @@ function createMermaidViewer() {
   }
   window.addEventListener("pointerup", releasePointer);
   window.addEventListener("pointercancel", releasePointer);
-  window.addEventListener("blur", endGesture);
+  window.addEventListener("blur", () => {
+    if (activePointers.size > 0)
+      panning = true;
+    endGesture();
+  });
   canvas.addEventListener("dragstart", (event) => event.preventDefault());
   canvas.addEventListener("click", (event) => {
     if (panning && event.detail > 0)

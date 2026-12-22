@@ -4581,6 +4581,16 @@ test("Mermaid viewer ends a press on a link wherever it is released", async ({
   await page.mouse.up();
   await expectIdle();
 
+  // Switching windows with the button held ends the press, so it is no click.
+  press = await centerOf(viewer.links.first());
+  await page.mouse.move(press.x, press.y);
+  await page.mouse.down();
+  await page.evaluate(() => window.dispatchEvent(new Event("blur")));
+  await page.mouse.move(press.x + 20, press.y);
+  await page.mouse.move(press.x, press.y);
+  await page.mouse.up();
+  await expectIdle();
+
   // A menu or another window takes the release, so the next move has no button.
   const session = await page.context().newCDPSession(page);
   for (const link of [viewer.links.first(), viewer.canvas]) {
