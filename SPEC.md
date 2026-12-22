@@ -332,9 +332,11 @@ described below.
   `callto`, `sms`, `cid`, `xmpp`, and `matrix` schemes; script and data links
   are never active. On a page narrower than 1200 CSS pixels, a Gantt chart is
   laid out at the page width so that its text stays readable. The built-in page
-  registers no icon packs, so Mermaid 13 shows a label icon such as `fa:fa-car`
-  by its name, as written, and an icon outside a label by its name, a
-  placeholder, or an empty frame. At startup it serially renders and caches only
+  registers no icon packs. Mermaid 13 shows a label icon that it cannot resolve,
+  such as `fa:fa-car`, by its name as written. Outside a label, such an icon
+  shows as its name, a placeholder, an empty frame, or an empty space. Icons
+  built into Mermaid, such as `cloud` in an architecture diagram, are drawn. At
+  startup it serially renders and caches only
   the themes assigned to the two mode slots plus a fixed GitHub Light print
   result; newly selected themes are rendered lazily and stale asynchronous
   results are ignored. A failed theme retains the last valid SVG, or readable
