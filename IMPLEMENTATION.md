@@ -245,17 +245,13 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   ELK, math, hand-drawn, and HTML-label support from its own chunks when a
   diagram needs them; the standard Mermaid 13 package leaves them out. Blocks
   are marked `data-processed` before the import so that Mermaid's own startup
-  run skips them. When Mermaid warns that it could not draw an icon, the script
-  renders the same source again on a separate `createMermaid()` instance whose
-  icon packs hold a blank icon for every name in it. The source is not rewritten,
-  because an icon name can also be part of an ID or a URL. The first render is
-  kept when the second one fails or brings a new kind of warning. `bindFunctions`
-  fills HTML labels before the viewer clones the SVG. A binding error shows that
-  diagram's source but keeps the cached render, so what is shown depends only on
-  the requested theme. The Gantt width is set only when the module exports
-  `createMermaid`, because Mermaid 11 and 12 also read that key but already fit
-  the page. Other settings that only one Mermaid major reads stay in
-  place because an upgraded document keeps its stored module URL.
+  run skips them. `bindFunctions` fills HTML labels before the viewer clones
+  the SVG. A binding error shows that diagram's source but keeps the cached
+  render, so what is shown depends only on the requested theme. The Gantt
+  width is set only when the module exports `createMermaid`, because Mermaid
+  11 and 12 also read that key but already fit the page. Other settings that
+  only one Mermaid major reads stay in place because an upgraded document
+  keeps its stored module URL.
   Theme-ID caches, a latest-request guard, and per-theme failures make lazy
   switching race-safe while the synchronous print path uses prepared output.
   After successful rendering that

@@ -9,32 +9,18 @@ import { iconDiagramClose, iconDiagramOpen } from "../../airplan/assets/generate
 
 interface MermaidRenderResult {
   bindFunctions?: (element: Element) => void;
-  diagramType?: string;
   svg: string;
-  /** Problems that did not stop the render; absent before Mermaid 13. */
-  warnings?: readonly { code: string }[];
 }
-
-type MermaidOptions = Record<string, unknown>;
 
 interface MermaidAPI {
-  initialize(options: MermaidOptions): void;
+  initialize(options: Record<string, unknown>): void;
   render(id: string, source: string | null): Promise<MermaidRenderResult>;
-}
-
-interface IconPack {
-  name: string;
-  icons: { prefix: string; icons: Record<string, typeof blankIcon> };
-}
-
-interface MermaidInstance extends MermaidAPI {
-  registerIconPacks(packs: readonly IconPack[]): void;
 }
 
 interface MermaidModule {
   default: MermaidAPI;
-  /** Returns an instance with its own options and icon packs; absent before Mermaid 13. */
-  createMermaid?: () => MermaidInstance;
+  /** Absent before Mermaid 13. */
+  createMermaid?: () => MermaidAPI;
 }
 
 interface MermaidViewer {
@@ -587,98 +573,13 @@ function createMermaidViewer(): MermaidViewer | null {
   };
 }
 
-// Diagram types whose labels take icon names such as fa:fa-car. Mermaid shows
-// the name literally in every other type.
-const iconLabelTypes = new Set([
-  "agentflow",
-  "block",
-  "classDiagram",
-  "er",
-  "flowchart-elk",
-  "flowchart-v2",
-  "kanban",
-  "mindmap",
-  "requirement",
-  "stateDiagram",
-  "swimlane",
-  "usecase",
-]);
-
-// Mermaid scales an icon to the height of its text, so this one takes no room.
-const blankIcon = { body: "", width: 0.01, height: 16 };
-
-/** Builds packs that hold a blank icon for every icon name in the source. */
-function blankIconPacks(source: string): IconPack[] {
-  // Names come from the document. Map keys and fromEntries keep one such as
-  // __proto__ an ordinary entry.
-  const packs = new Map<string, Map<string, typeof blankIcon>>();
-  const add = (pack: string, name: string) => {
-    const icons = packs.get(pack) ?? new Map<string, typeof blankIcon>();
-    packs.set(pack, icons.set(name, blankIcon));
-  };
-  for (const [, pack, name] of source.matchAll(/(fa[bklrs]?):fa-([\w-]+)/g)) {
-    add(pack, name);
-    // The name ends earlier when an arrow follows, as in `A --fa:fa-car--> B`.
-    add(pack, name.replace(/--.*$/, ""));
-  }
-  // Icon lines: `::icon(mdi:fire)` or `::icon(mdi mdi-fire)`.
-  for (const [, pack, name] of source.matchAll(/::icon\((?:[^)\n]*\s)?([^\s:)-]+)[:-]([^\s)]+)/g)) {
-    add(pack, name);
-  }
-  // Kanban card metadata: `@{ icon: 'mdi:fire' }`.
-  const metadata = /\bicon["']?\s*:\s*["']?([^\s"':,}]+):([^\s"':,}]+)/g;
-  for (const [, pack, name] of source.matchAll(metadata)) add(pack, name);
-  return Array.from(packs, ([name, icons]) => ({
-    name,
-    icons: { prefix: name, icons: Object.fromEntries(icons) },
-  }));
-}
-
-/**
- * Renders one diagram without the names of icons that Mermaid cannot draw.
- * Airplan registers no icon packs. Mermaid 13 prints an unresolved name, where
- * earlier releases drew nothing. The source stays as written, because an icon
- * name can also be part of an ID or a URL. The second render uses a separate
- * instance that draws every name as a blank icon, so packs that a custom module
- * registered stay as they are. That instance does not have those packs, so one
- * missing icon also removes the diagram's other icons. A new warning means that
- * it also lacks something else the custom module set up, such as a layout or
- * icon support, so the first render is kept.
- */
-async function renderDiagram(
-  { default: mermaid, createMermaid }: MermaidModule,
-  options: MermaidOptions,
-  id: string,
-  source: string | null,
-): Promise<MermaidRenderResult> {
-  const rendered = await mermaid.render(id, source);
-  const { diagramType, warnings } = rendered;
-  if (!createMermaid || !source || !diagramType || !iconLabelTypes.has(diagramType)) {
-    return rendered;
-  }
-  if (!warnings?.some((warning) => warning.code === "ICON_NOT_RENDERED")) return rendered;
-  const packs = blankIconPacks(source);
-  if (packs.length === 0) return rendered;
-  try {
-    const instance = createMermaid();
-    instance.initialize(options);
-    instance.registerIconPacks(packs);
-    const blanked = await instance.render(id, source);
-    const known = new Set(warnings.map((warning) => warning.code));
-    return blanked.warnings?.some((warning) => !known.has(warning.code)) ? rendered : blanked;
-  } catch (error) {
-    console.warn(`airplan: Mermaid icon fallback failed for ${id}`, error);
-    return rendered;
-  }
-}
-
 try {
   if (!catalog || !mermaidCatalog) throw new Error("theme catalog is unavailable");
   const palettes = mermaidCatalog;
   // Mermaid 13 starts its own run() before initialize() can turn that off when
   // the module arrives after the document has loaded. It skips marked blocks.
   for (const diagram of diagrams) diagram.setAttribute("data-processed", "true");
-  const mermaidModule = (await import(mermaidModuleURL)) as MermaidModule;
+  const { default: mermaid, createMermaid } = (await import(mermaidModuleURL)) as MermaidModule;
   let queue = Promise.resolve();
   const preparations = new Map<string, Promise<void>>();
 
@@ -695,48 +596,47 @@ try {
     const task = queue.then(async () => {
       if (themePrepared(key)) return;
       const pageWidth = document.body.clientWidth;
-      const options: MermaidOptions = {
-        startOnLoad: false,
-        securityLevel: "strict",
-        // Without this, a failed render leaves Mermaid's error graphic in
-        // a temporary container appended to body.
-        suppressErrorRendering: true,
-        // Mermaid merges this list with its own secure keys.
-        secure: ["theme", "themeVariables", "themeCSS", "darkMode"],
-        theme: "base",
-        themeVariables: variables,
-        // Our palettes target the classic look. Mermaid 13 always draws it and
-        // ignores this value, but documents can keep a stored mermaid_url for
-        // Mermaid 12, which defaults to neo. Layout stays Mermaid's
-        // per-diagram default, so mindmaps keep theirs.
-        look: "classic",
-        // Mermaid 13 draws HTML labels only when asked. Earlier releases
-        // ignore this key, so their output does not change.
-        html: { labels: true },
-        // Mermaid 13 lays a Gantt chart out 1200 px wide on every screen, so
-        // its text would shrink with the chart on a narrow one. Earlier
-        // releases read this key too, but fit the chart to the page without it.
-        ...(mermaidModule.createMermaid && pageWidth > 0 && pageWidth < 1200
-          ? { gantt: { useWidth: pageWidth } }
-          : {}),
-        // Mermaid 13 keeps only the first three by default. These are the
-        // schemes that earlier releases kept under strict security.
-        linkSchemes: [
-          "http",
-          "https",
-          "mailto",
-          "ftp",
-          "ftps",
-          "tel",
-          "callto",
-          "sms",
-          "cid",
-          "xmpp",
-          "matrix",
-        ],
-      };
       try {
-        mermaidModule.default.initialize(options);
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "strict",
+          // Without this, a failed render leaves Mermaid's error graphic in
+          // a temporary container appended to body.
+          suppressErrorRendering: true,
+          // Mermaid merges this list with its own secure keys.
+          secure: ["theme", "themeVariables", "themeCSS", "darkMode"],
+          theme: "base",
+          themeVariables: variables,
+          // Our palettes target the classic look. Mermaid 13 always draws it and
+          // ignores this value, but documents can keep a stored mermaid_url for
+          // Mermaid 12, which defaults to neo. Layout stays Mermaid's
+          // per-diagram default, so mindmaps keep theirs.
+          look: "classic",
+          // Mermaid 13 draws HTML labels only when asked. Earlier releases
+          // ignore this key, so their output does not change.
+          html: { labels: true },
+          // Mermaid 13 lays a Gantt chart out 1200 px wide on every screen, so
+          // its text would shrink with the chart on a narrow one. Earlier
+          // releases read this key too, but fit the chart to the page without it.
+          ...(createMermaid && pageWidth > 0 && pageWidth < 1200
+            ? { gantt: { useWidth: pageWidth } }
+            : {}),
+          // Mermaid 13 keeps only the first three by default. These are the
+          // schemes that earlier releases kept under strict security.
+          linkSchemes: [
+            "http",
+            "https",
+            "mailto",
+            "ftp",
+            "ftps",
+            "tel",
+            "callto",
+            "sms",
+            "cid",
+            "xmpp",
+            "matrix",
+          ],
+        });
       } catch (error) {
         failedVariants.forEach((failures, index) => {
           failures.add(key);
@@ -748,9 +648,7 @@ try {
       for (const [index, source] of sources.entries()) {
         if (variants[index].has(key) || failedVariants[index].has(key)) continue;
         try {
-          const rendered = await renderDiagram(
-            mermaidModule,
-            options,
+          const rendered = await mermaid.render(
             `airplan-mermaid-${key.replace(/[^a-z0-9-]/g, "-")}-${index}`,
             source,
           );

@@ -332,14 +332,9 @@ described below.
   `callto`, `sms`, `cid`, `xmpp`, and `matrix` schemes; script and data links
   are never active. On a page narrower than 1200 CSS pixels, a Gantt chart is
   laid out at the page width so that its text stays readable. The built-in page
-  registers no icon packs. In diagram types whose labels accept icon names, an
-  icon Mermaid cannot resolve is drawn blank: a label icon such as `fa:fa-car`,
-  an `::icon(...)` line in a mindmap or kanban board, or a kanban card icon. An
-  icon line or card icon still takes up space, and one written without a pack
-  name is drawn as Mermaid's own placeholder. The source is never rewritten, so
-  links, titles, descriptions, and IDs that contain such a name are unchanged.
-  Other diagram types show the name as written. A custom module that cannot draw
-  icon packs shows it too. At startup it serially renders and caches only
+  registers no icon packs, so Mermaid 13 shows a label icon such as `fa:fa-car`
+  by its name, as written, and an icon outside a label by its name, a
+  placeholder, or an empty frame. At startup it serially renders and caches only
   the themes assigned to the two mode slots plus a fixed GitHub Light print
   result; newly selected themes are rendered lazily and stale asynchronous
   results are ignored. A failed theme retains the last valid SVG, or readable

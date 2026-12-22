@@ -480,65 +480,6 @@ function createMermaidViewer() {
     }
   };
 }
-var iconLabelTypes = new Set([
-  "agentflow",
-  "block",
-  "classDiagram",
-  "er",
-  "flowchart-elk",
-  "flowchart-v2",
-  "kanban",
-  "mindmap",
-  "requirement",
-  "stateDiagram",
-  "swimlane",
-  "usecase"
-]);
-var blankIcon = { body: "", width: 0.01, height: 16 };
-function blankIconPacks(source) {
-  const packs = new Map;
-  const add = (pack, name) => {
-    const icons = packs.get(pack) ?? new Map;
-    packs.set(pack, icons.set(name, blankIcon));
-  };
-  for (const [, pack, name] of source.matchAll(/(fa[bklrs]?):fa-([\w-]+)/g)) {
-    add(pack, name);
-    add(pack, name.replace(/--.*$/, ""));
-  }
-  for (const [, pack, name] of source.matchAll(/::icon\((?:[^)\n]*\s)?([^\s:)-]+)[:-]([^\s)]+)/g)) {
-    add(pack, name);
-  }
-  const metadata = /\bicon["']?\s*:\s*["']?([^\s"':,}]+):([^\s"':,}]+)/g;
-  for (const [, pack, name] of source.matchAll(metadata))
-    add(pack, name);
-  return Array.from(packs, ([name, icons]) => ({
-    name,
-    icons: { prefix: name, icons: Object.fromEntries(icons) }
-  }));
-}
-async function renderDiagram({ default: mermaid, createMermaid }, options, id, source) {
-  const rendered = await mermaid.render(id, source);
-  const { diagramType, warnings } = rendered;
-  if (!createMermaid || !source || !diagramType || !iconLabelTypes.has(diagramType)) {
-    return rendered;
-  }
-  if (!warnings?.some((warning) => warning.code === "ICON_NOT_RENDERED"))
-    return rendered;
-  const packs = blankIconPacks(source);
-  if (packs.length === 0)
-    return rendered;
-  try {
-    const instance = createMermaid();
-    instance.initialize(options);
-    instance.registerIconPacks(packs);
-    const blanked = await instance.render(id, source);
-    const known = new Set(warnings.map((warning) => warning.code));
-    return blanked.warnings?.some((warning) => !known.has(warning.code)) ? rendered : blanked;
-  } catch (error) {
-    console.warn(`airplan: Mermaid icon fallback failed for ${id}`, error);
-    return rendered;
-  }
-}
 try {
   let themePrepared = function(key) {
     return variants.every((cache, index) => cache.has(key) || failedVariants[index].has(key));
@@ -555,32 +496,31 @@ try {
       if (themePrepared(key))
         return;
       const pageWidth = document.body.clientWidth;
-      const options = {
-        startOnLoad: false,
-        securityLevel: "strict",
-        suppressErrorRendering: true,
-        secure: ["theme", "themeVariables", "themeCSS", "darkMode"],
-        theme: "base",
-        themeVariables: variables,
-        look: "classic",
-        html: { labels: true },
-        ...mermaidModule.createMermaid && pageWidth > 0 && pageWidth < 1200 ? { gantt: { useWidth: pageWidth } } : {},
-        linkSchemes: [
-          "http",
-          "https",
-          "mailto",
-          "ftp",
-          "ftps",
-          "tel",
-          "callto",
-          "sms",
-          "cid",
-          "xmpp",
-          "matrix"
-        ]
-      };
       try {
-        mermaidModule.default.initialize(options);
+        mermaid.initialize({
+          startOnLoad: false,
+          securityLevel: "strict",
+          suppressErrorRendering: true,
+          secure: ["theme", "themeVariables", "themeCSS", "darkMode"],
+          theme: "base",
+          themeVariables: variables,
+          look: "classic",
+          html: { labels: true },
+          ...createMermaid && pageWidth > 0 && pageWidth < 1200 ? { gantt: { useWidth: pageWidth } } : {},
+          linkSchemes: [
+            "http",
+            "https",
+            "mailto",
+            "ftp",
+            "ftps",
+            "tel",
+            "callto",
+            "sms",
+            "cid",
+            "xmpp",
+            "matrix"
+          ]
+        });
       } catch (error) {
         failedVariants.forEach((failures, index) => {
           failures.add(key);
@@ -594,7 +534,7 @@ try {
         if (variants[index].has(key) || failedVariants[index].has(key))
           continue;
         try {
-          const rendered = await renderDiagram(mermaidModule, options, `airplan-mermaid-${key.replace(/[^a-z0-9-]/g, "-")}-${index}`, source);
+          const rendered = await mermaid.render(`airplan-mermaid-${key.replace(/[^a-z0-9-]/g, "-")}-${index}`, source);
           variants[index].set(key, rendered);
           const { classList } = diagrams[index];
           if (!classList.contains("mermaid-failed"))
@@ -619,7 +559,7 @@ try {
   const palettes = mermaidCatalog;
   for (const diagram of diagrams)
     diagram.setAttribute("data-processed", "true");
-  const mermaidModule = await import(mermaidModuleURL);
+  const { default: mermaid, createMermaid } = await import(mermaidModuleURL);
   let queue = Promise.resolve();
   const preparations = new Map;
   async function requestTheme(themeID, show = true) {
