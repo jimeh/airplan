@@ -40,9 +40,19 @@ const mermaidModuleURL = "__AIRPLAN_MERMAID_MODULE_URL__";
 const sources = diagrams.map((diagram) => diagram.textContent);
 const variants = diagrams.map(() => new Map<string, MermaidRenderResult>());
 const failedVariants = diagrams.map(() => new Set<string>());
+const failureNotes = diagrams.map((_diagram, index) => {
+  const note = document.createElement("p");
+  // Not "airplan-mermaid-", which starts the IDs of drawings. Mermaid 11 and 12
+  // remove an element that has the ID they are about to draw.
+  note.id = `airplan-diagram-note-${index}`;
+  note.className = "mermaid-note";
+  note.textContent = "This diagram could not be drawn. Its source is shown instead.";
+  return note;
+});
 const catalog = window.__AIRPLAN_THEME_CATALOG__ as ThemeCatalog | undefined;
 const mermaidCatalog = window.__AIRPLAN_MERMAID_THEMES__ as MermaidThemeCatalog | undefined;
 const printMedia = matchMedia("print");
+const reducedMotionMedia = matchMedia("(prefers-reduced-motion: reduce)");
 const printThemeKey = "__airplan-print-github-light";
 let mermaidCloneID = 0;
 let viewer: MermaidViewer | null = null;
@@ -59,6 +69,19 @@ function showSource(index: number): void {
   diagram.textContent = sources[index];
   diagram.classList.remove("mermaid-rendered");
   diagram.classList.add("mermaid-failed");
+  // Outside the block, whose text stays exactly the source.
+  diagram.before(failureNotes[index]);
+  diagram.setAttribute("role", "group");
+  diagram.setAttribute("aria-labelledby", failureNotes[index].id);
+}
+
+/**
+ * Stops or runs SVG animations; page.css stops CSS ones. The SVG must already be
+ * in the document, because Firefox ignores a pause before that.
+ */
+function applyMotionPreference(svg: SVGSVGElement): void {
+  if (reducedMotionMedia.matches) svg.pauseAnimations();
+  else svg.unpauseAnimations();
 }
 
 /**
@@ -81,21 +104,40 @@ function showVariant(index: number, theme: string): void {
   }
   diagram.classList.add("mermaid-rendered");
   diagram.classList.remove("mermaid-failed");
+  failureNotes[index].remove();
+  diagram.removeAttribute("role");
+  diagram.removeAttribute("aria-labelledby");
+  const svg = diagram.querySelector<SVGSVGElement>(":scope > svg");
+  if (svg) applyMotionPreference(svg);
   if (viewer) viewer.enhance(diagram);
   if (theme !== printThemeKey) lastScreenThemes[index] = theme;
 }
 
+/**
+ * Shows a theme, or else the drawing that the screen would have, or else the
+ * source once the theme has failed. A theme that is still rendering is not a
+ * failure, so without a drawing it changes nothing.
+ */
+function showTheme(index: number, theme: string): void {
+  const drawn = [theme, visibleTheme, lastScreenThemes[index]].find((id) =>
+    variants[index].has(id),
+  );
+  if (drawn !== undefined) showVariant(index, drawn);
+  else if (failedVariants[index].has(theme)) showSource(index);
+}
+
 function showPrintTheme(): void {
-  variants.forEach((_themes, index) => showVariant(index, printThemeKey));
+  diagrams.forEach((_diagram, index) => showTheme(index, printThemeKey));
 }
 
 function showScreenTheme(): void {
-  variants.forEach((themes, index) => {
-    const theme = [visibleTheme, lastScreenThemes[index]].find((id) => themes.has(id));
-    if (theme !== undefined) showVariant(index, theme);
-    // A theme that is still rendering is not a failure, so it changes nothing.
-    else if (failedVariants[index].has(visibleTheme)) showSource(index);
-  });
+  diagrams.forEach((_diagram, index) => showTheme(index, visibleTheme));
+}
+
+/** Shows a failure at once only for the theme on display, not for a prepared one. */
+function recordFailure(index: number, theme: string): void {
+  failedVariants[index].add(theme);
+  if (theme === (printActive ? printThemeKey : visibleTheme)) showTheme(index, theme);
 }
 
 function requestPreparation(themeID: string, show = true): void {
@@ -122,6 +164,11 @@ printMedia.addEventListener("change", (event) => {
     requestPreparation(visibleTheme);
     showScreenTheme();
   }
+});
+reducedMotionMedia.addEventListener("change", () => {
+  document
+    .querySelectorAll<SVGSVGElement>(":is(pre.mermaid, .mermaid-surface) > svg")
+    .forEach(applyMotionPreference);
 });
 window.addEventListener("beforeprint", () => {
   printActive = true;
@@ -510,6 +557,7 @@ function createMermaidViewer(): MermaidViewer | null {
     );
     const view = { automaticView, panX, panY };
     surface.replaceChildren(clone);
+    applyMotionPreference(clone);
     if (linkIndex >= 0) (clone.querySelectorAll("a")[linkIndex] ?? canvas).focus();
     // Focusing a link can pan to it, but new colors must not move the diagram.
     ({ automaticView, panX, panY } = view);
@@ -847,10 +895,7 @@ try {
           ],
         });
       } catch (error) {
-        failedVariants.forEach((failures, index) => {
-          failures.add(key);
-          if (variants[index].size === 0) showSource(index);
-        });
+        diagrams.forEach((_diagram, index) => recordFailure(index, key));
         console.warn(`airplan: Mermaid ${themeID} initialization failed`, error);
         return;
       }
@@ -868,8 +913,7 @@ try {
           if (!classList.contains("mermaid-failed")) classList.add("mermaid-rendered");
           if (!viewer) viewer = createMermaidViewer();
         } catch (error) {
-          failedVariants[index].add(key);
-          if (variants[index].size === 0) showSource(index);
+          recordFailure(index, key);
           console.warn(`airplan: Mermaid ${themeID} diagram ${index + 1} rendering failed`, error);
         }
       }

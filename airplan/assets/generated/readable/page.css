@@ -1605,9 +1605,14 @@ pre.mermaid.mermaid-rendered svg {
   text-decoration: underline;
 }
 
+svg[id^="airplan-mermaid-"] code, .html-label:not(.content *) code {
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
 pre.mermaid.mermaid-failed {
-  display: block;
-  color: var(--muted);
+  color: var(--fg);
 }
 
 .mermaid-open {
@@ -1657,13 +1662,16 @@ pre.mermaid:hover > .mermaid-open, pre.mermaid:focus-within > .mermaid-open {
   outline-offset: 2px;
 }
 
-.mermaid-canvas:focus-visible {
-  outline: 2px solid var(--link);
-  outline-offset: 2px;
+.mermaid-canvas:focus {
+  outline: none;
 }
 
-.mermaid-canvas.mermaid-canvas-pointer-focus:focus {
-  outline: none;
+.mermaid-canvas:focus-visible:not(.mermaid-canvas-pointer-focus):after {
+  position: absolute;
+  border: 2px solid var(--link);
+  content: "";
+  pointer-events: none;
+  inset: 0;
 }
 
 .mermaid-open .icon {
@@ -1803,10 +1811,14 @@ body.mermaid-dialog-open {
   }
 }
 
-@media (hover: none), (any-pointer: coarse) {
+@media screen and (hover: none), screen and (any-pointer: coarse) {
   .mermaid-open {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  pre.mermaid.mermaid-rendered {
+    padding-top: 3rem;
   }
 }
 
@@ -1814,9 +1826,13 @@ body.mermaid-dialog-open {
   .mermaid-open {
     transition: none;
   }
+
+  svg[id^="airplan-mermaid-"] * {
+    animation: none !important;
+  }
 }
 
-.filehead {
+.filehead, .mermaid-note {
   color: var(--muted);
   background: var(--surface-subtle);
   border: 1px solid var(--code-border);
@@ -1835,9 +1851,20 @@ body.mermaid-dialog-open {
   padding: 0;
 }
 
-.filehead + pre, .filehead + .codewrap pre {
+.filehead + pre, .filehead + .codewrap pre, .mermaid-note + pre {
   border-radius: 0 0 8px 8px;
   margin-top: 0;
+}
+
+p.mermaid-note {
+  color: var(--fg);
+  break-after: avoid;
+  -webkit-user-select: none;
+  user-select: none;
+  max-width: none;
+  margin: 0;
+  padding-inline-start: 1.25rem;
+  padding-inline-end: 1.25rem;
 }
 
 .source-heading {

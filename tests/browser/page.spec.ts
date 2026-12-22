@@ -59,9 +59,11 @@ export default {
     if (globalThis.__airplanMermaidDelay) {
       await new Promise((resolve) => setTimeout(resolve, globalThis.__airplanMermaidDelay));
     }
+    await globalThis.__airplanMermaidGates?.[name];
     if (name === 'tokyo-night') await new Promise((resolve) => setTimeout(resolve, 20));
     if (name === 'one-dark') throw new Error('intentional per-theme failure');
-    if (globalThis.__airplanMermaidFailSource &&
+    if ((globalThis.__airplanMermaidFailTheme ?? name) === name &&
+        globalThis.__airplanMermaidFailSource &&
         source.includes(globalThis.__airplanMermaidFailSource)) {
       throw new Error('intentional per-diagram failure');
     }
@@ -107,6 +109,7 @@ export default {
   },
 };
 `;
+const failureNote = "This diagram could not be drawn. Its source is shown instead.";
 const legacyThemePage = `<!doctype html><html><body>
 <button type="button" id="legacy-dark">Use legacy dark</button>
 <script>document.querySelector('#legacy-dark').addEventListener('click', () => {
@@ -3812,9 +3815,11 @@ test("Mermaid startup applies print changes that arrive while rendering", async 
     localStorage.setItem("airplan-color-mode", "dark");
     const fixtureWindow = globalThis as typeof globalThis & {
       __airplanMermaidDelay?: number;
+      __airplanMermaidFailSource?: string;
       __airplanMermaidStartupPrint?: boolean;
     };
     fixtureWindow.__airplanMermaidDelay = 30;
+    fixtureWindow.__airplanMermaidFailSource = "Source --> Render";
     fixtureWindow.__airplanMermaidStartupPrint = true;
   });
   await page.goto(baseURL);
@@ -3823,6 +3828,74 @@ test("Mermaid startup applies print changes that arrive while rendering", async 
     "data-mermaid-theme",
     "github-light",
   );
+  // With nothing drawn for the screen yet, print decides that this one failed.
+  await expect(page.getByText(failureNote)).toHaveCount(1);
+});
+
+test("Mermaid shows no failure note while the visible theme can still draw", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-dark", "the failing theme must be the hidden one");
+  await page.addInitScript(() => {
+    localStorage.setItem("airplan-light-theme", "one-dark");
+    const { promise, resolve } = Promise.withResolvers<void>();
+    Object.assign(globalThis, {
+      __airplanMermaidGates: { "github-dark": promise },
+      releaseDarkTheme: resolve,
+    });
+  });
+  await page.goto(baseURL);
+  // Startup renders the light slot first, so all of its failures are in.
+  await page.waitForFunction(
+    () =>
+      (globalThis as typeof globalThis & { __airplanMermaidRenders?: Record<string, number> })
+        .__airplanMermaidRenders?.["github-dark"] === 1,
+  );
+  await expect(page.getByText(failureNote)).toHaveCount(0);
+  await expect(page.locator("pre.mermaid:is(.mermaid-failed, [role])")).toHaveCount(0);
+
+  await page.evaluate(() =>
+    (globalThis as typeof globalThis & { releaseDarkTheme: () => void }).releaseDarkTheme(),
+  );
+  await expect(page.locator("pre.mermaid > svg")).toHaveCount(4);
+  await expect(page.getByText(failureNote)).toHaveCount(0);
+});
+
+test("Mermaid shows a failure of the visible theme before the hidden theme renders", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "the visible theme must render first");
+  await page.addInitScript(() => {
+    Object.assign(globalThis, {
+      __airplanMermaidFailSource: "Source --> Render",
+      __airplanMermaidGates: { "github-dark": new Promise(() => {}) },
+    });
+  });
+  await page.goto(baseURL);
+  await expect(page.getByRole("group", { name: failureNote, exact: true })).toHaveCount(1);
+  await page.emulateMedia({ media: "print" });
+  // The other diagrams have a drawing by now, which print can use.
+  await expect(page.locator("pre.mermaid > svg")).toHaveCount(3);
+  await expect(page.getByText(failureNote)).toHaveCount(1);
+});
+
+test("Mermaid prints the screen drawing when only the print theme fails", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-dark", "print and screen themes must differ");
+  await page.addInitScript(() => {
+    Object.assign(globalThis, {
+      __airplanMermaidFailSource: "Source --> Render",
+      __airplanMermaidFailTheme: "github-light",
+    });
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(baseURL);
+  const drawings = page.locator("pre.mermaid > svg");
+  await expect(drawings).toHaveCount(4);
+  await expect(drawings.nth(1)).toHaveAttribute("data-mermaid-theme", "github-dark");
+  await expect(drawings.nth(0)).toHaveAttribute("data-mermaid-theme", "github-light");
+  await expect(page.getByText(failureNote)).toHaveCount(0);
 });
 
 test("Mermaid print render IDs replace disallowed key characters with hyphens", async ({
@@ -3867,6 +3940,7 @@ test("Mermaid isolates one failed diagram from valid diagrams", async ({ page },
     "github-light",
   );
   await expect(page.getByRole("button", { name: "Open diagram viewer" })).toHaveCount(4);
+  await expect(page.getByText(failureNote)).toHaveCount(0);
 });
 
 test("Mermaid falls back to source for a diagram whose binding fails", async ({
@@ -3886,8 +3960,35 @@ test("Mermaid falls back to source for a diagram whose binding fails", async ({
   await expect(diagrams.locator(":scope > svg")).toHaveCount(3);
   await expect(diagrams.nth(1)).toHaveClass(/mermaid-failed/);
   await expect(diagrams.nth(1)).not.toHaveClass(/mermaid-rendered/);
-  await expect(diagrams.nth(1)).toHaveText(/^flowchart TD\s+Source --> Render --> Share\s*$/);
+  const source = "flowchart TD\n  Source --> Render --> Share\n";
+  expect(await diagrams.nth(1).evaluate((block) => block.textContent)).toBe(source);
   await expect(page.getByRole("button", { name: "Open diagram viewer" })).toHaveCount(3);
+  const note = page.getByText(failureNote);
+  await expect(note).toHaveCount(1);
+  const failedBlock = page.getByRole("group", { name: failureNote, exact: true });
+  await expect(failedBlock).toHaveText(/^flowchart TD/);
+  const [noteBox, blockBox] = [(await note.boundingBox())!, (await failedBlock.boundingBox())!];
+  expect(noteBox.x).toBeCloseTo(blockBox.x);
+  expect(noteBox.width).toBeCloseTo(blockBox.width);
+  expect(noteBox.y + noteBox.height).toBeCloseTo(blockBox.y);
+
+  // A drag from the text above the note to the end of the source.
+  const above = page.getByText("Text above the diagram.");
+  await note.evaluate((element) => {
+    const paragraph = document.createElement("p");
+    paragraph.textContent = "Text above the diagram.";
+    element.before(paragraph);
+  });
+  await above.scrollIntoViewIfNeeded();
+  const [start, end] = [(await above.boundingBox())!, (await failedBlock.boundingBox())!];
+  await page.mouse.move(start.x + 1, start.y + start.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(end.x + end.width - 4, end.y + end.height - 4, { steps: 5 });
+  await page.mouse.up();
+  const selected = await page.evaluate(() => getSelection()!.toString());
+  expect(selected).toContain("Text above the diagram.");
+  expect(selected).toContain(source.trim());
+  expect(selected).not.toContain("could not be drawn");
   expect(warnings).toEqual([
     expect.stringMatching(/^airplan: Mermaid github-light diagram 2 binding failed/),
   ]);
@@ -3903,6 +4004,8 @@ test("Mermaid falls back to source for a diagram whose binding fails", async ({
     ).toHaveCount(4);
   }
   await expect(page.locator("pre.mermaid.mermaid-failed")).toHaveCount(0);
+  await expect(note).toHaveCount(0);
+  await expect(page.locator("pre.mermaid:is([role], [aria-labelledby])")).toHaveCount(0);
   expect(
     await page.evaluate(
       () =>
@@ -3934,12 +4037,15 @@ for (const [failing, theme] of [
       if (media === failing) {
         await expect(block).toHaveText(/^flowchart TD\s+Source --> Render --> Share\s*$/);
         await expect(block).toHaveClass(/mermaid-failed/);
+        await expect(page.getByText(failureNote)).toHaveCount(1);
+        await expect(page.getByText(failureNote)).toBeVisible();
       } else {
         await expect(block.locator(":scope > svg")).toHaveAttribute(
           "data-mermaid-theme",
           media === "print" ? "github-light" : "github-dark",
         );
         await expect(block).not.toHaveClass(/mermaid-failed/);
+        await expect(page.getByText(failureNote)).toHaveCount(0);
       }
     }
   });
@@ -3954,10 +4060,13 @@ test("Mermaid shows source after print when the screen theme never rendered", as
 
   const diagrams = page.locator("pre.mermaid");
   await expect(page.locator("pre.mermaid.mermaid-failed")).toHaveCount(4);
+  await expect(page.getByText(failureNote)).toHaveCount(4);
   await page.emulateMedia({ media: "print" });
   await expect(diagrams.locator(':scope > svg[data-mermaid-theme="github-light"]')).toHaveCount(4);
+  await expect(page.getByText(failureNote)).toHaveCount(0);
   await page.emulateMedia({ media: "screen" });
   await expect(page.locator("pre.mermaid.mermaid-failed")).toHaveCount(4);
+  await expect(page.getByText(failureNote)).toHaveCount(4);
   await expect(diagrams.locator(":scope > svg")).toHaveCount(0);
 });
 
@@ -3980,6 +4089,7 @@ test("Mermaid viewer closes when its diagram falls back to source", async ({ pag
   await expect(block).toHaveClass(/mermaid-failed/);
   await expect(dialog).toBeHidden();
   await expect(block).toBeFocused();
+  await expect(page.getByRole("group", { name: failureNote, exact: true })).toBeFocused();
   await expect(page.locator("body")).not.toHaveClass(/mermaid-dialog-open/);
 });
 
@@ -4087,6 +4197,20 @@ test("Mermaid opener media behavior follows input and motion preferences", async
       .first();
     await expect(touchTrigger).toHaveCSS("opacity", "1");
     await expect(touchTrigger).toHaveCSS("pointer-events", "auto");
+    const block = touchPage.locator("pre.mermaid").first();
+    const [button, drawing] = [
+      (await touchTrigger.boundingBox())!,
+      (await block.locator(":scope > svg").boundingBox())!,
+    ];
+    expect(button.y + button.height).toBeLessThanOrEqual(drawing.y);
+    await touchPage.emulateMedia({ media: "print" });
+    await expect(touchTrigger).toBeHidden();
+    expect(
+      await block.evaluate((element) => {
+        const { paddingBottom, paddingTop } = getComputedStyle(element);
+        return paddingTop === paddingBottom;
+      }),
+    ).toBe(true);
   } finally {
     await touchContext.close();
   }
@@ -4129,6 +4253,7 @@ test("Mermaid viewer supports touch pinch zoom without a persistent focus ring",
     await expect(canvas).toBeFocused();
     await expect(canvas).toHaveClass(/mermaid-canvas-pointer-focus/);
     await expect(canvas).toHaveCSS("outline-style", "none");
+    await expect(canvas).toHaveCSS("content", "none", { pseudo: "after" });
 
     const initialPercent = Number.parseInt((await zoom.textContent()) || "", 10);
     const readViewBox = async (): Promise<[number, number, number, number]> => {
@@ -4229,10 +4354,101 @@ test("Mermaid viewer supports touch pinch zoom without a persistent focus ring",
     await touchPage.keyboard.press("Enter");
     await expect(canvas).toBeFocused();
     await expect(canvas).not.toHaveClass(/mermaid-canvas-pointer-focus/);
-    await expect(canvas).toHaveCSS("outline-style", "solid");
-    await expect(canvas).toHaveCSS("outline-width", "2px");
+    await expect(canvas).toHaveCSS("border-top-width", "2px", { pseudo: "after" });
   } finally {
     await touchContext.close();
+  }
+});
+
+test("Mermaid viewer shows its whole keyboard ring above the diagram", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers the focus ring");
+  await page.addInitScript(() => {
+    Object.assign(globalThis, {
+      __airplanMermaidDrawing: {
+        width: 400,
+        height: 400,
+        body: '<rect class="node" width="400" height="400" fill="rgb(255, 0, 0)"/>',
+      },
+    });
+  });
+  await page.goto(baseURL);
+  // A smooth scroll to the button would shift the screenshot.
+  await page
+    .getByRole("button", { name: "Open diagram viewer" })
+    .first()
+    .evaluate((button) => button.focus({ preventScroll: true }));
+  await page.keyboard.press("Enter");
+  const canvas = page.locator("[data-airplan-mermaid-canvas]");
+  await expect(canvas).toBeFocused();
+  for (let press = 0; press < 12; press++) await page.keyboard.press("+");
+
+  // Counts ring pixels in the middle of each side. The canvas can start between
+  // two pixels, so the first row or column may belong to its neighbor.
+  const screenshot = (await canvas.screenshot()).toString("base64");
+  const colors = await canvas.evaluate(async (element, data) => {
+    const image = new Image();
+    image.src = `data:image/png;base64,${data}`;
+    await image.decode();
+    const { width, height } = image;
+    const context = Object.assign(document.createElement("canvas"), { width, height }).getContext(
+      "2d",
+    )!;
+    context.drawImage(image, 0, 0);
+    const pixel = (x: number, y: number) =>
+      `rgb(${Array.from(context.getImageData(x, y, 1, 1).data.slice(0, 3)).join(", ")})`;
+    const [x, y] = [width >> 1, height >> 1];
+    const probe = document.createElement("a");
+    probe.style.color = "var(--link)";
+    element.append(probe);
+    const link = getComputedStyle(probe).color;
+    probe.remove();
+    const ringWidth = (at: (edge: number) => string) =>
+      [0, 1, 2, 3].filter((edge) => at(edge) === link).length;
+    return {
+      inside: pixel(x, 10),
+      ring: [
+        ringWidth((edge) => pixel(x, edge)),
+        ringWidth((edge) => pixel(x, height - 1 - edge)),
+        ringWidth((edge) => pixel(edge, y)),
+        ringWidth((edge) => pixel(width - 1 - edge, y)),
+      ],
+    };
+  }, screenshot);
+  expect(colors).toEqual({ inside: "rgb(255, 0, 0)", ring: [2, 2, 2, 2] });
+});
+
+test("reduced motion stops diagrams that animate in CSS", async ({ page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers reduced motion");
+  await page.addInitScript(() => {
+    Object.assign(globalThis, {
+      __airplanMermaidDrawing: {
+        width: 400,
+        height: 100,
+        // Mermaid 11 and 12 animate edges with an ID selector's specificity.
+        body:
+          "<style>@keyframes dash { to { stroke-dashoffset: 0; } }" +
+          " :is(#fixture, svg) .edge { stroke-dasharray: 9, 5; animation: dash 20s linear infinite; }" +
+          '</style><path class="edge" d="M0 50H400" stroke="black"/>',
+      },
+    });
+  });
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await page.goto(baseURL);
+  const block = page.locator("pre.mermaid").first();
+  await block.hover();
+  await block.getByRole("button", { name: "Open diagram viewer" }).click();
+  const edges = [block.locator(".edge"), page.locator("[data-airplan-mermaid-surface] .edge")];
+  for (const [reducedMotion, animation] of [
+    ["reduce", "none"],
+    ["no-preference", "dash"],
+  ] as const) {
+    await page.emulateMedia({ reducedMotion });
+    for (const edge of edges) {
+      await expect(edge).toHaveCSS("animation-name", animation);
+      await expect(edge).toHaveCSS("stroke-dasharray", "9px, 5px");
+    }
   }
 });
 
@@ -5002,6 +5218,7 @@ test("Mermaid failures preserve source without viewer controls", async ({ page }
   await expect(diagrams).toHaveCount(4);
   await expect(diagrams.first()).toHaveClass(/mermaid-failed/);
   await expect(diagrams.first()).toContainText("flowchart LR");
+  await expect(page.getByText(failureNote)).toHaveCount(4);
   await expect(
     page.getByRole("button", {
       name: "Open diagram viewer",
@@ -5012,11 +5229,33 @@ test("Mermaid failures preserve source without viewer controls", async ({ page }
   await page.unroute(mermaidURL);
   await page.route(mermaidURL, (route) =>
     route.fulfill({
-      body: "this is not valid JavaScript",
+      body: "export default { initialize() { throw new Error('fixture'); }, async render() {} };",
       contentType: "text/javascript; charset=utf-8",
     }),
   );
   await page.reload();
+  await expect(page.getByText(failureNote)).toHaveCount(4);
+
+  await page.unroute(mermaidURL);
+  let releaseModule = () => {};
+  const moduleGate = new Promise<void>((release) => {
+    releaseModule = release;
+  });
+  await page.route(mermaidURL, async (route) => {
+    await moduleGate;
+    await route.fulfill({
+      body: "this is not valid JavaScript",
+      contentType: "text/javascript; charset=utf-8",
+    });
+  });
+  const moduleRequest = page.waitForRequest(mermaidURL);
+  await page.reload({ waitUntil: "commit" });
+  await moduleRequest;
+  await expect(diagrams).toHaveCount(4);
+  // The source also shows while the module loads, which is not a failure.
+  await expect(page.getByText(failureNote)).toHaveCount(0);
+  releaseModule();
+  await expect(page.getByText(failureNote)).toHaveCount(4);
   await expect(diagrams.first()).not.toHaveClass(/mermaid-rendered/);
   await expect(diagrams.first()).toContainText("flowchart LR");
   await expect(

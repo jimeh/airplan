@@ -1,6 +1,6 @@
 # airplan — Tool Specification
 
-**Spec version: 0.72.0**
+**Spec version: 0.73.0**
 
 Semantic versioning, applied to the spec itself: while below 1.0,
 **minor** covers observable behavior changes — including breaking
@@ -343,13 +343,22 @@ described below.
   result; newly selected themes are rendered lazily and stale asynchronous
   results are ignored. A failed theme retains the last valid SVG, or readable
   source when none has succeeded, without poisoning other themes, and leaves no
-  Mermaid error graphic elsewhere on the page. A diagram whose rendered SVG
+  Mermaid error graphic elsewhere on the page. Without a print result, print
+  uses the drawing for the screen. A diagram whose rendered SVG
   cannot be completed in the page shows its readable source in that theme or
   print output, without affecting other themes or diagrams, and is tried again
   each time that theme is shown. If the viewer has that diagram open, it closes
-  and focus moves to the diagram's block. After a diagram renders
-  successfully, the built-in page adds an
-  explicit control that opens its currently displayed SVG in one reused native
+  and focus moves to the diagram's block. A block that shows its source because
+  its diagram could not be drawn carries a note directly above it: "This diagram
+  could not be drawn. Its source is shown instead." The note names the block for
+  assistive technology and can be read there, but is not announced when it
+  appears. It prints on the same page as the start of the source, is not part of a text selection, and goes
+  away once the diagram is drawn. There is no note while a diagram is loading,
+  when external assets are disabled, without JavaScript, or when a theme fails
+  while an earlier drawing stays visible. Inline code in a diagram label uses
+  the monospace font without the background, border, or padding of code in page
+  text. After a diagram renders successfully, the built-in page adds an explicit
+  control that opens its currently displayed SVG in one reused native
   dialog. Inline diagrams remain passive. The viewer initially fits the
   diagram without enlarging it beyond its natural size. The exception is a
   viewport with a side shorter than 480 CSS pixels, where a diagram that would
@@ -367,8 +376,9 @@ described below.
   step, also while a link in the diagram has focus. Its help line names the
   gestures for the current input: a device without hover gets its own text.
   Pointer activation does not leave the keyboard-only canvas focus indicator
-  visible. The cloned SVG remains vector-rendered throughout the zoom range so
-  diagram lines and labels stay sharp at high magnification.
+  visible. That indicator is drawn inside the canvas on all four sides, above
+  the diagram. The cloned SVG remains vector-rendered throughout the zoom range
+  so diagram lines and labels stay sharp at high magnification.
   A click, tap, or Enter on a link in the viewer does what the same link does on
   the page, including its destination, its target, and modified and middle
   clicks. A drag or pinch that starts on a link moves the diagram and opens
@@ -380,9 +390,10 @@ described below.
   it. Theme changes keep the zoom, the pan, and focus on a link. Until the reader
   zooms or pans, not counting a press that barely moves, resizing, such as
   rotating a phone, applies the opening or fitted view again. After that it
-  keeps the zoom and the center. The control is always visible on touch input
-  and otherwise appears on hover or focus; the control and dialog are hidden in
-  print. No viewer is created when Mermaid
+  keeps the zoom and the center. The control is always visible on touch input,
+  where it sits above the drawing without covering it, and otherwise appears on
+  hover or focus; the control and dialog are hidden in print. No viewer is
+  created when Mermaid
   loading or rendering fails, external assets are disabled, scripting is
   disabled, or native modal dialogs are unavailable. Custom templates receive
   the Mermaid template data below but do not receive injected assets.
@@ -539,7 +550,9 @@ described below.
   - Successfully rendered Mermaid diagrams expose the native zoom/pan viewer
     described above. Its near-full-viewport canvas follows the selected light
     or dark page theme, adapts its controls for narrow screens, and removes its
-    control fade when reduced motion is requested.
+    control fade when reduced motion is requested. Reduced motion also stops
+    animated edges, on the page and in the viewer, and follows a change of the
+    setting while the page is open. The edges stay dashed.
   - Graceful degradation: with JS disabled the rendered view stays
     fully readable and controls are hidden. Controls are likewise
     hidden in print styles. Clipboard API needs a secure context,
