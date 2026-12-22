@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.17.1](https://github.com/jimeh/airplan/compare/v0.17.0...v0.17.1) (2026-12-22)
+
+
+### Bug Fixes
+
+* **page:** explain failed diagrams and polish drawn ones ([#189](https://github.com/jimeh/airplan/issues/189)) ([27cf2e4](https://github.com/jimeh/airplan/commit/27cf2e42318c5ed5d53a2bb0dc1d79dfe6b92fc6))
+* **page:** give diagram sections distinct colors in dark themes ([#185](https://github.com/jimeh/airplan/issues/185)) ([f1c1b6f](https://github.com/jimeh/airplan/commit/f1c1b6f1e0c29fb54551988a04ffd0530fc3a226))
+* **page:** make diagram viewer links clickable and phone views readable ([#186](https://github.com/jimeh/airplan/issues/186)) ([f1cdaca](https://github.com/jimeh/airplan/commit/f1cdacadc231eb1cf125b6dc0eea82bcf212e412))
+
 ## [0.17.0](https://github.com/jimeh/airplan/compare/v0.16.1...v0.17.0) (2026-12-22)
 
 
