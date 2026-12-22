@@ -410,8 +410,12 @@ function createMermaidViewer() {
       applyViewBox();
   }
   function resizeView() {
-    if (dialog.open)
-      (automaticView ?? applyViewBox)();
+    if (!dialog.open)
+      return;
+    (automaticView ?? applyViewBox)();
+    const [held] = activePointers.values();
+    if (held && activePointers.size === 1)
+      beginSinglePointerPan(held);
   }
   if (typeof ResizeObserver === "function") {
     new ResizeObserver(resizeView).observe(canvas);

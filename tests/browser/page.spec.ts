@@ -4826,9 +4826,15 @@ test("Mermaid viewer opens a diagram too small to read at its beginning on phone
   const landscape = { width: phone.height, height: phone.width };
   const large = await open(phone, { width: 8000, height: 100, body: node(0) });
   expect(large.percent).toBe(75);
+  // A pointer held through the rotation drags from the new view.
+  await page.mouse.move(200, 300);
+  await page.mouse.down();
   await page.setViewportSize(landscape);
   await expect.poll(async () => (await viewer.viewBox())[2]).toBeCloseTo(810 / 0.75);
   expect((await viewer.viewBox())[0]).toBeCloseTo(-32);
+  await page.mouse.move(185, 300);
+  expect((await viewer.viewBox())[0]).toBeCloseTo(-32 + 15 / 0.75);
+  await page.mouse.up();
   await page.keyboard.press("Shift+ArrowRight");
   const moved = await viewer.viewBox();
   await page.setViewportSize(phone);

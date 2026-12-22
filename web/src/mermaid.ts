@@ -520,7 +520,11 @@ function createMermaidViewer(): MermaidViewer | null {
   }
 
   function resizeView() {
-    if (dialog.open) (automaticView ?? applyViewBox)();
+    if (!dialog.open) return;
+    (automaticView ?? applyViewBox)();
+    // A pointer that is down keeps dragging from the view it now sees.
+    const [held] = activePointers.values();
+    if (held && activePointers.size === 1) beginSinglePointerPan(held);
   }
   if (typeof ResizeObserver === "function") {
     new ResizeObserver(resizeView).observe(canvas);
