@@ -24,7 +24,8 @@ func mermaidSectionVariables(t ThemeTokens) map[string]any {
 	token := func(value string) linearRGB { return parseLinearRGB(compositeHex(value, background)) }
 
 	// Diagrams sit on the surface in the page and on the background elsewhere.
-	luminance := mermaidSectionLuminance(parseLinearRGB(background).luminance(), token(t.Surface).luminance())
+	pages := [2]float64{parseLinearRGB(background).luminance(), token(t.Surface).luminance()}
+	luminance := mermaidSectionLuminance(pages[0], pages[1])
 	fills := mermaidSectionFills([]linearRGB{
 		token(t.Accent), token(t.Success), token(t.Important), token(t.Warning), token(t.Danger), token(t.Info),
 	}, luminance)
@@ -36,9 +37,11 @@ func mermaidSectionVariables(t ThemeTokens) map[string]any {
 		brightest = max(brightest, fills[i].luminance())
 	}
 	// The label stays light because Mermaid also draws timeline connectors on
-	// the page with it. White always passes, so mixing toward it terminates.
+	// the page with it, which needs 3:1. Both limits stay below white, so mixing
+	// toward it terminates.
+	minimum := max(4.5*(brightest+0.05), min(3*(max(pages[0], pages[1])+0.05), 1)) - 0.05
 	label := token(t.Foreground)
-	for luminanceContrast(parseLinearRGB(label.hex()).luminance(), brightest) < 4.5 {
+	for parseLinearRGB(label.hex()).luminance() < minimum {
 		label = label.mix(linearRGB{1, 1, 1}, 0.05)
 	}
 
@@ -65,17 +68,27 @@ func mermaidSectionVariables(t ThemeTokens) map[string]any {
 // mermaidSectionLuminance picks the one luminance that all fills share. Lines
 // need 3:1 against both page colors, but white labels must still reach 4.5:1.
 func mermaidSectionLuminance(background, surface float64) float64 {
-	worst := func(fill float64) float64 {
-		return min(luminanceContrast(fill, background), luminanceContrast(fill, surface))
+	// Mermaid darkens kanban columns by 10 HSL points, which turns fills below
+	// this floor black.
+	const darkest, lightest = 0.05, 1.05/4.6 - 0.05
+	low, high := min(background, surface)+0.05, max(background, surface)+0.05
+	var best, bestContrast float64
+	for _, candidate := range []float64{
+		3.05*high - 0.05,
+		// A gray page can leave no room above it, so also try below and between.
+		low/3.05 - 0.05,
+		math.Sqrt(low*high) - 0.05,
+	} {
+		candidate = min(max(candidate, darkest), lightest)
+		contrast := min(luminanceContrast(candidate, background), luminanceContrast(candidate, surface))
+		if contrast >= 3 {
+			return candidate
+		}
+		if contrast > bestContrast {
+			best, bestContrast = candidate, contrast
+		}
 	}
-	lighter := min(3.05*(max(background, surface)+0.05)-0.05, 1.05/4.6-0.05)
-	// A mid-gray page leaves no room above it for lines and labels. The floor
-	// keeps the fills distinguishable.
-	darker := max((min(background, surface)+0.05)/3.05-0.05, 0.015)
-	if worst(lighter) < 3 && worst(darker) > worst(lighter) {
-		return darker
-	}
-	return lighter
+	return best
 }
 
 // mermaidSectionFills keeps the distinguishable seeds, moved to one luminance,

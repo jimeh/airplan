@@ -255,7 +255,9 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   For dark themes, `mermaid_colors.go` also derives the `cScale*` and `venn*`
   section colors, because Mermaid's dark mode darkens its own to black. All 12
   fills share one luminance, chosen from the page and label contrast limits. It
-  is above the page's luminance, or below it when a gray page leaves no room. The
+  is above the page's luminance, or below it or between `background` and
+  `surface` when a gray page leaves no room above. A floor keeps kanban columns,
+  which Mermaid darkens further, from turning black. The
   theme's semantic colors come first, and the remaining slots take the hues
   farthest from them in OKLab, with limited chroma so that blues do not glare.
   The colors are computed from the tokens rather than stored in the theme, so

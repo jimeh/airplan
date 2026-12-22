@@ -48,8 +48,17 @@ func TestMermaidSectionColorsInDarkThemes(t *testing.T) {
 	custom("dark gray page", 1.8, 7, func(c *ThemeTokens) {
 		c.Background, c.Surface = "#3b3b3b", "#4a4a4a"
 	})
-	custom("mid-gray page", 3, 3, func(c *ThemeTokens) {
-		c.Background, c.Surface = "#757575", "#757575"
+	custom("gray page", 1.6, 5, func(c *ThemeTokens) {
+		c.Background, c.Surface = "#606060", "#606060"
+	})
+	custom("mid-gray page and black foreground", 2.2, 3, func(c *ThemeTokens) {
+		c.Background, c.Surface, c.Foreground = "#757575", "#757575", "#000000"
+	})
+	custom("mid-gray background and dark surface", 1.8, 3.9, func(c *ThemeTokens) {
+		c.Background, c.Surface = "#757575", "#202020"
+	})
+	custom("dark gray surface and black foreground", 3, 7, func(c *ThemeTokens) {
+		c.Background, c.Surface, c.Foreground = "#101010", "#2a2b2b", "#000000"
 	})
 	custom("black page and dark foreground", 3, 7, func(c *ThemeTokens) {
 		c.Background, c.Surface, c.Foreground = "#000000", "#000000", "#333333"
@@ -81,6 +90,10 @@ func TestMermaidSectionColorsInDarkThemes(t *testing.T) {
 				if ratio := contrastRatio(label, fills[i]); ratio < 4.5 {
 					t.Errorf("label %d contrast = %.2f on %s, want >= 4.5", i, ratio, fills[i])
 				}
+				// Mermaid darkens kanban columns by 10 points.
+				if lightness := hexLightness(t, fills[i]); lightness < 12 {
+					t.Errorf("fill %d %s has lightness %.1f%%, want >= 12%%", i, fills[i], lightness)
+				}
 				for _, page := range pageColors {
 					if ratio := contrastRatio(fills[i], page); ratio < tt.edge {
 						t.Errorf("fill %d contrast = %.2f on page %s, want >= %.1f", i, ratio, page, tt.edge)
@@ -100,6 +113,15 @@ func TestMermaidSectionColorsInDarkThemes(t *testing.T) {
 			}
 		})
 	}
+}
+
+func hexLightness(t *testing.T, value string) float64 {
+	t.Helper()
+	var r, g, b int
+	if _, err := fmt.Sscanf(value, "#%02x%02x%02x", &r, &g, &b); err != nil {
+		t.Fatal(err)
+	}
+	return float64(max(r, g, b)+min(r, g, b)) / 2 / 255 * 100
 }
 
 func TestMermaidSectionColorsOmittedFromLightPalettes(t *testing.T) {
