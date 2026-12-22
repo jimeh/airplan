@@ -1470,6 +1470,7 @@ body.mermaid-dialog-open {
   );
   background-size: 1.25rem 1.25rem;
   cursor: grab;
+  -webkit-user-select: none;
   user-select: none;
 }
 
@@ -1488,6 +1489,12 @@ body.mermaid-dialog-open {
   height: 100%;
 }
 
+/* Lengths inside the SVG scale with its zoom, and the ring should not. */
+.mermaid-surface a:focus-visible {
+  outline: calc(2px / var(--mermaid-scale, 1)) solid var(--link);
+  outline-offset: calc(2px / var(--mermaid-scale, 1));
+}
+
 .mermaid-help {
   margin: 0;
   padding: 0.4rem 0.75rem;
@@ -1497,6 +1504,20 @@ body.mermaid-dialog-open {
   font-size: 0.75rem;
   line-height: 1.4;
   text-align: center;
+}
+
+.mermaid-help-touch {
+  display: none;
+}
+
+@media (hover: none) {
+  .mermaid-help-hover {
+    display: none;
+  }
+
+  .mermaid-help-touch {
+    display: inline;
+  }
 }
 
 @media (hover: none), (any-pointer: coarse) {

@@ -3,7 +3,7 @@
 How _our_ implementation of [SPEC.md](SPEC.md) is built: language,
 dependencies, code structure, repo deliverables, phasing, and
 testing. Behavior is defined exclusively by the spec; nothing here
-may contradict it. Targets spec version 0.71.0.
+may contradict it. Targets spec version 0.72.0.
 
 ---
 
@@ -266,17 +266,29 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   when the module does not export `createMermaid`.
   Theme-ID caches, a latest-request guard, and per-theme failures make lazy
   switching race-safe while the synchronous print path uses prepared output.
-  After successful rendering that
-  module creates one native dialog viewer and enhances each rendered block
-  with an explicit open control. The viewer clones the displayed SVG, rewrites
-  every ID and local reference (including embedded styles and ARIA IDREFs), and
-  changes the clone's `viewBox` for zoom and pan so Chromium redraws its vector
-  content instead of compositor-scaling a rasterized layer. Wheel deltas use a
-  continuous zoom curve, while the shared pointer path combines one-finger pan
-  with midpoint-anchored two-finger pinch zoom. Pointer-opened viewers suppress
-  Safari's keyboard-only canvas focus ring until keyboard input resumes. It keeps
-  an open clone synchronized with theme swaps while retaining its view. The pin
-  manifest under `internal/deps` generates exported constants; a networked
+  After successful rendering that module creates one native dialog viewer and
+  enhances each rendered block with an explicit open control. The viewer
+  clones the displayed SVG, rewrites every ID and local reference (including
+  embedded styles and ARIA IDREFs, but not the destinations of links), and
+  changes the clone's `viewBox` for zoom and pan so Chromium redraws its
+  vector content instead of compositor-scaling a rasterized layer. Wheel
+  deltas use a continuous zoom curve, while the shared pointer path combines
+  one-finger pan with midpoint-anchored two-finger pinch zoom. Links keep
+  their native activation. A press on one stays uncaptured, because a captured
+  pointer would click the canvas, and becomes a pan past 4 px for a mouse or
+  10 px for other pointers, or when a second pointer lands. The canvas then
+  cancels the click that ends the pan. Pointer moves and releases are handled
+  on the window, so a press ends even outside the canvas or on a link that a
+  theme swap removed. A move without a pressed button counts as a release, and
+  a window that loses focus ends the gesture and cancels its click.
+  The viewer closes before a fragment link scrolls the page and does not
+  refocus its opener, which would scroll it back. The opening view on phones
+  reads the first `.node` or `.mindmap-node` of the fitted clone, which is the
+  first node in the source in Mermaid 11 to 13.
+  Pointer-opened viewers suppress Safari's keyboard-only canvas focus ring
+  until keyboard input resumes. It keeps an open clone synchronized with theme
+  swaps while retaining its view. The pin manifest under `internal/deps`
+  generates exported constants; a networked
   updater observes a 72-hour minimum age, stays within the current major unless
   run with `-major=allow`, verifies jsDelivr, and refreshes generated/rendered
   artifacts. By default an eligible newer major fails the run after any

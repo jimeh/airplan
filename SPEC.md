@@ -1,6 +1,6 @@
 # airplan — Tool Specification
 
-**Spec version: 0.71.0**
+**Spec version: 0.72.0**
 
 Semantic versioning, applied to the spec itself: while below 1.0,
 **minor** covers observable behavior changes — including breaking
@@ -351,17 +351,38 @@ described below.
   successfully, the built-in page adds an
   explicit control that opens its currently displayed SVG in one reused native
   dialog. Inline diagrams remain passive. The viewer initially fits the
-  diagram without enlarging it beyond its natural size, supports 5%–800% zoom
-  through buttons, delta-proportional pointer-anchored wheel input, two-pointer
-  pinch input, and `+`/`-`/`0` keys, and supports one-pointer drag and arrow-key
-  panning with a larger Shift step. Pointer activation does not leave the
-  keyboard-only canvas focus indicator visible. The cloned SVG
-  remains vector-rendered throughout that range so diagram lines and labels
-  stay sharp at high magnification. Escape,
-  backdrop, and close controls dismiss it and restore focus. Theme changes
-  refresh an open viewer without resetting its zoom or pan. The control is
-  always visible on touch input and otherwise appears on hover or focus; the
-  control and dialog are hidden in print. No viewer is created when Mermaid
+  diagram without enlarging it beyond its natural size. The exception is a
+  viewport with a side shorter than 480 CSS pixels, where a diagram that would
+  fit below 60% opens at 75% and shows its beginning. Each axis is placed on its
+  own. An axis that fits with a 24-pixel margin is centered. Otherwise the view
+  aligns with the edge of the diagram nearest its first node when that node is
+  in the first or last third and stays whole, and otherwise centers on the node
+  without showing more than the margin beyond the diagram. A diagram that has no
+  nodes, such as a sequence diagram, opens at its top left. Fit and `0` always
+  show the whole diagram.
+  The viewer supports 5%–800% zoom through buttons, delta-proportional
+  pointer-anchored wheel input, two-pointer pinch input, and `+`/`-`/`0` keys. A
+  diagram that needs less than 5% to fit lowers the minimum to that scale. The
+  viewer supports one-pointer drag and arrow-key panning with a larger Shift
+  step, also while a link in the diagram has focus. Its help line names the
+  gestures for the current input: a device without hover gets its own text.
+  Pointer activation does not leave the keyboard-only canvas focus indicator
+  visible. The cloned SVG remains vector-rendered throughout the zoom range so
+  diagram lines and labels stay sharp at high magnification.
+  A click, tap, or Enter on a link in the viewer does what the same link does on
+  the page, including its destination, its target, and modified and middle
+  clicks. A drag or pinch that starts on a link moves the diagram and opens
+  nothing. A link to a fragment of the current document also closes the viewer,
+  and the page stays at the link's target. Keyboard focus on a link outside the
+  visible part of the diagram pans it into view.
+  Escape, backdrop, and close controls dismiss the viewer and restore focus. A
+  press that starts inside the dialog and ends on the backdrop does not dismiss
+  it. Theme changes keep the zoom, the pan, and focus on a link. Until the reader
+  zooms or pans, not counting a press that barely moves, resizing, such as
+  rotating a phone, applies the opening or fitted view again. After that it
+  keeps the zoom and the center. The control is always visible on touch input
+  and otherwise appears on hover or focus; the control and dialog are hidden in
+  print. No viewer is created when Mermaid
   loading or rendering fails, external assets are disabled, scripting is
   disabled, or native modal dialogs are unavailable. Custom templates receive
   the Mermaid template data below but do not receive injected assets.

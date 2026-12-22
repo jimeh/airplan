@@ -194,6 +194,9 @@ function cloneMermaidSVG(svg: SVGSVGElement): SVGSVGElement {
 
   elements.forEach((element) => {
     Array.from(element.attributes).forEach((attribute) => {
+      // A link leads where it does on the page. Mermaid 11 and 12 give subgraphs
+      // plain IDs, which can equal the heading ID that a link names.
+      if (element.localName === "a" && /^(xlink:)?href$/.test(attribute.name)) return;
       let value = attribute.value;
       ids.forEach((replacement, original) => {
         value = value.replaceAll(`url(#${original})`, `url(#${replacement})`);
@@ -227,6 +230,67 @@ function cloneMermaidSVG(svg: SVGSVGElement): SVGSVGElement {
 function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(Math.max(value, minimum), maximum);
 }
+
+function closestLink(target: EventTarget | null): Element | null {
+  return target instanceof Element ? target.closest("a") : null;
+}
+
+function opensFragmentHere(link: Element): boolean {
+  // The target property of an SVG link is not a string, so read the attribute.
+  const target = (link.getAttribute("target") ?? "").toLowerCase();
+  const staysHere =
+    ["", "_self"].includes(target) ||
+    (target === "_parent" && window === window.parent) ||
+    (target === "_top" && window === window.top);
+  if (!staysHere) return false;
+  const href = link.getAttribute("href") ?? link.getAttribute("xlink:href");
+  if (!href?.includes("#")) return false;
+  try {
+    const [destination] = new URL(href, document.baseURI).href.split("#");
+    return destination === location.href.split("#")[0];
+  } catch {
+    return false;
+  }
+}
+
+/** The part of one axis that something covers. */
+interface Span {
+  start: number;
+  end: number;
+}
+
+/**
+ * The pan along one axis that shows the beginning of a diagram. Positions are
+ * relative to the diagram's center, and so is the span of its first node.
+ */
+function openingPan(length: number, first: Span | null, view: number, margin: number): number {
+  const limit = (length - view) / 2 + margin;
+  if (limit <= 0) return 0;
+  if (!first) return -limit;
+  const center = (first.start + first.end) / 2;
+  const outerThird = length / 6;
+  if (center <= -outerThird && first.end <= view / 2 - limit) return -limit;
+  if (center >= outerThird && first.start >= limit - view / 2) return limit;
+  return clamp(center, -limit, limit);
+}
+
+/** How far a view has to move to show a span, or its start when it is longer. */
+function revealDistance(span: Span, view: Span): number {
+  if (span.start < view.start || span.end - span.start > view.end - view.start) {
+    return span.start - view.start;
+  }
+  return Math.max(span.end - view.end, 0);
+}
+
+const fitMargin = 24;
+const minimumScale = 0.05;
+const maximumScale = 8;
+// Mermaid draws labels at 16 px, so these are text sizes of 9.6 px and 12 px.
+// Between the two, a whole diagram beats a cropped one with larger text.
+const readableFitScale = 0.6;
+const openingScale = 0.75;
+// Matches a phone in either orientation, and any other window as small as one.
+const phoneMedia = matchMedia("(max-width: 479.98px), (max-height: 479.98px)");
 
 function createMermaidViewer(): MermaidViewer | null {
   const dialog = document.createElement("dialog");
@@ -279,7 +343,15 @@ function createMermaidViewer(): MermaidViewer | null {
 
   const help = document.createElement("p");
   help.className = "mermaid-help";
-  help.textContent = "Scroll or pinch to zoom · Drag to pan · 0 to fit";
+  for (const [input, text] of [
+    ["hover", "Scroll or pinch to zoom · Drag to pan · 0 to fit"],
+    ["touch", "Pinch to zoom · Drag to pan · Fit shows it all"],
+  ]) {
+    const line = document.createElement("span");
+    line.className = `mermaid-help-${input}`;
+    line.textContent = text;
+    help.appendChild(line);
+  }
   shell.append(header, canvas, help);
   dialog.appendChild(shell);
   document.body.appendChild(dialog);
@@ -291,17 +363,23 @@ function createMermaidViewer(): MermaidViewer | null {
   let scale = 1;
   let panX = 0;
   let panY = 0;
-  const activePointers = new Map<number, { x: number; y: number }>();
-  let pointerStartX = 0;
-  let pointerStartY = 0;
-  let pointerPanX = 0;
-  let pointerPanY = 0;
+  const activePointers = new Map<
+    number,
+    { type: string; x: number; y: number; startX: number; startY: number; moved: boolean }
+  >();
+  // False while a press on a link may still turn out to be a click. It keeps its
+  // value after the last pointer lifts, for the click that follows.
+  let panning = false;
+  let pressBeganOnBackdrop = false;
+  // The view that a resize applies again, until the reader moves the diagram.
+  let automaticView: (() => void) | null = null;
   let pinchDistance = 0;
   let pinchMidpointX = 0;
   let pinchMidpointY = 0;
 
   function applyViewBox() {
     zoomValue.textContent = `${Math.round(scale * 100)}%`;
+    surface.style.setProperty("--mermaid-scale", String(scale));
     if (!viewerSVG) return;
     const bounds = canvas.getBoundingClientRect();
     const viewWidth = Math.max(bounds.width, 1) / scale;
@@ -314,17 +392,52 @@ function createMermaidViewer(): MermaidViewer | null {
     );
   }
 
-  function fitDiagram() {
+  function moveView() {
+    automaticView = null;
+    applyViewBox();
+  }
+
+  function fittedScale() {
     const bounds = canvas.getBoundingClientRect();
-    const availableWidth = Math.max(bounds.width - 48, 1);
-    const availableHeight = Math.max(bounds.height - 48, 1);
-    scale = clamp(
-      Math.min(availableWidth / geometry.width, availableHeight / geometry.height, 1),
-      0.05,
-      8,
+    return Math.min(
+      Math.max(bounds.width - 2 * fitMargin, 1) / geometry.width,
+      Math.max(bounds.height - 2 * fitMargin, 1) / geometry.height,
+      1,
     );
+  }
+
+  function clampScale(value: number) {
+    // Fit goes below the usual minimum for a very large diagram. The current
+    // scale counts too: a resize can leave it below the new fit.
+    return clamp(value, Math.min(minimumScale, fittedScale(), scale), maximumScale);
+  }
+
+  function fitDiagram() {
+    automaticView = fitDiagram;
+    scale = fittedScale();
     panX = 0;
     panY = 0;
+    applyViewBox();
+  }
+
+  function showOpeningView() {
+    fitDiagram();
+    automaticView = showOpeningView;
+    if (scale >= readableFitScale || !phoneMedia.matches) return;
+    const { left, top, width, height } = canvas.getBoundingClientRect();
+    const box = viewerSVG?.querySelector(".node, .mindmap-node")?.getBoundingClientRect();
+    const first = box && box.width > 0 && box.height > 0 ? box : null;
+    // The fitted view centers the diagram on the canvas.
+    const span = (from: number, to: number, center: number): Span => ({
+      start: (from - center) / scale,
+      end: (to - center) / scale,
+    });
+    const firstX = first && span(first.left, first.right, left + width / 2);
+    const firstY = first && span(first.top, first.bottom, top + height / 2);
+    scale = openingScale;
+    const margin = fitMargin / scale;
+    panX = openingPan(geometry.width, firstX, width / scale, margin);
+    panY = openingPan(geometry.height, firstY, height / scale, margin);
     applyViewBox();
   }
 
@@ -335,14 +448,15 @@ function createMermaidViewer(): MermaidViewer | null {
     toClientX: number,
     toClientY: number,
   ) {
-    const clamped = clamp(nextScale, 0.05, 8);
+    const clamped = clampScale(nextScale);
+    if (clamped === scale && fromClientX === toClientX && fromClientY === toClientY) return;
     const bounds = canvas.getBoundingClientRect();
     const centerX = bounds.left + bounds.width / 2;
     const centerY = bounds.top + bounds.height / 2;
     panX += (fromClientX - centerX) / scale - (toClientX - centerX) / clamped;
     panY += (fromClientY - centerY) / scale - (toClientY - centerY) / clamped;
     scale = clamped;
-    applyViewBox();
+    moveView();
   }
 
   function setZoom(nextScale: number, clientX?: number, clientY?: number) {
@@ -350,17 +464,10 @@ function createMermaidViewer(): MermaidViewer | null {
       setZoomBetweenPoints(nextScale, clientX, clientY, clientX, clientY);
       return;
     }
-    const clamped = clamp(nextScale, 0.05, 8);
+    const clamped = clampScale(nextScale);
     if (clamped === scale) return;
     scale = clamped;
-    applyViewBox();
-  }
-
-  function beginSinglePointerPan(pointer: { x: number; y: number }) {
-    pointerStartX = pointer.x;
-    pointerStartY = pointer.y;
-    pointerPanX = panX;
-    pointerPanY = panY;
+    moveView();
   }
 
   function beginPinch() {
@@ -374,6 +481,22 @@ function createMermaidViewer(): MermaidViewer | null {
     pinchMidpointY = (first.y + second.y) / 2;
   }
 
+  function beginPanning() {
+    panning = true;
+    canvas.classList.add("mermaid-canvas-panning");
+    for (const pointerId of activePointers.keys()) {
+      try {
+        canvas.setPointerCapture(pointerId);
+      } catch {}
+    }
+  }
+
+  function endGesture() {
+    activePointers.clear();
+    pinchDistance = 0;
+    canvas.classList.remove("mermaid-canvas-panning");
+  }
+
   function showSVG(svg: SVGSVGElement, reset: boolean) {
     const clone = cloneMermaidSVG(svg);
     viewerSVG = clone;
@@ -382,19 +505,33 @@ function createMermaidViewer(): MermaidViewer | null {
     clone.style.height = "100%";
     clone.style.maxWidth = "none";
     clone.style.maxHeight = "none";
+    const linkIndex = Array.from(surface.querySelectorAll("a")).findIndex(
+      (link) => link === document.activeElement,
+    );
+    const view = { automaticView, panX, panY };
     surface.replaceChildren(clone);
+    if (linkIndex >= 0) (clone.querySelectorAll("a")[linkIndex] ?? canvas).focus();
+    // Focusing a link can pan to it, but new colors must not move the diagram.
+    ({ automaticView, panX, panY } = view);
     if (reset) fitDiagram();
     else applyViewBox();
   }
 
+  function resizeView() {
+    if (dialog.open) (automaticView ?? applyViewBox)();
+  }
   if (typeof ResizeObserver === "function") {
-    new ResizeObserver(() => applyViewBox()).observe(canvas);
+    new ResizeObserver(resizeView).observe(canvas);
   } else {
-    window.addEventListener("resize", applyViewBox);
+    window.addEventListener("resize", resizeView);
   }
 
   function closeViewer() {
-    if (dialog.open) dialog.close();
+    if (!dialog.open) return;
+    // Page scrolling returns first, because a link that closes the viewer is
+    // about to scroll the page.
+    document.body.classList.remove("mermaid-dialog-open");
+    dialog.close();
   }
 
   function openViewer(
@@ -409,7 +546,7 @@ function createMermaidViewer(): MermaidViewer | null {
     showSVG(svg, false);
     dialog.showModal();
     document.body.classList.add("mermaid-dialog-open");
-    fitDiagram();
+    showOpeningView();
     canvas.classList.toggle("mermaid-canvas-pointer-focus", pointerInitiated);
     canvas.focus();
   }
@@ -422,13 +559,17 @@ function createMermaidViewer(): MermaidViewer | null {
     event.preventDefault();
     closeViewer();
   });
+  dialog.addEventListener("pointerdown", (event) => {
+    pressBeganOnBackdrop = event.target === dialog;
+  });
   dialog.addEventListener("click", (event) => {
-    if (event.target === dialog) closeViewer();
+    // A press inside that ends outside also clicks the dialog.
+    if (event.target === dialog && pressBeganOnBackdrop) closeViewer();
   });
   dialog.addEventListener("close", () => {
     document.body.classList.remove("mermaid-dialog-open");
-    activePointers.clear();
-    canvas.classList.remove("mermaid-canvas-panning", "mermaid-canvas-pointer-focus");
+    endGesture();
+    canvas.classList.remove("mermaid-canvas-pointer-focus");
     const target = returnFocus;
     sourceBlock = null;
     returnFocus = null;
@@ -454,7 +595,7 @@ function createMermaidViewer(): MermaidViewer | null {
       fitDiagram();
       return;
     }
-    if (event.target !== canvas) return;
+    if (!(event.target instanceof Node && canvas.contains(event.target))) return;
     const panStep = event.shiftKey ? 120 : 40;
     const direction = {
       ArrowLeft: [-panStep, 0],
@@ -466,7 +607,7 @@ function createMermaidViewer(): MermaidViewer | null {
     event.preventDefault();
     panX += direction[0] / scale;
     panY += direction[1] / scale;
-    applyViewBox();
+    moveView();
   });
   canvas.addEventListener(
     "wheel",
@@ -479,30 +620,70 @@ function createMermaidViewer(): MermaidViewer | null {
     },
     { passive: false },
   );
-  canvas.addEventListener("pointerdown", (event) => {
-    if (event.button !== 0 || activePointers.has(event.pointerId) || activePointers.size >= 2) {
-      return;
-    }
-    activePointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
-    canvas.classList.add("mermaid-canvas-panning");
-    canvas.classList.add("mermaid-canvas-pointer-focus");
-    try {
-      canvas.setPointerCapture(event.pointerId);
-    } catch {}
-    if (activePointers.size === 1) {
-      beginSinglePointerPan({ x: event.clientX, y: event.clientY });
-    } else {
-      beginPinch();
-    }
+  canvas.addEventListener("focusin", (event) => {
+    const link = closestLink(event.target);
+    if (!link?.matches(":focus-visible")) return;
+    const bounds = canvas.getBoundingClientRect();
+    const target = link.getBoundingClientRect();
+    // Leaves room for the focus ring.
+    const inset = 16;
+    const moveX = revealDistance(
+      { start: target.left, end: target.right },
+      { start: bounds.left + inset, end: bounds.right - inset },
+    );
+    const moveY = revealDistance(
+      { start: target.top, end: target.bottom },
+      { start: bounds.top + inset, end: bounds.bottom - inset },
+    );
+    if (moveX === 0 && moveY === 0) return;
+    panX += moveX / scale;
+    panY += moveY / scale;
+    moveView();
   });
-  canvas.addEventListener("pointermove", (event) => {
+  canvas.addEventListener("pointerdown", (event) => {
+    if (event.button !== 0) return;
+    const { pointerType: type, clientX: x, clientY: y } = event;
+    // A primary pointer is the first of its type to go down, so any other of
+    // that type was released unseen.
+    if (event.isPrimary) {
+      for (const [pointerId, pointer] of activePointers) {
+        if (pointer.type === type) releasePointer({ pointerId });
+      }
+    }
+    if (activePointers.size >= 2) return;
+    if (activePointers.size === 0) panning = false;
+    activePointers.set(event.pointerId, { type, x, y, startX: x, startY: y, moved: false });
+    canvas.classList.add("mermaid-canvas-pointer-focus");
+    // A captured pointer clicks the canvas instead of the link under it.
+    if (activePointers.size === 2 || !closestLink(event.target)) beginPanning();
+    if (activePointers.size === 2) beginPinch();
+  });
+  // On the window, because a press on a link is not captured: it can end outside
+  // the canvas, or on a link that a theme change has replaced.
+  window.addEventListener("pointermove", (event) => {
     const pointer = activePointers.get(event.pointerId);
     if (!pointer) return;
-    pointer.x = event.clientX;
-    pointer.y = event.clientY;
+    // A menu or another window can swallow the release of a button.
+    if (event.pointerType !== "touch" && !(event.buttons & 1)) {
+      releasePointer(event);
+      return;
+    }
+    const slop = event.pointerType === "mouse" ? 4 : 10;
+    const { clientX: x, clientY: y } = event;
+    const { startX, startY } = pointer;
+    pointer.moved ||= Math.hypot(x - startX, y - startY) > slop;
+    // The first pan makes up for the moves that could still have been a click.
+    const deltaX = x - (panning ? pointer.x : startX);
+    const deltaY = y - (panning ? pointer.y : startY);
+    pointer.x = x;
+    pointer.y = y;
+    if (!panning && !pointer.moved) return;
     if (activePointers.size === 1) {
-      panX = pointerPanX - (event.clientX - pointerStartX) / scale;
-      panY = pointerPanY - (event.clientY - pointerStartY) / scale;
+      if (!panning) beginPanning();
+      // A press that trembles does not count as moving the diagram.
+      if (pointer.moved) automaticView = null;
+      panX -= deltaX / scale;
+      panY -= deltaY / scale;
       applyViewBox();
       return;
     }
@@ -524,22 +705,40 @@ function createMermaidViewer(): MermaidViewer | null {
     pinchMidpointX = nextMidpointX;
     pinchMidpointY = nextMidpointY;
   });
-  function stopPanning(event: PointerEvent) {
-    if (!activePointers.has(event.pointerId)) return;
+  function releasePointer({ pointerId }: Pick<PointerEvent, "pointerId">) {
+    if (!activePointers.delete(pointerId)) return;
     try {
-      canvas.releasePointerCapture(event.pointerId);
+      canvas.releasePointerCapture(pointerId);
     } catch {}
-    activePointers.delete(event.pointerId);
-    if (activePointers.size === 0) {
-      pinchDistance = 0;
-      canvas.classList.remove("mermaid-canvas-panning");
-      return;
-    }
-    const remaining = activePointers.values().next().value;
-    if (remaining) beginSinglePointerPan(remaining);
+    if (activePointers.size === 0) endGesture();
   }
-  canvas.addEventListener("pointerup", stopPanning);
-  canvas.addEventListener("pointercancel", stopPanning);
+  window.addEventListener("pointerup", releasePointer);
+  window.addEventListener("pointercancel", releasePointer);
+  // Another window can take the release, and the next input may not be a move.
+  window.addEventListener("blur", () => {
+    // The button can also still be down, and its release must not open a link.
+    if (activePointers.size > 0) panning = true;
+    endGesture();
+  });
+  // Native dragging of a link would cancel the pointer.
+  canvas.addEventListener("dragstart", (event) => event.preventDefault());
+  canvas.addEventListener(
+    "click",
+    (event) => {
+      // The detail of a keyboard click is 0.
+      if (panning && event.detail > 0) event.preventDefault();
+    },
+    { capture: true },
+  );
+  canvas.addEventListener("click", (event) => {
+    if (event.defaultPrevented) return;
+    if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    const link = closestLink(event.target);
+    if (!link || !opensFragmentHere(link)) return;
+    // Focusing the opener would scroll the page back from the link's target.
+    returnFocus = null;
+    closeViewer();
+  });
 
   return {
     enhance(block: HTMLPreElement) {
@@ -557,7 +756,9 @@ function createMermaidViewer(): MermaidViewer | null {
         );
         block.appendChild(trigger);
       }
-      if (sourceBlock === block && dialog.open) {
+      // The dialog is hidden in print, where its links cannot take focus. The
+      // screen theme that follows brings it up to date.
+      if (sourceBlock === block && dialog.open && !printActive) {
         returnFocus = trigger;
         showSVG(svg, false);
       }

@@ -1,4 +1,4 @@
-function le() {
+function be() {
   let t = 0;
   return {
     next: () => ++t,
@@ -6,74 +6,74 @@ function le() {
   };
 }
 
-var ce = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>', de = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M1.75 10a.75.75 0 0 1 .75.75v2.5c0 .138.112.25.25.25h2.5a.75.75 0 0 1 0 1.5h-2.5A1.75 1.75 0 0 1 1 13.25v-2.5a.75.75 0 0 1 .75-.75Zm12.5 0a.75.75 0 0 1 .75.75v2.5A1.75 1.75 0 0 1 13.25 15h-2.5a.75.75 0 0 1 0-1.5h2.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 .75-.75ZM2.75 2.5a.25.25 0 0 0-.25.25v2.5a.75.75 0 0 1-1.5 0v-2.5C1 1.784 1.784 1 2.75 1h2.5a.75.75 0 0 1 0 1.5ZM10 1.75a.75.75 0 0 1 .75-.75h2.5c.966 0 1.75.784 1.75 1.75v2.5a.75.75 0 0 1-1.5 0v-2.5a.25.25 0 0 0-.25-.25h-2.5a.75.75 0 0 1-.75-.75Z"/></svg>';
+var ye = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M3.72 3.72a.75.75 0 0 1 1.06 0L8 6.94l3.22-3.22a.749.749 0 0 1 1.275.326.749.749 0 0 1-.215.734L9.06 8l3.22 3.22a.749.749 0 0 1-.326 1.275.749.749 0 0 1-.734-.215L8 9.06l-3.22 3.22a.751.751 0 0 1-1.042-.018.751.751 0 0 1-.018-1.042L6.94 8 3.72 4.78a.75.75 0 0 1 0-1.06Z"/></svg>', xe = '<svg class="icon" aria-hidden="true" viewBox="0 0 16 16" fill="currentColor"><path d="M1.75 10a.75.75 0 0 1 .75.75v2.5c0 .138.112.25.25.25h2.5a.75.75 0 0 1 0 1.5h-2.5A1.75 1.75 0 0 1 1 13.25v-2.5a.75.75 0 0 1 .75-.75Zm12.5 0a.75.75 0 0 1 .75.75v2.5A1.75 1.75 0 0 1 13.25 15h-2.5a.75.75 0 0 1 0-1.5h2.5a.25.25 0 0 0 .25-.25v-2.5a.75.75 0 0 1 .75-.75ZM2.75 2.5a.25.25 0 0 0-.25.25v2.5a.75.75 0 0 1-1.5 0v-2.5C1 1.784 1.784 1 2.75 1h2.5a.75.75 0 0 1 0 1.5ZM10 1.75a.75.75 0 0 1 .75-.75h2.5c.966 0 1.75.784 1.75 1.75v2.5a.75.75 0 0 1-1.5 0v-2.5a.25.25 0 0 0-.25-.25h-2.5a.75.75 0 0 1-.75-.75Z"/></svg>';
 
-var A = Array.from(document.querySelectorAll("pre.mermaid")), we = {{.MermaidURL}}, he = A.map((t) => t.textContent), C = A.map(() => new Map), B = A.map(() => new Set), { __AIRPLAN_THEME_CATALOG__: F, __AIRPLAN_MERMAID_THEMES__: me } = window, pe = matchMedia("print"), D = "__airplan-print-github-light", xe = 0, N = null, T = window.__airplanThemeState?.theme ?? F?.defaultLight ?? "github-light", ge = A.map(() => T), R = pe.matches, W, U = new Set, ue = le();
-function H(t) {
-  let a = A[t];
-  N?.release(a), a.textContent = he[t], a.classList.remove("mermaid-rendered"), a.classList.add("mermaid-failed");
+var Z = Array.from(document.querySelectorAll("pre.mermaid")), Re = {{.MermaidURL}}, Se = Z.map((t) => t.textContent), S = Z.map(() => new Map), _ = Z.map(() => new Set), { __AIRPLAN_THEME_CATALOG__: Q, __AIRPLAN_MERMAID_THEMES__: Le } = window, Ze = matchMedia("print"), K = "__airplan-print-github-light", Pe = 0, U = null, B = window.__airplanThemeState?.theme ?? Q?.defaultLight ?? "github-light", Te = Z.map(() => B), R = Ze.matches, se, le = new Set, Ce = be();
+function W(t) {
+  let a = Z[t];
+  U?.release(a), a.textContent = Se[t], a.classList.remove("mermaid-rendered"), a.classList.add("mermaid-failed");
 }
-function fe(t, a) {
-  let l = C[t].get(a);
+function Ve(t, a) {
+  let l = S[t].get(a);
   if (!l)
     return;
-  let o = A[t];
+  let o = Z[t];
   o.innerHTML = l.svg;
   try {
     l.bindFunctions?.(o);
-  } catch (g) {
-    H(t), console.warn(`airplan: Mermaid ${a} diagram ${t + 1} binding failed`, g);
+  } catch (m) {
+    W(t), console.warn(`airplan: Mermaid ${a} diagram ${t + 1} binding failed`, m);
     return;
   }
-  if (o.classList.add("mermaid-rendered"), o.classList.remove("mermaid-failed"), N)
-    N.enhance(o);
-  if (a !== D)
-    ge[t] = a;
+  if (o.classList.add("mermaid-rendered"), o.classList.remove("mermaid-failed"), U)
+    U.enhance(o);
+  if (a !== K)
+    Te[t] = a;
 }
-function j() {
-  C.forEach((t, a) => fe(a, D));
+function de() {
+  S.forEach((t, a) => Ve(a, K));
 }
-function q() {
-  C.forEach((t, a) => {
-    let l = [T, ge[a]].find((o) => t.has(o));
+function ee() {
+  S.forEach((t, a) => {
+    let l = [B, Te[a]].find((o) => t.has(o));
     if (l !== void 0)
-      fe(a, l);
-    else if (B[a].has(T))
-      H(a);
+      Ve(a, l);
+    else if (_[a].has(B))
+      W(a);
   });
 }
-function Y(t, a = !0) {
-  if (W)
-    W(t, a);
+function te(t, a = !0) {
+  if (se)
+    se(t, a);
   else
-    U.add(t);
+    le.add(t);
 }
 window.addEventListener("airplan:themechange", (t) => {
   let a = t.detail;
-  if (T = a.theme, !R)
-    Y(a.theme);
+  if (B = a.theme, !R)
+    te(a.theme);
 });
 window.addEventListener("airplan:themeprepare", (t) => {
   let a = t.detail;
-  Y(a.theme, !1);
+  te(a.theme, !1);
 });
-pe.addEventListener("change", (t) => {
+Ze.addEventListener("change", (t) => {
   if (R = t.matches, R)
-    j();
+    de();
   else
-    Y(T), q();
+    te(B), ee();
 });
 window.addEventListener("beforeprint", () => {
-  R = !0, j();
+  R = !0, de();
 });
 window.addEventListener("afterprint", () => {
-  R = !1, Y(T), q();
+  R = !1, te(B), ee();
 });
-function _(t, a, l) {
+function X(t, a, l) {
   let o = document.createElement("button");
   return o.type = "button", o.className = "mermaid-button", o.setAttribute(`data-airplan-mermaid-${a}`, ""), o.setAttribute("aria-label", t), o.title = t, o.innerHTML = l, o;
 }
-function be(t) {
+function De(t) {
   let a = t.getAttribute("viewBox")?.trim().split(/[\s,]+/).map(Number);
   if (a?.length === 4 && Number.isFinite(a[0]) && Number.isFinite(a[1]) && Number.isFinite(a[2]) && a[2] > 0 && Number.isFinite(a[3]) && a[3] > 0)
     return { x: a[0], y: a[1], width: a[2], height: a[3] };
@@ -85,39 +85,77 @@ function be(t) {
     height: Number.isFinite(o) && o > 0 ? o : 600
   };
 }
-function ye(t) {
-  let a = t.cloneNode(!0), l = `airplan-mermaid-viewer-${xe++}-`, o = new Map, g = [a, ...a.querySelectorAll("*")];
-  g.forEach((c) => {
-    let m = c.getAttribute("id");
-    if (!m)
+function _e(t) {
+  let a = t.cloneNode(!0), l = `airplan-mermaid-viewer-${Pe++}-`, o = new Map, m = [a, ...a.querySelectorAll("*")];
+  m.forEach((u) => {
+    let p = u.getAttribute("id");
+    if (!p)
       return;
-    let u = `${l}${m}`;
-    o.set(m, u), c.setAttribute("id", u);
-  }), g.forEach((c) => {
-    Array.from(c.attributes).forEach((m) => {
-      let u = m.value;
-      if (o.forEach((w, r) => {
-        if (u = u.replaceAll(`url(#${r})`, `url(#${w})`), u === `#${r}`)
-          u = `#${w}`;
-      }), m.name === "aria-labelledby" || m.name === "aria-describedby")
-        u = u.split(/\s+/).map((w) => o.get(w) || w).join(" ");
-      if (u !== m.value)
-        c.setAttribute(m.name, u);
+    let v = `${l}${p}`;
+    o.set(p, v), u.setAttribute("id", v);
+  }), m.forEach((u) => {
+    Array.from(u.attributes).forEach((p) => {
+      if (u.localName === "a" && /^(xlink:)?href$/.test(p.name))
+        return;
+      let v = p.value;
+      if (o.forEach((L, n) => {
+        if (v = v.replaceAll(`url(#${n})`, `url(#${L})`), v === `#${n}`)
+          v = `#${L}`;
+      }), p.name === "aria-labelledby" || p.name === "aria-describedby")
+        v = v.split(/\s+/).map((L) => o.get(L) || L).join(" ");
+      if (v !== p.value)
+        u.setAttribute(p.name, v);
     });
   });
-  let Z = Array.from(o).sort(([c], [m]) => m.length - c.length);
-  return a.querySelectorAll("style").forEach((c) => {
-    let m = c.textContent || "";
-    Z.forEach(([u, w]) => {
-      let r = u.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), s = new RegExp(`#${r}(?![\\w-])`, "g");
-      m = m.replace(s, () => `#${w}`);
-    }), c.textContent = m;
+  let x = Array.from(o).sort(([u], [p]) => p.length - u.length);
+  return a.querySelectorAll("style").forEach((u) => {
+    let p = u.textContent || "";
+    x.forEach(([v, L]) => {
+      let n = v.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), c = new RegExp(`#${n}(?![\\w-])`, "g");
+      p = p.replace(c, () => `#${L}`);
+    }), u.textContent = p;
   }), a;
 }
-function K(t, a, l) {
+function ce(t, a, l) {
   return Math.min(Math.max(t, a), l);
 }
-function Le() {
+function ie(t) {
+  return t instanceof Element ? t.closest("a") : null;
+}
+function Ge(t) {
+  let a = (t.getAttribute("target") ?? "").toLowerCase();
+  if (!(["", "_self"].includes(a) || a === "_parent" && window === window.parent || a === "_top" && window === window.top))
+    return !1;
+  let o = t.getAttribute("href") ?? t.getAttribute("xlink:href");
+  if (!o?.includes("#"))
+    return !1;
+  try {
+    let [m] = new URL(o, document.baseURI).href.split("#");
+    return m === location.href.split("#")[0];
+  } catch {
+    return !1;
+  }
+}
+function Ae(t, a, l, o) {
+  let m = (t - l) / 2 + o;
+  if (m <= 0)
+    return 0;
+  if (!a)
+    return -m;
+  let x = (a.start + a.end) / 2, u = t / 6;
+  if (x <= -u && a.end <= l / 2 - m)
+    return -m;
+  if (x >= u && a.start >= m - l / 2)
+    return m;
+  return ce(x, -m, m);
+}
+function Ee(t, a) {
+  if (t.start < a.start || t.end - t.start > a.end - a.start)
+    return t.start - a.start;
+  return Math.max(t.end - a.end, 0);
+}
+var oe = 24, He = 0.05, Ne = 8, ze = 0.6, Ke = 0.75, Ie = matchMedia("(max-width: 479.98px), (max-height: 479.98px)");
+function $e() {
   let t = document.createElement("dialog");
   if (typeof t.showModal !== "function")
     return null;
@@ -128,193 +166,280 @@ function Le() {
   l.className = "mermaid-dialog-header";
   let o = document.createElement("strong");
   o.id = "airplan-mermaid-dialog-title", o.textContent = "Mermaid diagram", l.appendChild(o);
-  let g = document.createElement("div");
-  g.className = "mermaid-toolbar", g.setAttribute("role", "toolbar"), g.setAttribute("aria-label", "Diagram zoom controls");
-  let Z = _("Zoom out", "zoom-out", "&minus;"), c = document.createElement("output");
-  c.className = "mermaid-zoom-value", c.setAttribute("data-airplan-mermaid-zoom-value", ""), c.setAttribute("aria-live", "polite"), c.textContent = "100%";
-  let m = _("Zoom in", "zoom-in", "+"), u = _("Fit diagram", "fit", "Fit"), w = _("Close diagram viewer", "close", ce);
-  g.append(Z, c, m, u, w), l.appendChild(g);
-  let r = document.createElement("div");
-  r.className = "mermaid-canvas", r.setAttribute("data-airplan-mermaid-canvas", ""), r.tabIndex = 0, r.setAttribute("role", "group"), r.setAttribute("aria-label", "Zoomable Mermaid diagram. Scroll, pinch, or use plus and minus to zoom. Drag or use arrow keys to pan.");
-  let s = document.createElement("div");
-  s.className = "mermaid-surface", s.setAttribute("data-airplan-mermaid-surface", ""), r.appendChild(s);
-  let f = document.createElement("p");
-  f.className = "mermaid-help", f.textContent = "Scroll or pinch to zoom · Drag to pan · 0 to fit", a.append(l, r, f), t.appendChild(a), document.body.appendChild(t);
-  let b = null, x = null, S = null, h = { x: 0, y: 0, width: 1, height: 1 }, d = 1, v = 0, y = 0, M = new Map, J = 0, Q = 0, ee = 0, te = 0, k = 0, O = 0, X = 0;
-  function E() {
-    if (c.textContent = `${Math.round(d * 100)}%`, !S)
+  let m = document.createElement("div");
+  m.className = "mermaid-toolbar", m.setAttribute("role", "toolbar"), m.setAttribute("aria-label", "Diagram zoom controls");
+  let x = X("Zoom out", "zoom-out", "&minus;"), u = document.createElement("output");
+  u.className = "mermaid-zoom-value", u.setAttribute("data-airplan-mermaid-zoom-value", ""), u.setAttribute("aria-live", "polite"), u.textContent = "100%";
+  let p = X("Zoom in", "zoom-in", "+"), v = X("Fit diagram", "fit", "Fit"), L = X("Close diagram viewer", "close", ye);
+  m.append(x, u, p, v, L), l.appendChild(m);
+  let n = document.createElement("div");
+  n.className = "mermaid-canvas", n.setAttribute("data-airplan-mermaid-canvas", ""), n.tabIndex = 0, n.setAttribute("role", "group"), n.setAttribute("aria-label", "Zoomable Mermaid diagram. Scroll, pinch, or use plus and minus to zoom. Drag or use arrow keys to pan.");
+  let c = document.createElement("div");
+  c.className = "mermaid-surface", c.setAttribute("data-airplan-mermaid-surface", ""), n.appendChild(c);
+  let b = document.createElement("p");
+  b.className = "mermaid-help";
+  for (let [e, r] of [
+    ["hover", "Scroll or pinch to zoom · Drag to pan · 0 to fit"],
+    ["touch", "Pinch to zoom · Drag to pan · Fit shows it all"]
+  ]) {
+    let i = document.createElement("span");
+    i.className = `mermaid-help-${e}`, i.textContent = r, b.appendChild(i);
+  }
+  a.append(l, n, b), t.appendChild(a), document.body.appendChild(t);
+  let E = null, A = null, T = null, f = { x: 0, y: 0, width: 1, height: 1 }, s = 1, M = 0, C = 0, w = new Map, V = !1, me = !1, P = null, G = 0, ae = 0, ne = 0;
+  function H() {
+    if (u.textContent = `${Math.round(s * 100)}%`, c.style.setProperty("--mermaid-scale", String(s)), !T)
       return;
-    let e = r.getBoundingClientRect(), i = Math.max(e.width, 1) / d, n = Math.max(e.height, 1) / d, p = h.x + h.width / 2 + v, L = h.y + h.height / 2 + y;
-    S.setAttribute("viewBox", [p - i / 2, L - n / 2, i, n].join(" "));
+    let e = n.getBoundingClientRect(), r = Math.max(e.width, 1) / s, i = Math.max(e.height, 1) / s, d = f.x + f.width / 2 + M, h = f.y + f.height / 2 + C;
+    T.setAttribute("viewBox", [d - r / 2, h - i / 2, r, i].join(" "));
+  }
+  function j() {
+    P = null, H();
+  }
+  function ue() {
+    let e = n.getBoundingClientRect();
+    return Math.min(Math.max(e.width - 2 * oe, 1) / f.width, Math.max(e.height - 2 * oe, 1) / f.height, 1);
+  }
+  function he(e) {
+    return ce(e, Math.min(He, ue(), s), Ne);
   }
   function I() {
-    let e = r.getBoundingClientRect(), i = Math.max(e.width - 48, 1), n = Math.max(e.height - 48, 1);
-    d = K(Math.min(i / h.width, n / h.height, 1), 0.05, 8), v = 0, y = 0, E();
+    P = I, s = ue(), M = 0, C = 0, H();
   }
-  function ae(e, i, n, p, L) {
-    let P = K(e, 0.05, 8), V = r.getBoundingClientRect(), oe = V.left + V.width / 2, se = V.top + V.height / 2;
-    v += (i - oe) / d - (p - oe) / P, y += (n - se) / d - (L - se) / P, d = P, E();
+  function pe() {
+    if (I(), P = pe, s >= ze || !Ie.matches)
+      return;
+    let { left: e, top: r, width: i, height: d } = n.getBoundingClientRect(), h = T?.querySelector(".node, .mindmap-node")?.getBoundingClientRect(), g = h && h.width > 0 && h.height > 0 ? h : null, y = (D, O, Y) => ({
+      start: (D - Y) / s,
+      end: (O - Y) / s
+    }), N = g && y(g.left, g.right, e + i / 2), z = g && y(g.top, g.bottom, r + d / 2);
+    s = Ke;
+    let k = oe / s;
+    M = Ae(f.width, N, i / s, k), C = Ae(f.height, z, d / s, k), H();
   }
-  function G(e, i, n) {
-    if (i !== void 0 && n !== void 0) {
-      ae(e, i, n, i, n);
+  function fe(e, r, i, d, h) {
+    let g = he(e);
+    if (g === s && r === d && i === h)
+      return;
+    let y = n.getBoundingClientRect(), N = y.left + y.width / 2, z = y.top + y.height / 2;
+    M += (r - N) / s - (d - N) / g, C += (i - z) / s - (h - z) / g, s = g, j();
+  }
+  function F(e, r, i) {
+    if (r !== void 0 && i !== void 0) {
+      fe(e, r, i, r, i);
       return;
     }
-    let p = K(e, 0.05, 8);
-    if (p === d)
+    let d = he(e);
+    if (d === s)
       return;
-    d = p, E();
+    s = d, j();
   }
-  function re(e) {
-    J = e.x, Q = e.y, ee = v, te = y;
-  }
-  function ve() {
-    let [e, i] = Array.from(M.values());
-    if (!e || !i) {
-      k = 0;
+  function ke() {
+    let [e, r] = Array.from(w.values());
+    if (!e || !r) {
+      G = 0;
       return;
     }
-    k = Math.hypot(i.x - e.x, i.y - e.y), O = (e.x + i.x) / 2, X = (e.y + i.y) / 2;
+    G = Math.hypot(r.x - e.x, r.y - e.y), ae = (e.x + r.x) / 2, ne = (e.y + r.y) / 2;
   }
-  function ne(e, i) {
-    let n = ye(e);
-    if (S = n, h = be(e), n.style.width = "100%", n.style.height = "100%", n.style.maxWidth = "none", n.style.maxHeight = "none", s.replaceChildren(n), i)
+  function ge() {
+    V = !0, n.classList.add("mermaid-canvas-panning");
+    for (let e of w.keys())
+      try {
+        n.setPointerCapture(e);
+      } catch {}
+  }
+  function re() {
+    w.clear(), G = 0, n.classList.remove("mermaid-canvas-panning");
+  }
+  function ve(e, r) {
+    let i = _e(e);
+    T = i, f = De(e), i.style.width = "100%", i.style.height = "100%", i.style.maxWidth = "none", i.style.maxHeight = "none";
+    let d = Array.from(c.querySelectorAll("a")).findIndex((g) => g === document.activeElement), h = { automaticView: P, panX: M, panY: C };
+    if (c.replaceChildren(i), d >= 0)
+      (i.querySelectorAll("a")[d] ?? n).focus();
+    if ({ automaticView: P, panX: M, panY: C } = h, r)
       I();
     else
-      E();
+      H();
+  }
+  function Me() {
+    if (t.open)
+      (P ?? H)();
   }
   if (typeof ResizeObserver === "function")
-    new ResizeObserver(() => E()).observe(r);
+    new ResizeObserver(Me).observe(n);
   else
-    window.addEventListener("resize", E);
-  function z() {
-    if (t.open)
-      t.close();
-  }
-  function Me(e, i, n) {
-    let p = e.querySelector("svg");
-    if (!p)
+    window.addEventListener("resize", Me);
+  function q() {
+    if (!t.open)
       return;
-    b = e, x = i, ne(p, !1), t.showModal(), document.body.classList.add("mermaid-dialog-open"), I(), r.classList.toggle("mermaid-canvas-pointer-focus", n), r.focus();
+    document.body.classList.remove("mermaid-dialog-open"), t.close();
   }
-  Z.addEventListener("click", () => G(d / 1.25)), m.addEventListener("click", () => G(d * 1.25)), u.addEventListener("click", I), w.addEventListener("click", z), t.addEventListener("cancel", (e) => {
-    e.preventDefault(), z();
+  function Be(e, r, i) {
+    let d = e.querySelector("svg");
+    if (!d)
+      return;
+    E = e, A = r, ve(d, !1), t.showModal(), document.body.classList.add("mermaid-dialog-open"), pe(), n.classList.toggle("mermaid-canvas-pointer-focus", i), n.focus();
+  }
+  x.addEventListener("click", () => F(s / 1.25)), p.addEventListener("click", () => F(s * 1.25)), v.addEventListener("click", I), L.addEventListener("click", q), t.addEventListener("cancel", (e) => {
+    e.preventDefault(), q();
+  }), t.addEventListener("pointerdown", (e) => {
+    me = e.target === t;
   }), t.addEventListener("click", (e) => {
-    if (e.target === t)
-      z();
+    if (e.target === t && me)
+      q();
   }), t.addEventListener("close", () => {
-    document.body.classList.remove("mermaid-dialog-open"), M.clear(), r.classList.remove("mermaid-canvas-panning", "mermaid-canvas-pointer-focus");
-    let e = x;
-    if (b = null, x = null, e?.isConnected)
+    document.body.classList.remove("mermaid-dialog-open"), re(), n.classList.remove("mermaid-canvas-pointer-focus");
+    let e = A;
+    if (E = null, A = null, e?.isConnected)
       setTimeout(() => e.focus(), 0);
   }), t.addEventListener("keydown", (e) => {
-    if (r.classList.remove("mermaid-canvas-pointer-focus"), e.ctrlKey || e.metaKey || e.altKey)
+    if (n.classList.remove("mermaid-canvas-pointer-focus"), e.ctrlKey || e.metaKey || e.altKey)
       return;
     if (e.key === "+" || e.key === "=") {
-      e.preventDefault(), G(d * 1.25);
+      e.preventDefault(), F(s * 1.25);
       return;
     }
     if (e.key === "-") {
-      e.preventDefault(), G(d / 1.25);
+      e.preventDefault(), F(s / 1.25);
       return;
     }
     if (e.key === "0") {
       e.preventDefault(), I();
       return;
     }
-    if (e.target !== r)
+    if (!(e.target instanceof Node && n.contains(e.target)))
       return;
-    let i = e.shiftKey ? 120 : 40, n = {
-      ArrowLeft: [-i, 0],
-      ArrowRight: [i, 0],
-      ArrowUp: [0, -i],
-      ArrowDown: [0, i]
+    let r = e.shiftKey ? 120 : 40, i = {
+      ArrowLeft: [-r, 0],
+      ArrowRight: [r, 0],
+      ArrowUp: [0, -r],
+      ArrowDown: [0, r]
     }[e.key];
-    if (!n)
-      return;
-    e.preventDefault(), v += n[0] / d, y += n[1] / d, E();
-  }), r.addEventListener("wheel", (e) => {
-    e.preventDefault();
-    let i = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? r.clientHeight : 1, n = K(e.deltaY * i, -500, 500);
-    G(d * Math.exp(-n * 0.001), e.clientX, e.clientY);
-  }, { passive: !1 }), r.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0 || M.has(e.pointerId) || M.size >= 2)
-      return;
-    M.set(e.pointerId, { x: e.clientX, y: e.clientY }), r.classList.add("mermaid-canvas-panning"), r.classList.add("mermaid-canvas-pointer-focus");
-    try {
-      r.setPointerCapture(e.pointerId);
-    } catch {}
-    if (M.size === 1)
-      re({ x: e.clientX, y: e.clientY });
-    else
-      ve();
-  }), r.addEventListener("pointermove", (e) => {
-    let i = M.get(e.pointerId);
     if (!i)
       return;
-    if (i.x = e.clientX, i.y = e.clientY, M.size === 1) {
-      v = ee - (e.clientX - J) / d, y = te - (e.clientY - Q) / d, E();
+    e.preventDefault(), M += i[0] / s, C += i[1] / s, j();
+  }), n.addEventListener("wheel", (e) => {
+    e.preventDefault();
+    let r = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? n.clientHeight : 1, i = ce(e.deltaY * r, -500, 500);
+    F(s * Math.exp(-i * 0.001), e.clientX, e.clientY);
+  }, { passive: !1 }), n.addEventListener("focusin", (e) => {
+    let r = ie(e.target);
+    if (!r?.matches(":focus-visible"))
+      return;
+    let i = n.getBoundingClientRect(), d = r.getBoundingClientRect(), h = 16, g = Ee({ start: d.left, end: d.right }, { start: i.left + h, end: i.right - h }), y = Ee({ start: d.top, end: d.bottom }, { start: i.top + h, end: i.bottom - h });
+    if (g === 0 && y === 0)
+      return;
+    M += g / s, C += y / s, j();
+  }), n.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0)
+      return;
+    let { pointerType: r, clientX: i, clientY: d } = e;
+    if (e.isPrimary) {
+      for (let [h, g] of w)
+        if (g.type === r)
+          J({ pointerId: h });
+    }
+    if (w.size >= 2)
+      return;
+    if (w.size === 0)
+      V = !1;
+    if (w.set(e.pointerId, { type: r, x: i, y: d, startX: i, startY: d, moved: !1 }), n.classList.add("mermaid-canvas-pointer-focus"), w.size === 2 || !ie(e.target))
+      ge();
+    if (w.size === 2)
+      ke();
+  }), window.addEventListener("pointermove", (e) => {
+    let r = w.get(e.pointerId);
+    if (!r)
+      return;
+    if (e.pointerType !== "touch" && !(e.buttons & 1)) {
+      J(e);
       return;
     }
-    let [n, p] = Array.from(M.values());
-    if (!n || !p)
+    let i = e.pointerType === "mouse" ? 4 : 10, { clientX: d, clientY: h } = e, { startX: g, startY: y } = r;
+    r.moved ||= Math.hypot(d - g, h - y) > i;
+    let N = d - (V ? r.x : g), z = h - (V ? r.y : y);
+    if (r.x = d, r.y = h, !V && !r.moved)
       return;
-    let L = Math.hypot(p.x - n.x, p.y - n.y), P = (n.x + p.x) / 2, V = (n.y + p.y) / 2;
-    if (k > 0 && L > 0)
-      ae(d * (L / k), O, X, P, V);
-    k = L, O = P, X = V;
+    if (w.size === 1) {
+      if (!V)
+        ge();
+      if (r.moved)
+        P = null;
+      M -= N / s, C -= z / s, H();
+      return;
+    }
+    let [k, D] = Array.from(w.values());
+    if (!k || !D)
+      return;
+    let O = Math.hypot(D.x - k.x, D.y - k.y), Y = (k.x + D.x) / 2, we = (k.y + D.y) / 2;
+    if (G > 0 && O > 0)
+      fe(s * (O / G), ae, ne, Y, we);
+    G = O, ae = Y, ne = we;
   });
-  function ie(e) {
-    if (!M.has(e.pointerId))
+  function J({ pointerId: e }) {
+    if (!w.delete(e))
       return;
     try {
-      r.releasePointerCapture(e.pointerId);
+      n.releasePointerCapture(e);
     } catch {}
-    if (M.delete(e.pointerId), M.size === 0) {
-      k = 0, r.classList.remove("mermaid-canvas-panning");
-      return;
-    }
-    let i = M.values().next().value;
-    if (i)
-      re(i);
+    if (w.size === 0)
+      re();
   }
-  return r.addEventListener("pointerup", ie), r.addEventListener("pointercancel", ie), {
+  return window.addEventListener("pointerup", J), window.addEventListener("pointercancel", J), window.addEventListener("blur", () => {
+    if (w.size > 0)
+      V = !0;
+    re();
+  }), n.addEventListener("dragstart", (e) => e.preventDefault()), n.addEventListener("click", (e) => {
+    if (V && e.detail > 0)
+      e.preventDefault();
+  }, { capture: !0 }), n.addEventListener("click", (e) => {
+    if (e.defaultPrevented)
+      return;
+    if (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)
+      return;
+    let r = ie(e.target);
+    if (!r || !Ge(r))
+      return;
+    A = null, q();
+  }), {
     enhance(e) {
-      let i = e.querySelector("svg");
-      if (!i)
+      let r = e.querySelector("svg");
+      if (!r)
         return;
-      let n = e.querySelector(":scope > [data-airplan-mermaid-open]");
-      if (!n) {
-        n = _("Open diagram viewer", "open", de), n.classList.add("mermaid-open"), n.setAttribute("aria-haspopup", "dialog"), n.setAttribute("aria-controls", t.id);
-        let p = n;
-        n.addEventListener("click", (L) => Me(e, p, L.detail > 0)), e.appendChild(n);
+      let i = e.querySelector(":scope > [data-airplan-mermaid-open]");
+      if (!i) {
+        i = X("Open diagram viewer", "open", xe), i.classList.add("mermaid-open"), i.setAttribute("aria-haspopup", "dialog"), i.setAttribute("aria-controls", t.id);
+        let d = i;
+        i.addEventListener("click", (h) => Be(e, d, h.detail > 0)), e.appendChild(i);
       }
-      if (b === e && t.open)
-        x = n, ne(i, !1);
+      if (E === e && t.open && !R)
+        A = i, ve(r, !1);
     },
     release(e) {
-      if (b !== e || !t.open)
+      if (E !== e || !t.open)
         return;
-      e.tabIndex = -1, e.addEventListener("blur", () => e.removeAttribute("tabindex"), { once: !0 }), x = e, z();
+      e.tabIndex = -1, e.addEventListener("blur", () => e.removeAttribute("tabindex"), { once: !0 }), A = e, q();
     }
   };
 }
 try {
-  let Z = function(r) {
-    return C.every((s, f) => s.has(r) || B[f].has(r));
-  }, c = function(r, s = r) {
-    if (Z(s))
+  let x = function(n) {
+    return S.every((c, b) => c.has(n) || _[b].has(n));
+  }, u = function(n, c = n) {
+    if (x(c))
       return Promise.resolve();
-    let f = g.get(s);
-    if (f)
-      return f;
-    let b = s === D ? t.print : t.themes[r];
-    if (!b)
+    let b = m.get(c);
+    if (b)
+      return b;
+    let E = c === K ? t.print : t.themes[n];
+    if (!E)
       return Promise.resolve();
-    let x = o.then(async () => {
-      if (Z(s))
+    let A = o.then(async () => {
+      if (x(c))
         return;
-      let S = document.body.clientWidth;
+      let T = document.body.clientWidth;
       try {
         a.initialize({
           startOnLoad: !1,
@@ -322,13 +447,13 @@ try {
           suppressErrorRendering: !0,
           secure: ["theme", "themeVariables", "themeCSS", "darkMode"],
           theme: "base",
-          themeVariables: b,
-          ...!l && typeof b.cScaleLabel0 === "string" ? {
-            themeCSS: `[class*="section-"] .cluster-label span { color: ${b.cScaleLabel0}; }`
+          themeVariables: E,
+          ...!l && typeof E.cScaleLabel0 === "string" ? {
+            themeCSS: `[class*="section-"] .cluster-label span { color: ${E.cScaleLabel0}; }`
           } : {},
           look: "classic",
           html: { labels: !0 },
-          ...l && S > 0 && S < 1200 ? { gantt: { useWidth: S } } : {},
+          ...l && T > 0 && T < 1200 ? { gantt: { useWidth: T } } : {},
           linkSchemes: [
             "http",
             "https",
@@ -343,67 +468,67 @@ try {
             "matrix"
           ]
         });
-      } catch (h) {
-        B.forEach((d, v) => {
-          if (d.add(s), C[v].size === 0)
-            H(v);
-        }), console.warn(`airplan: Mermaid ${r} initialization failed`, h);
+      } catch (f) {
+        _.forEach((s, M) => {
+          if (s.add(c), S[M].size === 0)
+            W(M);
+        }), console.warn(`airplan: Mermaid ${n} initialization failed`, f);
         return;
       }
-      for (let [h, d] of he.entries()) {
-        if (C[h].has(s) || B[h].has(s))
+      for (let [f, s] of Se.entries()) {
+        if (S[f].has(c) || _[f].has(c))
           continue;
         try {
-          let v = await a.render(`airplan-mermaid-${s.replace(/[^a-z0-9-]/g, "-")}-${h}`, d);
-          C[h].set(s, v);
-          let { classList: y } = A[h];
-          if (!y.contains("mermaid-failed"))
-            y.add("mermaid-rendered");
-          if (!N)
-            N = Le();
-        } catch (v) {
-          if (B[h].add(s), C[h].size === 0)
-            H(h);
-          console.warn(`airplan: Mermaid ${r} diagram ${h + 1} rendering failed`, v);
+          let M = await a.render(`airplan-mermaid-${c.replace(/[^a-z0-9-]/g, "-")}-${f}`, s);
+          S[f].set(c, M);
+          let { classList: C } = Z[f];
+          if (!C.contains("mermaid-failed"))
+            C.add("mermaid-rendered");
+          if (!U)
+            U = $e();
+        } catch (M) {
+          if (_[f].add(c), S[f].size === 0)
+            W(f);
+          console.warn(`airplan: Mermaid ${n} diagram ${f + 1} rendering failed`, M);
         }
       }
     });
-    return o = x.catch(() => {}), g.set(s, x), x.then(() => g.delete(s), () => g.delete(s)), x;
+    return o = A.catch(() => {}), m.set(c, A), A.then(() => m.delete(c), () => m.delete(c)), A;
   };
-  if (!F || !me)
+  if (!Q || !Le)
     throw Error("theme catalog is unavailable");
-  let t = me;
-  for (let r of A)
-    r.setAttribute("data-processed", "true");
-  let { default: a, createMermaid: l } = await import(we), o = Promise.resolve(), g = new Map;
-  async function m(r, s = !0) {
-    let f = s ? ue.next() : 0;
-    if (await c(r), s && ue.isCurrent(f) && T === r && !R)
-      q();
+  let t = Le;
+  for (let n of Z)
+    n.setAttribute("data-processed", "true");
+  let { default: a, createMermaid: l } = await import(Re), o = Promise.resolve(), m = new Map;
+  async function p(n, c = !0) {
+    let b = c ? Ce.next() : 0;
+    if (await u(n), c && Ce.isCurrent(b) && B === n && !R)
+      ee();
   }
-  W = m;
-  let u = window.__airplanThemeState, w = new Set([
-    u?.lightTheme ?? F.defaultLight,
-    u?.darkTheme ?? F.defaultDark
+  se = p;
+  let v = window.__airplanThemeState, L = new Set([
+    v?.lightTheme ?? Q.defaultLight,
+    v?.darkTheme ?? Q.defaultDark
   ]);
-  for (let r of w)
-    await c(r);
-  if (await g.get("github-light"), t.themes["github-light"] && Z("github-light"))
-    C.forEach((r, s) => {
-      let f = r.get("github-light");
-      if (f)
-        r.set(D, f);
-      if (B[s].has("github-light"))
-        B[s].add(D);
+  for (let n of L)
+    await u(n);
+  if (await m.get("github-light"), t.themes["github-light"] && x("github-light"))
+    S.forEach((n, c) => {
+      let b = n.get("github-light");
+      if (b)
+        n.set(K, b);
+      if (_[c].has("github-light"))
+        _[c].add(K);
     });
   else
-    await c("github-light", D);
-  for (let r of U)
-    await c(r);
-  if (U.clear(), await c(T), R)
-    j();
+    await u("github-light", K);
+  for (let n of le)
+    await u(n);
+  if (le.clear(), await u(B), R)
+    de();
   else
-    q();
+    ee();
 } catch (t) {
-  A.forEach((a, l) => H(l)), console.warn("airplan: Mermaid rendering failed", t);
+  Z.forEach((a, l) => W(l)), console.warn("airplan: Mermaid rendering failed", t);
 }

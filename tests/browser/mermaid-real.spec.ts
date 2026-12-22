@@ -18,6 +18,7 @@ const fixturePath = join(here, "testdata", "real-mermaid.md");
 const shortFixturePath = join(here, "testdata", "scroll-overflow.md");
 const brokenFixturePath = join(here, "testdata", "real-mermaid-broken.md");
 const featuresFixturePath = join(here, "testdata", "real-mermaid-features.md");
+const viewerFixturePath = join(here, "testdata", "real-mermaid-viewer.md");
 const mermaidPackage = "@mermaid-js/mermaid-max";
 const mermaidModule = "mermaid-max.esm.min.mjs";
 const manifestPath = join(repoRoot, "internal", "deps", "mermaid.json");
@@ -54,6 +55,7 @@ test.beforeAll(async () => {
   const shortOutputPath = join(tempRoot, "short.html");
   const brokenOutputPath = join(tempRoot, "broken.html");
   const featuresOutputPath = join(tempRoot, "features.html");
+  const viewerOutputPath = join(tempRoot, "viewer.html");
   await execFileAsync(
     binaryPath,
     ["preview", "--repo", "none", "--output", outputPath, fixturePath],
@@ -74,10 +76,16 @@ test.beforeAll(async () => {
     ["preview", "--repo", "none", "--output", featuresOutputPath, featuresFixturePath],
     { cwd: repoRoot, env: cleanEnv() },
   );
+  await execFileAsync(
+    binaryPath,
+    ["preview", "--repo", "none", "--output", viewerOutputPath, viewerFixturePath],
+    { cwd: repoRoot, env: cleanEnv() },
+  );
   const html = await readFile(outputPath);
   const shortHTML = await readFile(shortOutputPath);
   const brokenHTML = await readFile(brokenOutputPath);
   const featuresHTML = await readFile(featuresOutputPath);
+  const viewerHTML = await readFile(viewerOutputPath);
   expect(html.toString()).toContain(`${mermaidDistURL}${mermaidModule}`);
 
   server = createServer((request, response) => {
@@ -86,6 +94,7 @@ test.beforeAll(async () => {
       "/short": shortHTML,
       "/broken": brokenHTML,
       "/features": featuresHTML,
+      "/viewer": viewerHTML,
     };
     const body = request.url ? (pages[request.url] ?? null) : null;
     if (body === null) {
@@ -482,7 +491,10 @@ test("HTML labels survive theme, print, and viewer changes", async ({ page }, te
           }
           for (const { name, value } of element.attributes) {
             const references = Array.from(value.matchAll(/url\(["']?#([^)"']+)/g), ([, id]) => id);
-            if (/(^|:)href$/.test(name) && value.startsWith("#")) references.push(value.slice(1));
+            // A link may lead to anywhere on the page.
+            if (/(^|:)href$/.test(name) && value.startsWith("#") && !element.matches("a")) {
+              references.push(value.slice(1));
+            }
             if (/^aria-(labelledby|describedby)$/.test(name)) {
               references.push(...value.split(/\s+/));
             }
@@ -514,4 +526,104 @@ test("HTML labels survive theme, print, and viewer changes", async ({ page }, te
     await page.emulateMedia({ media: "screen" });
     await expectIntactGraphics("github-dark");
   }
+});
+
+async function openViewer(page: Page, index: number) {
+  // A page control can cover the button, and a key press would depend on focus,
+  // which a viewer that just closed returns to its own button a moment later.
+  await page
+    .locator("pre.mermaid")
+    .nth(index)
+    .getByRole("button", { name: "Open diagram viewer" })
+    .dispatchEvent("click");
+}
+
+test("diagram links open from the viewer", async ({ context, page }, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers the real runtime");
+
+  await context.route("https://example.com/**", (route) =>
+    route.fulfill({ body: "Destination", contentType: "text/html" }),
+  );
+  await routeMermaidRuntime(page);
+  await page.goto(`${baseURL}/viewer`);
+  await expect(page.locator("pre.mermaid > svg")).toHaveCount(8);
+  const surface = page.locator("[data-airplan-mermaid-surface]");
+
+  await openViewer(page, 6);
+  const popup = page.waitForEvent("popup");
+  await surface.locator("a").getByText("2038").click();
+  await expect(await popup).toHaveURL("https://example.com/2038");
+  await page.keyboard.press("Escape");
+
+  await openViewer(page, 0);
+  const links = surface.locator("a");
+  await expect(links).toHaveCount(1);
+  expect(await surface.innerHTML()).not.toMatch(/(javascript|data):/i);
+  await links.click();
+  await expect(page).toHaveURL("https://example.com/plan");
+});
+
+test("the viewer opens each kind of diagram at its beginning on a phone", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "narrow-light", "the opening view depends on a phone screen");
+
+  await routeMermaidRuntime(page);
+  await page.goto(`${baseURL}/viewer`);
+  await expect(page.locator("pre.mermaid > svg")).toHaveCount(8);
+  const zoom = page.locator("[data-airplan-mermaid-zoom-value]");
+  // Distances from the canvas edges, in screen pixels.
+  const view = () =>
+    page.locator("[data-airplan-mermaid-canvas]").evaluate((canvas) => {
+      const box = canvas.getBoundingClientRect();
+      const svg = canvas.querySelector<SVGSVGElement>("svg")!;
+      const source = document.querySelector<SVGSVGElement>(
+        `pre.mermaid > [id="${svg.id.replace(/^airplan-mermaid-viewer-\d+-/, "")}"]`,
+      )!.viewBox.baseVal;
+      const shown = svg.viewBox.baseVal;
+      const scale = box.width / shown.width;
+      const first = svg.querySelector(".node, .mindmap-node")?.getBoundingClientRect();
+      return {
+        bottom: Math.round((shown.y + shown.height - source.y - source.height) * scale),
+        firstCenter: first && [
+          Math.round(first.x + first.width / 2 - box.x - box.width / 2),
+          Math.round(first.y + first.height / 2 - box.y - box.height / 2),
+        ],
+        left: Math.round((source.x - shown.x) * scale),
+        right: Math.round((shown.x + shown.width - source.x - source.width) * scale),
+        top: Math.round((source.y - shown.y) * scale),
+      };
+    });
+
+  for (const [index, name, expected] of [
+    [0, "left to right", { left: 24 }],
+    [1, "right to left", { right: 24 }],
+    [2, "fan-out down", { firstCenter: [0, expect.any(Number)] }],
+    [3, "fan-out up", { firstCenter: [0, expect.any(Number)] }],
+    [4, "mindmap", { firstCenter: [0, expect.any(Number)] }],
+    [5, "sequence", { left: 24 }],
+  ] as const) {
+    await openViewer(page, index);
+    await expect(zoom, name).toHaveText("75%");
+    const opened = await view();
+    expect(opened, name).toMatchObject(expected);
+    // None of these is taller than the screen at 75%.
+    expect(Math.abs(opened.top - opened.bottom), name).toBeLessThanOrEqual(1);
+
+    if (index === 0) {
+      await page.emulateMedia({ colorScheme: "dark" });
+      await expect(page.locator("[data-airplan-mermaid-surface] > svg")).toHaveId(/github-dark/);
+      await expect(zoom).toHaveText("75%");
+      expect(await view()).toEqual(opened);
+    }
+    await page.keyboard.press("0");
+    const fitted = await view();
+    for (const side of ["left", "right", "top", "bottom"] as const) {
+      expect(fitted[side], `${name} ${side}`).toBeGreaterThanOrEqual(24);
+    }
+    await page.keyboard.press("Escape");
+  }
+
+  await openViewer(page, 7);
+  await expect(zoom).toHaveText("100%");
 });
