@@ -610,7 +610,7 @@ try {
           // Before Mermaid 13, kanban column titles use textColor, which can be
           // unreadable on a dark theme's section colors. Mermaid 13 picks a
           // readable title color itself and has no themeCSS.
-          ...(!createMermaid && variables.cScaleLabel0
+          ...(!createMermaid && typeof variables.cScaleLabel0 === "string"
             ? {
                 themeCSS: `[class*="section-"] .cluster-label span { color: ${variables.cScaleLabel0}; }`,
               }

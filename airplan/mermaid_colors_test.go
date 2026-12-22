@@ -59,6 +59,10 @@ func TestMermaidSectionColorsInDarkThemes(t *testing.T) {
 				}
 				return value
 			}
+			radar, _ := variables["radar"].(map[string]any)
+			if got, want := radar["graticuleColor"], color("primaryBorderColor"); got != want {
+				t.Errorf("radar ring color = %v, want %s", got, want)
+			}
 			pageColors := []string{color("background"), color("edgeLabelBackground")}
 			fills := make([]string, mermaidSectionCount)
 			for i := range fills {
@@ -114,7 +118,7 @@ func TestMermaidSectionColorsOmittedFromLightPalettes(t *testing.T) {
 			t.Errorf("%s palette is missing", id)
 		}
 		for key := range palette {
-			if strings.HasPrefix(key, "cScale") || strings.HasPrefix(key, "venn") {
+			if strings.HasPrefix(key, "cScale") || strings.HasPrefix(key, "venn") || key == "radar" {
 				t.Errorf("%s palette sets %s", id, key)
 			}
 		}

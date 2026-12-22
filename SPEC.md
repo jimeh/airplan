@@ -2169,8 +2169,10 @@ contrast of at least 4.5:1 on every section color. Section colors, which also
 draw connecting lines, have a contrast of at least 3:1 against `background` and
 `surface` unless the label contrast rules that out, as in `solarized-dark`.
 Mermaid draws some parts, such as timeline events, in a lighter or darker shade
-of a section color, where contrast can differ. Themes with variant `light` and
-the print palette leave section colors to Mermaid.
+of a section color, where contrast can differ. Radar charts draw their rings
+faintly in the theme's `border` color so that the curves stand out. Themes with
+variant `light` and the print palette leave section colors and radar rings to
+Mermaid.
 Under `@media print`, page tokens, syntax, and prepared Mermaid output
 are always GitHub Light regardless of mode, slot assignments, or custom themes.
 

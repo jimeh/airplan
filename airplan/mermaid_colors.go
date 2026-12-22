@@ -9,11 +9,16 @@ import (
 const (
 	mermaidSectionCount = 12
 	mermaidVennCount    = 8
+
+	// OKLab distances and chroma, scaled by 100.
+	minSeedDistance  = 5.5
+	maxDerivedChroma = 15
 )
 
 // mermaidSectionVariables returns the section colors shared by Mermaid's
-// mindmap, kanban, timeline, radar, treemap, and Venn diagrams. Without them,
-// Mermaid's dark mode darkens its own derived colors to black.
+// mindmap, kanban, timeline, radar, treemap, and Venn diagrams, and radar rings
+// that suit them. Without them, Mermaid's dark mode darkens its own derived
+// colors to black.
 func mermaidSectionVariables(t ThemeTokens) map[string]any {
 	background := compositeHex(t.Background, t.Background)
 	token := func(value string) linearRGB { return parseLinearRGB(compositeHex(value, background)) }
@@ -40,7 +45,12 @@ func mermaidSectionVariables(t ThemeTokens) map[string]any {
 		label = label.mix(linearRGB{1, 1, 1}, 0.05)
 	}
 
-	variables := make(map[string]any, 3*mermaidSectionCount+mermaidVennCount)
+	variables := map[string]any{
+		// Mermaid's light gray radar rings would hide the curves.
+		"radar": map[string]any{
+			"graticuleColor": compositeHex(t.Border, background), "graticuleOpacity": 0.15,
+		},
+	}
 	for i, fill := range fills {
 		variables[fmt.Sprintf("cScale%d", i)] = fill.hex()
 		variables[fmt.Sprintf("cScaleLabel%d", i)] = label.hex()
@@ -69,7 +79,7 @@ func mermaidSectionFills(seeds []linearRGB, luminance float64) []linearRGB {
 	for _, seed := range seeds {
 		vivid, s := seed.vivid()
 		saturation += s / float64(len(seeds))
-		if color := vivid.withLuminance(luminance); nearest(color) >= 4.5 {
+		if color := vivid.withLuminance(luminance); nearest(color) >= minSeedDistance {
 			fills = append(fills, color)
 		}
 	}
@@ -80,6 +90,11 @@ func mermaidSectionFills(seeds []linearRGB, luminance float64) []linearRGB {
 		farthest := 0.0
 		for hue := 0; hue < 360; hue += 10 {
 			color := hueColor(float64(hue), saturation).withLuminance(luminance)
+			// Blues need far more chroma than other hues at one luminance, and
+			// would stand out from the theme.
+			for color.chroma() > maxDerivedChroma {
+				color = color.mix(linearRGB{luminance, luminance, luminance}, 0.05)
+			}
 			// The margin keeps the lowest hue when floating point splits a tie.
 			if distance := nearest(color); distance > farthest+1e-6 {
 				best, farthest = color, distance
@@ -161,6 +176,12 @@ func hueColor(hue, saturation float64) linearRGB {
 func (c linearRGB) distance(other linearRGB) float64 {
 	a, b := c.oklab(), other.oklab()
 	return 100 * math.Hypot(math.Hypot(a[0]-b[0], a[1]-b[1]), a[2]-b[2])
+}
+
+// chroma is the OKLab chroma, scaled by 100.
+func (c linearRGB) chroma() float64 {
+	lab := c.oklab()
+	return 100 * math.Hypot(lab[1], lab[2])
 }
 
 func (c linearRGB) oklab() [3]float64 {

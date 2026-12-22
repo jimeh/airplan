@@ -256,11 +256,11 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   section colors, because Mermaid's dark mode darkens its own to black. All 12
   fills share one luminance, chosen from the page and label contrast limits. The
   theme's semantic colors come first, and the remaining slots take the hues
-  farthest from them in OKLab. The colors are computed from the tokens rather
-  than stored in the theme, so the catalog digest does not change. Before
-  version 13, Mermaid draws kanban column titles in `textColor`, so `themeCSS`
-  gives them the section label color when the module does not export
-  `createMermaid`.
+  farthest from them in OKLab, with limited chroma so that blues do not glare.
+  The colors are computed from the tokens rather than stored in the theme, so
+  the catalog digest does not change. Before version 13, Mermaid draws kanban
+  column titles in `textColor`, so `themeCSS` gives them the section label color
+  when the module does not export `createMermaid`.
   Theme-ID caches, a latest-request guard, and per-theme failures make lazy
   switching race-safe while the synchronous print path uses prepared output.
   After successful rendering that

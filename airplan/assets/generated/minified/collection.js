@@ -17,7 +17,7 @@
         e?.setItem(n, d);
     } catch {}
   }
-  function w(e, n, d) {
+  function C(e, n, d) {
     let r = y(d, "airplan-color-mode");
     if (r === null) {
       let c = y(d, "airplan-theme");
@@ -25,9 +25,9 @@
         v(d, "airplan-color-mode", r);
     }
     let m = q(r) ? r : "system", s = new Set(e.themes.map((c) => c.id)), o = y(d, "airplan-light-theme"), l = y(d, "airplan-dark-theme"), a = o !== null && s.has(o) ? o : e.defaultLight, p = l !== null && s.has(l) ? l : e.defaultDark;
-    return k(e, m, a, p, n);
+    return x(e, m, a, p, n);
   }
-  function k(e, n, d, r, m) {
+  function x(e, n, d, r, m) {
     let s = new Map(e.themes.map((g) => [g.id, g])), o = s.has(d) ? d : e.defaultLight, l = s.has(r) ? r : e.defaultDark, a = n === "system" ? m ? "dark" : "light" : n, p = a === "light" ? o : l, c = s.get(p)?.variant ?? a;
     return { mode: n, resolvedMode: a, lightTheme: o, darkTheme: l, theme: p, variant: c };
   }
@@ -67,7 +67,7 @@
     try {
       s = window.localStorage;
     } catch {}
-    let o = window.__airplanThemeState ?? w(r, m.matches, s), l = e.querySelector("[data-airplan-appearance-trigger]"), a = e.querySelector("[data-airplan-appearance-panel]"), p = e.querySelector('select[data-airplan-theme-slot="light"]'), c = e.querySelector('select[data-airplan-theme-slot="dark"]'), g = e.querySelector("input[data-airplan-fixed-navbar]"), L = Array.from(e.querySelectorAll("[data-airplan-color-mode]"));
+    let o = window.__airplanThemeState ?? C(r, m.matches, s), l = e.querySelector("[data-airplan-appearance-trigger]"), a = e.querySelector("[data-airplan-appearance-panel]"), p = e.querySelector('select[data-airplan-theme-slot="light"]'), c = e.querySelector('select[data-airplan-theme-slot="dark"]'), g = e.querySelector("input[data-airplan-fixed-navbar]"), L = Array.from(e.querySelectorAll("[data-airplan-color-mode]"));
     if (a)
       e.body.appendChild(a);
     function b(t) {
@@ -90,7 +90,7 @@
       }
     }
     b(p), b(c);
-    function S(t, i = !0) {
+    function w(t, i = !0) {
       if (o = t, window.__airplanThemeState = o, n.dataset.airplanMode = o.mode, n.dataset.airplanResolvedMode = o.resolvedMode, n.dataset.airplanTheme = o.theme, n.dataset.airplanThemeVariant = o.variant, L.forEach((u) => {
         let h = u.dataset.airplanColorMode === o.mode;
         u.classList.toggle("active", h), u.setAttribute("aria-pressed", String(h));
@@ -102,9 +102,9 @@
         window.dispatchEvent(new CustomEvent("airplan:themechange", { detail: H(o) }));
     }
     function E(t = {}) {
-      S(k(r, t.mode ?? o.mode, t.lightTheme ?? o.lightTheme, t.darkTheme ?? o.darkTheme, m.matches));
+      w(x(r, t.mode ?? o.mode, t.lightTheme ?? o.lightTheme, t.darkTheme ?? o.darkTheme, m.matches));
     }
-    function x(t, i = !1) {
+    function k(t, i = !1) {
       if (!a || !l)
         return;
       if (t)
@@ -120,16 +120,16 @@
       let t = l.getBoundingClientRect(), i = l.closest(".toolbar")?.getBoundingClientRect(), u = e.documentElement.clientWidth, h = Math.min(304, u - 32), f = Math.max(16, u - t.right), T = (i?.bottom ?? t.bottom) + 8;
       a.style.setProperty("--airplan-appearance-top", `${Math.max(16, T)}px`), a.style.setProperty("--airplan-appearance-right", `${Math.min(f, Math.max(16, u - h - 16))}px`);
     }
-    l?.addEventListener("click", () => x(Boolean(a?.hidden ?? !0))), L.forEach((t) => t.addEventListener("click", () => {
+    l?.addEventListener("click", () => k(Boolean(a?.hidden ?? !0))), L.forEach((t) => t.addEventListener("click", () => {
       let i = t.dataset.airplanColorMode;
       if (!i)
         return;
       R(s, i), E({ mode: i });
     }));
-    function C(t, i) {
+    function S(t, i) {
       K(s, t, i.value), window.dispatchEvent(new CustomEvent("airplan:themeprepare", { detail: { theme: i.value } })), E(t === "light" ? { lightTheme: i.value } : { darkTheme: i.value });
     }
-    if (p?.addEventListener("change", () => C("light", p)), c?.addEventListener("change", () => C("dark", c)), g?.addEventListener("change", () => {
+    if (p?.addEventListener("change", () => S("light", p)), c?.addEventListener("change", () => S("dark", c)), g?.addEventListener("change", () => {
       let t = g.checked;
       A(s, t), n.dataset.airplanFixedNavbar = String(t), window.dispatchEvent(new CustomEvent("airplan:navbarchange", { detail: { fixed: t } })), M();
     }), m.addEventListener("change", () => {
@@ -137,7 +137,7 @@
         E();
     }), e.addEventListener("keydown", (t) => {
       if (t.key === "Escape" && a && !a.hidden)
-        t.preventDefault(), x(!1, !0);
+        t.preventDefault(), k(!1, !0);
     }), e.addEventListener("pointerdown", (t) => {
       if (!a || a.hidden || !l)
         return;
@@ -145,7 +145,7 @@
       if (!(i instanceof Node) || a.contains(i) || l.contains(i))
         return;
       let h = (i instanceof Element ? i : i.parentElement)?.closest('a[href],button,input,select,textarea,[tabindex]:not([tabindex="-1"])'), f = a.contains(e.activeElement) && !h;
-      if (x(!1), f)
+      if (k(!1), f)
         setTimeout(() => {
           if (e.activeElement === e.body || a.contains(e.activeElement))
             l.focus();
@@ -158,7 +158,7 @@
         M();
     }), g)
       g.checked = _(s);
-    S(o, !1);
+    w(o, !1);
   })();
 
   (function() {
