@@ -529,12 +529,13 @@ test("HTML labels survive theme, print, and viewer changes", async ({ page }, te
 });
 
 async function openViewer(page: Page, index: number) {
-  // The keyboard reaches the button even where a page control covers it.
+  // A page control can cover the button, and a key press would depend on focus,
+  // which a viewer that just closed returns to its own button a moment later.
   await page
     .locator("pre.mermaid")
     .nth(index)
     .getByRole("button", { name: "Open diagram viewer" })
-    .press("Enter");
+    .dispatchEvent("click");
 }
 
 test("diagram links open from the viewer", async ({ context, page }, testInfo) => {
