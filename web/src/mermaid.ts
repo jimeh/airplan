@@ -40,9 +40,17 @@ const mermaidModuleURL = "__AIRPLAN_MERMAID_MODULE_URL__";
 const sources = diagrams.map((diagram) => diagram.textContent);
 const variants = diagrams.map(() => new Map<string, MermaidRenderResult>());
 const failedVariants = diagrams.map(() => new Set<string>());
+const failureNotes = diagrams.map((_diagram, index) => {
+  const note = document.createElement("p");
+  note.id = `airplan-mermaid-note-${index}`;
+  note.className = "mermaid-note";
+  note.textContent = "This diagram could not be drawn. Its source is shown instead.";
+  return note;
+});
 const catalog = window.__AIRPLAN_THEME_CATALOG__ as ThemeCatalog | undefined;
 const mermaidCatalog = window.__AIRPLAN_MERMAID_THEMES__ as MermaidThemeCatalog | undefined;
 const printMedia = matchMedia("print");
+const reducedMotionMedia = matchMedia("(prefers-reduced-motion: reduce)");
 const printThemeKey = "__airplan-print-github-light";
 let mermaidCloneID = 0;
 let viewer: MermaidViewer | null = null;
@@ -59,6 +67,19 @@ function showSource(index: number): void {
   diagram.textContent = sources[index];
   diagram.classList.remove("mermaid-rendered");
   diagram.classList.add("mermaid-failed");
+  // Outside the block, whose text stays exactly the source.
+  diagram.before(failureNotes[index]);
+  diagram.setAttribute("role", "group");
+  diagram.setAttribute("aria-labelledby", failureNotes[index].id);
+}
+
+/**
+ * Stops or runs SVG animations; page.css stops CSS ones. The SVG must already be
+ * in the document, because Firefox ignores a pause before that.
+ */
+function applyMotionPreference(svg: SVGSVGElement): void {
+  if (reducedMotionMedia.matches) svg.pauseAnimations();
+  else svg.unpauseAnimations();
 }
 
 /**
@@ -81,6 +102,11 @@ function showVariant(index: number, theme: string): void {
   }
   diagram.classList.add("mermaid-rendered");
   diagram.classList.remove("mermaid-failed");
+  failureNotes[index].remove();
+  diagram.removeAttribute("role");
+  diagram.removeAttribute("aria-labelledby");
+  const svg = diagram.querySelector<SVGSVGElement>(":scope > svg");
+  if (svg) applyMotionPreference(svg);
   if (viewer) viewer.enhance(diagram);
   if (theme !== printThemeKey) lastScreenThemes[index] = theme;
 }
@@ -122,6 +148,11 @@ printMedia.addEventListener("change", (event) => {
     requestPreparation(visibleTheme);
     showScreenTheme();
   }
+});
+reducedMotionMedia.addEventListener("change", () => {
+  document
+    .querySelectorAll<SVGSVGElement>(":is(pre.mermaid, .mermaid-surface) > svg")
+    .forEach(applyMotionPreference);
 });
 window.addEventListener("beforeprint", () => {
   printActive = true;
@@ -510,6 +541,7 @@ function createMermaidViewer(): MermaidViewer | null {
     );
     const view = { automaticView, panX, panY };
     surface.replaceChildren(clone);
+    applyMotionPreference(clone);
     if (linkIndex >= 0) (clone.querySelectorAll("a")[linkIndex] ?? canvas).focus();
     // Focusing a link can pan to it, but new colors must not move the diagram.
     ({ automaticView, panX, panY } = view);

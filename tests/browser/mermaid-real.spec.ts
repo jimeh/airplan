@@ -308,7 +308,7 @@ test("Mermaid features render, icon names show as written, and unsafe content is
   await page.goto(`${baseURL}/features`);
 
   const graphics = page.locator("pre.mermaid > svg");
-  await expect(graphics).toHaveCount(8);
+  await expect(graphics).toHaveCount(9);
   const [labels, elk, layered, sketch, sequence, mindmap, kanban] = await graphics.all();
 
   await expect(labels.locator("code")).toHaveText("airplan");
@@ -461,7 +461,7 @@ test("diagrams that draw late keep the block being read in place", async ({ page
     () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
   );
   releaseChunk();
-  await expect(page.locator("pre.mermaid > svg")).toHaveCount(8);
+  await expect(page.locator("pre.mermaid > svg")).toHaveCount(9);
   await expect.poll(top).toBe(-20);
 });
 
@@ -537,6 +537,82 @@ async function openViewer(page: Page, index: number) {
     .getByRole("button", { name: "Open diagram viewer" })
     .dispatchEvent("click");
 }
+
+test("code in labels is centered on one line without the page's code styling", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers the real runtime");
+
+  await routeMermaidRuntime(page);
+  await page.goto(`${baseURL}/features`);
+  await expect(page.locator("pre.mermaid > svg")).toHaveCount(9);
+  await openViewer(page, 7);
+  for (const root of ["pre.mermaid >> nth=7", "[data-airplan-mermaid-surface]"]) {
+    const labels = page
+      .locator(root)
+      .locator("foreignObject")
+      .filter({ has: page.locator("code") });
+    await expect(labels).toHaveCount(2);
+    for (const label of await labels.all()) {
+      const code = label.locator("code");
+      await expect(code).toHaveCSS("padding", "0px");
+      await expect(code).toHaveCSS("border-top-width", "0px");
+      await expect(code).toHaveCSS("background-color", "rgba(0, 0, 0, 0)");
+      const { lines, offset } = await label.evaluate((element: SVGForeignObjectElement) => {
+        const range = document.createRange();
+        range.selectNodeContents(element.firstElementChild!);
+        const [text, box] = [range.getBoundingClientRect(), element.getBoundingClientRect()];
+        // The viewer draws the label at another scale.
+        const scale = box.height / element.height.baseVal.value;
+        return {
+          lines: Math.round(element.height.baseVal.value / 24),
+          offset: Math.abs(text.left + text.right - box.left - box.right) / 2 / scale,
+        };
+      });
+      expect(lines, root).toBe(1);
+      expect(offset, root).toBeLessThanOrEqual(1);
+    }
+  }
+});
+
+test("reduced motion pauses animated edges and follows a live change", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "one project covers the real runtime");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await routeMermaidRuntime(page);
+  await page.goto(`${baseURL}/features`);
+  await expect(page.locator("pre.mermaid > svg")).toHaveCount(9);
+  const inline = page.locator("pre.mermaid").nth(7).locator(":scope > svg");
+  const viewer = page.locator("[data-airplan-mermaid-surface] > svg");
+  const paused = (svg: typeof inline) =>
+    svg.evaluate((element: SVGSVGElement) => element.animationsPaused());
+
+  await expect(inline.locator("animate")).toHaveCount(1);
+  expect(await paused(inline)).toBe(true);
+  await openViewer(page, 7);
+  expect(await paused(viewer)).toBe(true);
+  await page.emulateMedia({ colorScheme: "dark" });
+  await expect(viewer).toHaveId(/github-dark/);
+  expect([await paused(inline), await paused(viewer)]).toEqual([true, true]);
+  for (const [reducedMotion, expected] of [
+    ["no-preference", false],
+    ["reduce", true],
+  ] as const) {
+    await page.emulateMedia({ reducedMotion });
+    await expect.poll(() => paused(inline)).toBe(expected);
+    await expect.poll(() => paused(viewer)).toBe(expected);
+  }
+  // A paused edge keeps its dashes.
+  await expect(inline.locator(":has(> animate) > path:not(.marker)")).not.toHaveCSS(
+    "stroke-dasharray",
+    "none",
+  );
+  await page.emulateMedia({ media: "print" });
+  await expect(inline).toHaveId(/github-light/);
+  expect(await paused(inline)).toBe(true);
+});
 
 test("diagram links open from the viewer", async ({ context, page }, testInfo) => {
   test.skip(testInfo.project.name !== "desktop-light", "one project covers the real runtime");

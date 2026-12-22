@@ -3,7 +3,7 @@
 How _our_ implementation of [SPEC.md](SPEC.md) is built: language,
 dependencies, code structure, repo deliverables, phasing, and
 testing. Behavior is defined exclusively by the spec; nothing here
-may contradict it. Targets spec version 0.72.0.
+may contradict it. Targets spec version 0.73.0.
 
 ---
 
@@ -247,11 +247,22 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   are marked `data-processed` before the import so that Mermaid's own startup
   run skips them. `bindFunctions` fills HTML labels before the viewer clones
   the SVG. A binding error shows that diagram's source but keeps the cached
-  render, so what is shown depends only on the requested theme. The Gantt
-  width is set only when the module exports `createMermaid`, because Mermaid
-  11 and 12 also read that key but already fit the page. Other settings that
-  only one Mermaid major reads stay in place because an upgraded document
-  keeps its stored module URL.
+  render, so what is shown depends only on the requested theme. `showSource`
+  and `showVariant` are the only ways into and out of the failed state, and they
+  add and remove its note. The note is a sibling before the `pre`, so the block's
+  text stays exactly the source, and `aria-labelledby` ties the two together.
+  Touch screens reserve room for the open control on `.mermaid-rendered` rather
+  than on the control, because that class is set before the drawing arrives and
+  so keeps scroll anchoring. `page.css` strips the page's code styling from
+  labels both in Mermaid's temporary SVG, where versions 11 and 12 measure them,
+  and in the `.html-label` element that version 13 measures outside any SVG; a
+  label measured with other styling would be off center. For reduced motion, the
+  script pauses the SVG animations of version 13 once each SVG is in the
+  document, because Firefox ignores an earlier pause, and `page.css` turns off
+  the CSS animations of versions 11 and 12. The Gantt width is set only when the
+  module exports `createMermaid`, because Mermaid 11 and 12 also read that key
+  but already fit the page. Other settings that only one Mermaid major reads
+  stay in place because an upgraded document keeps its stored module URL.
   For dark themes, `mermaid_colors.go` also derives the `cScale*` and `venn*`
   section colors, because Mermaid's dark mode darkens its own to black. All 12
   fills share one luminance, chosen from the page and label contrast limits. It
@@ -286,8 +297,10 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   reads the first `.node` or `.mindmap-node` of the fitted clone, which is the
   first node in the source in Mermaid 11 to 13.
   Pointer-opened viewers suppress Safari's keyboard-only canvas focus ring
-  until keyboard input resumes. It keeps an open clone synchronized with theme
-  swaps while retaining its view. The pin manifest under `internal/deps`
+  until keyboard input resumes. That ring is a pseudo-element above the diagram,
+  since the dialog clips an outer outline and the diagram would cover an inner
+  one. It keeps an open clone synchronized with theme swaps while retaining its
+  view. The pin manifest under `internal/deps`
   generates exported constants; a networked
   updater observes a 72-hour minimum age, stays within the current major unless
   run with `-major=allow`, verifies jsDelivr, and refreshes generated/rendered

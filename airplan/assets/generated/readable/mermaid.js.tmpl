@@ -18,9 +18,17 @@ var mermaidModuleURL = {{.MermaidURL}};
 var sources = diagrams.map((diagram) => diagram.textContent);
 var variants = diagrams.map(() => new Map);
 var failedVariants = diagrams.map(() => new Set);
+var failureNotes = diagrams.map((_diagram, index) => {
+  const note = document.createElement("p");
+  note.id = `airplan-mermaid-note-${index}`;
+  note.className = "mermaid-note";
+  note.textContent = "This diagram could not be drawn. Its source is shown instead.";
+  return note;
+});
 var catalog = window.__AIRPLAN_THEME_CATALOG__;
 var mermaidCatalog = window.__AIRPLAN_MERMAID_THEMES__;
 var printMedia = matchMedia("print");
+var reducedMotionMedia = matchMedia("(prefers-reduced-motion: reduce)");
 var printThemeKey = "__airplan-print-github-light";
 var mermaidCloneID = 0;
 var viewer = null;
@@ -36,6 +44,15 @@ function showSource(index) {
   diagram.textContent = sources[index];
   diagram.classList.remove("mermaid-rendered");
   diagram.classList.add("mermaid-failed");
+  diagram.before(failureNotes[index]);
+  diagram.setAttribute("role", "group");
+  diagram.setAttribute("aria-labelledby", failureNotes[index].id);
+}
+function applyMotionPreference(svg) {
+  if (reducedMotionMedia.matches)
+    svg.pauseAnimations();
+  else
+    svg.unpauseAnimations();
 }
 function showVariant(index, theme) {
   const rendered = variants[index].get(theme);
@@ -52,6 +69,12 @@ function showVariant(index, theme) {
   }
   diagram.classList.add("mermaid-rendered");
   diagram.classList.remove("mermaid-failed");
+  failureNotes[index].remove();
+  diagram.removeAttribute("role");
+  diagram.removeAttribute("aria-labelledby");
+  const svg = diagram.querySelector(":scope > svg");
+  if (svg)
+    applyMotionPreference(svg);
   if (viewer)
     viewer.enhance(diagram);
   if (theme !== printThemeKey)
@@ -94,6 +117,9 @@ printMedia.addEventListener("change", (event) => {
     requestPreparation(visibleTheme);
     showScreenTheme();
   }
+});
+reducedMotionMedia.addEventListener("change", () => {
+  document.querySelectorAll(":is(pre.mermaid, .mermaid-surface) > svg").forEach(applyMotionPreference);
 });
 window.addEventListener("beforeprint", () => {
   printActive = true;
@@ -395,6 +421,7 @@ function createMermaidViewer() {
     const linkIndex = Array.from(surface.querySelectorAll("a")).findIndex((link) => link === document.activeElement);
     const view = { automaticView, panX, panY };
     surface.replaceChildren(clone);
+    applyMotionPreference(clone);
     if (linkIndex >= 0)
       (clone.querySelectorAll("a")[linkIndex] ?? canvas).focus();
     ({ automaticView, panX, panY } = view);

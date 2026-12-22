@@ -1323,6 +1323,17 @@ pre.mermaid.mermaid-rendered svg {
   text-decoration: underline;
 }
 
+/* Mermaid sizes a label before it shows it, so its code must look the same in
+   both places. Mermaid 13 measures an .html-label outside any SVG, and earlier
+   releases measure in a temporary SVG. The page's chip colors would also be
+   unreadable on a node that the author colored. */
+svg[id^="airplan-mermaid-"] code,
+.html-label code {
+  background: none;
+  border: 0;
+  padding: 0;
+}
+
 pre.mermaid.mermaid-failed {
   display: block;
   color: var(--muted);
@@ -1367,14 +1378,23 @@ pre.mermaid:focus-within > .mermaid-open,
   background: var(--control-hover);
 }
 
-.mermaid-button:focus-visible,
-.mermaid-canvas:focus-visible {
+.mermaid-button:focus-visible {
   outline: 2px solid var(--link);
   outline-offset: 2px;
 }
 
-.mermaid-canvas.mermaid-canvas-pointer-focus:focus {
+/* The dialog clips an outline around the canvas, and the diagram covers one
+   inside it, so the ring is a layer above the diagram. */
+.mermaid-canvas:focus {
   outline: none;
+}
+
+.mermaid-canvas:focus-visible:not(.mermaid-canvas-pointer-focus)::after {
+  position: absolute;
+  inset: 0;
+  border: 2px solid var(--link);
+  content: "";
+  pointer-events: none;
 }
 
 .mermaid-open .icon {
@@ -1520,10 +1540,15 @@ body.mermaid-dialog-open {
   }
 }
 
-@media (hover: none), (any-pointer: coarse) {
+@media screen and (hover: none), screen and (any-pointer: coarse) {
   .mermaid-open {
     opacity: 1;
     pointer-events: auto;
+  }
+
+  /* Room for the button, which always shows here. */
+  pre.mermaid.mermaid-rendered {
+    padding-top: 3rem;
   }
 }
 
@@ -1531,9 +1556,15 @@ body.mermaid-dialog-open {
   .mermaid-open {
     transition: none;
   }
+
+  /* Mermaid 11 and 12 animate edges in CSS, under an ID selector. */
+  svg[id^="airplan-mermaid-"] * {
+    animation: none !important;
+  }
 }
 
-.filehead {
+.filehead,
+.mermaid-note {
   font-size: 0.8rem;
   color: var(--muted);
   background: var(--surface-subtle);
@@ -1553,9 +1584,21 @@ body.mermaid-dialog-open {
 }
 
 .filehead + pre,
-.filehead + .codewrap pre {
+.filehead + .codewrap pre,
+.mermaid-note + pre {
   border-radius: 0 0 8px 8px;
   margin-top: 0;
+}
+
+/* The element name outranks the paragraph width of .content. */
+p.mermaid-note {
+  max-width: none;
+  margin: 0;
+  padding-inline: 1.25rem;
+  color: var(--fg);
+  break-after: avoid;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .source-heading {

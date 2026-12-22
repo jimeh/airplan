@@ -90,6 +90,14 @@ kanban
     shipped[Ship the fix]
 ```
 
+## Animated edge
+
+```mermaid
+flowchart LR
+  Check e1@-->|"run <code>airplan</code>"| Upload["Open <code>plan.html</code>"]
+  e1@{ animate: true }
+```
+
 ## Gantt chart
 
 ```mermaid
