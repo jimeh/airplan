@@ -62,7 +62,8 @@ export default {
     await globalThis.__airplanMermaidGates?.[name];
     if (name === 'tokyo-night') await new Promise((resolve) => setTimeout(resolve, 20));
     if (name === 'one-dark') throw new Error('intentional per-theme failure');
-    if (globalThis.__airplanMermaidFailSource &&
+    if ((globalThis.__airplanMermaidFailTheme ?? name) === name &&
+        globalThis.__airplanMermaidFailSource &&
         source.includes(globalThis.__airplanMermaidFailSource)) {
       throw new Error('intentional per-diagram failure');
     }
@@ -3857,6 +3858,43 @@ test("Mermaid shows no failure note while the visible theme can still draw", asy
     (globalThis as typeof globalThis & { releaseDarkTheme: () => void }).releaseDarkTheme(),
   );
   await expect(page.locator("pre.mermaid > svg")).toHaveCount(4);
+  await expect(page.getByText(failureNote)).toHaveCount(0);
+});
+
+test("Mermaid shows a failure of the visible theme before the hidden theme renders", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-light", "the visible theme must render first");
+  await page.addInitScript(() => {
+    Object.assign(globalThis, {
+      __airplanMermaidFailSource: "Source --> Render",
+      __airplanMermaidGates: { "github-dark": new Promise(() => {}) },
+    });
+  });
+  await page.goto(baseURL);
+  await expect(page.getByRole("group", { name: failureNote, exact: true })).toHaveCount(1);
+  await page.emulateMedia({ media: "print" });
+  // The other diagrams have a drawing by now, which print can use.
+  await expect(page.locator("pre.mermaid > svg")).toHaveCount(3);
+  await expect(page.getByText(failureNote)).toHaveCount(1);
+});
+
+test("Mermaid prints the screen drawing when only the print theme fails", async ({
+  page,
+}, testInfo) => {
+  test.skip(testInfo.project.name !== "desktop-dark", "print and screen themes must differ");
+  await page.addInitScript(() => {
+    Object.assign(globalThis, {
+      __airplanMermaidFailSource: "Source --> Render",
+      __airplanMermaidFailTheme: "github-light",
+    });
+  });
+  await page.emulateMedia({ media: "print" });
+  await page.goto(baseURL);
+  const drawings = page.locator("pre.mermaid > svg");
+  await expect(drawings).toHaveCount(4);
+  await expect(drawings.nth(1)).toHaveAttribute("data-mermaid-theme", "github-dark");
+  await expect(drawings.nth(0)).toHaveAttribute("data-mermaid-theme", "github-light");
   await expect(page.getByText(failureNote)).toHaveCount(0);
 });
 

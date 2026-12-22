@@ -249,10 +249,12 @@ synced, err := client.SyncManifest(ctx, airplan.SyncManifestOptions{
   the SVG. A binding error shows that diagram's source but keeps the cached
   render, so what is shown depends only on the requested theme. `showSource`
   and `showVariant` are the only ways into and out of the failed state, and they
-  add and remove its note. A failed render or initialization is only recorded.
-  What is shown is decided when a theme is applied, because startup also renders
-  themes that the reader does not see. The note is a sibling before the `pre`,
-  so the block's text stays exactly the source, and `aria-labelledby` ties the two together.
+  add and remove its note. A failure shows at once only for the theme on
+  display, because startup also renders themes that the reader does not see.
+  `showTheme` makes that choice for the screen and for print, and prefers any
+  cached drawing for the screen to the source. The note is a sibling before the
+  `pre`, so the block's text stays exactly the source, and `aria-labelledby` ties
+  the two together.
   Touch screens reserve room for the open control on `.mermaid-rendered` rather
   than on the control, because that class is set before the drawing arrives and
   so keeps scroll anchoring. `page.css` strips the page's code styling from

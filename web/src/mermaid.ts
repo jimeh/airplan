@@ -42,7 +42,9 @@ const variants = diagrams.map(() => new Map<string, MermaidRenderResult>());
 const failedVariants = diagrams.map(() => new Set<string>());
 const failureNotes = diagrams.map((_diagram, index) => {
   const note = document.createElement("p");
-  note.id = `airplan-mermaid-note-${index}`;
+  // Not "airplan-mermaid-", which starts the IDs of drawings. Mermaid 11 and 12
+  // remove an element that has the ID they are about to draw.
+  note.id = `airplan-diagram-note-${index}`;
   note.className = "mermaid-note";
   note.textContent = "This diagram could not be drawn. Its source is shown instead.";
   return note;
@@ -111,26 +113,31 @@ function showVariant(index: number, theme: string): void {
   if (theme !== printThemeKey) lastScreenThemes[index] = theme;
 }
 
+/**
+ * Shows a theme, or else the drawing that the screen would have, or else the
+ * source once the theme has failed. A theme that is still rendering is not a
+ * failure, so without a drawing it changes nothing.
+ */
+function showTheme(index: number, theme: string): void {
+  const drawn = [theme, visibleTheme, lastScreenThemes[index]].find((id) =>
+    variants[index].has(id),
+  );
+  if (drawn !== undefined) showVariant(index, drawn);
+  else if (failedVariants[index].has(theme)) showSource(index);
+}
+
 function showPrintTheme(): void {
-  variants.forEach((themes, index) => {
-    if (themes.has(printThemeKey)) showVariant(index, printThemeKey);
-    // A drawing for the screen is better than none.
-    else if (
-      failedVariants[index].has(printThemeKey) &&
-      !diagrams[index].querySelector(":scope > svg")
-    ) {
-      showSource(index);
-    }
-  });
+  diagrams.forEach((_diagram, index) => showTheme(index, printThemeKey));
 }
 
 function showScreenTheme(): void {
-  variants.forEach((themes, index) => {
-    const theme = [visibleTheme, lastScreenThemes[index]].find((id) => themes.has(id));
-    if (theme !== undefined) showVariant(index, theme);
-    // A theme that is still rendering is not a failure, so it changes nothing.
-    else if (failedVariants[index].has(visibleTheme)) showSource(index);
-  });
+  diagrams.forEach((_diagram, index) => showTheme(index, visibleTheme));
+}
+
+/** Shows a failure at once only for the theme on display, not for a prepared one. */
+function recordFailure(index: number, theme: string): void {
+  failedVariants[index].add(theme);
+  if (theme === (printActive ? printThemeKey : visibleTheme)) showTheme(index, theme);
 }
 
 function requestPreparation(themeID: string, show = true): void {
@@ -888,7 +895,7 @@ try {
           ],
         });
       } catch (error) {
-        failedVariants.forEach((failures) => failures.add(key));
+        diagrams.forEach((_diagram, index) => recordFailure(index, key));
         console.warn(`airplan: Mermaid ${themeID} initialization failed`, error);
         return;
       }
@@ -906,7 +913,7 @@ try {
           if (!classList.contains("mermaid-failed")) classList.add("mermaid-rendered");
           if (!viewer) viewer = createMermaidViewer();
         } catch (error) {
-          failedVariants[index].add(key);
+          recordFailure(index, key);
           console.warn(`airplan: Mermaid ${themeID} diagram ${index + 1} rendering failed`, error);
         }
       }

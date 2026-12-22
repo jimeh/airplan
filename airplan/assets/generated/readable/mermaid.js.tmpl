@@ -20,7 +20,7 @@ var variants = diagrams.map(() => new Map);
 var failedVariants = diagrams.map(() => new Set);
 var failureNotes = diagrams.map((_diagram, index) => {
   const note = document.createElement("p");
-  note.id = `airplan-mermaid-note-${index}`;
+  note.id = `airplan-diagram-note-${index}`;
   note.className = "mermaid-note";
   note.textContent = "This diagram could not be drawn. Its source is shown instead.";
   return note;
@@ -80,23 +80,23 @@ function showVariant(index, theme) {
   if (theme !== printThemeKey)
     lastScreenThemes[index] = theme;
 }
+function showTheme(index, theme) {
+  const drawn = [theme, visibleTheme, lastScreenThemes[index]].find((id) => variants[index].has(id));
+  if (drawn !== undefined)
+    showVariant(index, drawn);
+  else if (failedVariants[index].has(theme))
+    showSource(index);
+}
 function showPrintTheme() {
-  variants.forEach((themes, index) => {
-    if (themes.has(printThemeKey))
-      showVariant(index, printThemeKey);
-    else if (failedVariants[index].has(printThemeKey) && !diagrams[index].querySelector(":scope > svg")) {
-      showSource(index);
-    }
-  });
+  diagrams.forEach((_diagram, index) => showTheme(index, printThemeKey));
 }
 function showScreenTheme() {
-  variants.forEach((themes, index) => {
-    const theme = [visibleTheme, lastScreenThemes[index]].find((id) => themes.has(id));
-    if (theme !== undefined)
-      showVariant(index, theme);
-    else if (failedVariants[index].has(visibleTheme))
-      showSource(index);
-  });
+  diagrams.forEach((_diagram, index) => showTheme(index, visibleTheme));
+}
+function recordFailure(index, theme) {
+  failedVariants[index].add(theme);
+  if (theme === (printActive ? printThemeKey : visibleTheme))
+    showTheme(index, theme);
 }
 function requestPreparation(themeID, show = true) {
   if (prepareTheme) {
@@ -715,7 +715,7 @@ try {
           ]
         });
       } catch (error) {
-        failedVariants.forEach((failures) => failures.add(key));
+        diagrams.forEach((_diagram, index) => recordFailure(index, key));
         console.warn(`airplan: Mermaid ${themeID} initialization failed`, error);
         return;
       }
@@ -731,7 +731,7 @@ try {
           if (!viewer)
             viewer = createMermaidViewer();
         } catch (error) {
-          failedVariants[index].add(key);
+          recordFailure(index, key);
           console.warn(`airplan: Mermaid ${themeID} diagram ${index + 1} rendering failed`, error);
         }
       }

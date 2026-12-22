@@ -343,7 +343,8 @@ described below.
   result; newly selected themes are rendered lazily and stale asynchronous
   results are ignored. A failed theme retains the last valid SVG, or readable
   source when none has succeeded, without poisoning other themes, and leaves no
-  Mermaid error graphic elsewhere on the page. A diagram whose rendered SVG
+  Mermaid error graphic elsewhere on the page. Without a print result, print
+  uses the drawing for the screen. A diagram whose rendered SVG
   cannot be completed in the page shows its readable source in that theme or
   print output, without affecting other themes or diagrams, and is tried again
   each time that theme is shown. If the viewer has that diagram open, it closes
